@@ -1,7 +1,8 @@
 class_name TestCharterUi
 extends GdUnitTestSuite
-## OfferPanel charter cards ("One-off charter — flies today only") and the
-## subtle clickable AlertStack gap chip wired through PassengerHud.
+## OfferPanel bonus one-time flight cards ("Bonus one-time flight — flies today
+## only (does not repeat)") and the subtle clickable AlertStack gap chip wired
+## through PassengerHud.
 
 var _port: SubViewport
 var _clock: SimClock
@@ -38,6 +39,7 @@ func before_test() -> void:
 	_panel = OfferPanel.new()
 	_panel.desk = _desk
 	_panel.flights = _sim
+	_panel.clock = _clock
 	_port.add_child(_panel)
 	_settings_path = SaveTestKit.run_path("charter_ui_alerts")
 	_dep_path = SaveTestKit.run_path("charter_ui_deps")
@@ -70,11 +72,18 @@ func test_offer_panel_renders_badged_charter_and_accept_flow() -> void:
 	var regular_count := _desk.board.open_offers().size()
 	assert_str(_panel.toggle_button().text).is_equal("Offers (%d)" % (regular_count + 1))
 
+	_clock.set_speed(2)
+	_clock.set_paused(false)
 	_panel.open()
+	await await_idle_frame()
+	await await_idle_frame()
+	assert_bool(_panel.is_open()).is_true()
+	assert_bool(_clock.paused).is_true()
 	assert_array(_panel.card_ids()).contains([cid])
 	assert_str(_panel.card_ids()[0]).is_equal(cid)
 	var text := _panel.card_text(cid)
 	assert_str(text).contains(OfferPanel.CHARTER_BADGE_TEXT)
+	assert_str(text).contains("Optional single extra flight")
 	assert_str(text).contains(charter["airline"])
 	assert_str(text).contains(charter["destination"])
 	assert_str(text).contains("today")
@@ -82,11 +91,20 @@ func test_offer_panel_renders_badged_charter_and_accept_flow() -> void:
 	assert_str(text).contains("No exit fee")
 	assert_str(_panel.fit_text(cid)).is_equal(OfferPanel.FITS_TEXT)
 
+	var earnings := _panel.earnings_label(cid)
+	assert_int(earnings.autowrap_mode).is_equal(TextServer.AUTOWRAP_OFF)
+	assert_float(earnings.size.y).is_less_equal(36.0)
+	assert_float(earnings.size.x).is_greater_equal(50.0)
+	assert_float(_panel.card(cid).size.y).is_less_equal(320.0)
+
 	_panel.accept_button(cid).pressed.emit()
 	assert_bool(_sim.contract_of(cid).is_empty()).is_false()
 	assert_array(_desk.board.open_charters()).is_empty()
 	assert_array(_panel.card_ids()).not_contains([cid])
 	assert_str(_panel.toggle_button().text).is_equal("Offers (%d)" % regular_count)
+	assert_bool(_panel.is_open()).is_false()
+	assert_bool(_clock.paused).is_false()
+	assert_int(_clock.holds.count()).is_equal(0)
 
 
 func test_gap_chip_appears_opens_offer_panel_and_clears_on_accept_expire_or_clash() -> void:
@@ -101,18 +119,21 @@ func test_gap_chip_appears_opens_offer_panel_and_clears_on_accept_expire_or_clas
 	var chip := stack.card_node(AlertSources.CHARTER_GAP)
 	assert_object(chip).is_not_null()
 	assert_str(chip.theme_type_variation).is_equal("HudTopCard")
-	assert_str(stack.card_text(AlertSources.CHARTER_GAP)).contains("Charter available")
+	assert_str(stack.card_text(AlertSources.CHARTER_GAP)).contains("Bonus flight today")
+	assert_str(stack.card_text(AlertSources.CHARTER_GAP)).contains("Optional one-time")
 
-	# Clicking the chip opens OfferPanel.
+	# Clicking the chip opens OfferPanel and pauses via ClockHolds.
 	assert_bool(_panel.is_open()).is_false()
 	assert_bool(stack.press_card(AlertSources.CHARTER_GAP)).is_true()
 	assert_bool(_panel.is_open()).is_true()
+	assert_bool(_clock.paused).is_true()
 
-	# Accepting the charter clears the chip immediately.
+	# Accepting the charter clears the chip, closes OfferPanel, and releases the hold.
 	_panel.accept_button(cid).pressed.emit()
 	_hud.refresh()
 	assert_object(stack.card_node(AlertSources.CHARTER_GAP)).is_null()
-	_panel.close()
+	assert_bool(_panel.is_open()).is_false()
+	assert_bool(_clock.paused).is_false()
 
 	# Gap closed by another flight also clears an open chip immediately.
 	_clock.tick = GameCalendar.tick_at(0, 12 * 60, 0)

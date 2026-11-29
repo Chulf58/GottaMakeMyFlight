@@ -1,9 +1,13 @@
 class_name TestClockHolders
 extends GdUnitTestSuite
-## BuildSession takes a yielding hold on ClockHolds while building and
-## OfferPanel takes no hold; modal dialogs (UnlockGuide) hold the clock with
-## non-yielding exclusive turns (decision
-## build-mode-auto-pause-restored-while-offers-planner-stay-unpaused, 9e86b858).
+## BuildSession and OfferPanel take yielding holds on ClockHolds while active
+## or open, and modal dialogs (UnlockGuide) hold the clock with non-yielding
+## exclusive turns (decision offer-panel-restores-clockholds-auto-pause-while-open,
+## effc9074, and build-mode-auto-pause-restored-while-offers-planner-stay-unpaused,
+## 9e86b858): closing one never starts the clock under another, in either order;
+## the last to close gives the player's own pause and speed; a resume or a new
+## speed yields build mode and the sheet's hold but not the dialog's; and the
+## dialog and the sheet take the exclusive turn one after the other.
 
 var _port: SubViewport
 var _clock: SimClock
@@ -65,7 +69,7 @@ func _ticks_after(seconds: float) -> int:
 	return _clock.tick - before
 
 
-func test_build_mode_holds_clock_while_offers_takes_no_hold() -> void:
+func test_build_mode_then_offers_closing_offers_first_stays_paused() -> void:
 	_press_speed(3)
 	_start_building()
 	assert_bool(_session.active).is_true()
@@ -74,11 +78,11 @@ func test_build_mode_holds_clock_while_offers_takes_no_hold() -> void:
 	assert_int(_ticks_after(0.11)).is_equal(0)
 	_panel.open()
 	assert_bool(_panel.is_open()).is_true()
-	assert_int(_clock.holds.count()).is_equal(1)
-	assert_bool(_clock.paused).is_true()
+	assert_int(_clock.holds.count()).is_equal(2)
 	_panel.close()
 	assert_bool(_clock.paused).is_true()
 	assert_int(_clock.holds.count()).is_equal(1)
+	assert_int(_ticks_after(0.11)).is_equal(0)
 	_session.set_building(false)
 	assert_bool(_clock.paused).is_false()
 	assert_int(_clock.speed).is_equal(3)
@@ -86,25 +90,35 @@ func test_build_mode_holds_clock_while_offers_takes_no_hold() -> void:
 	assert_int(_ticks_after(0.11)).is_equal(6)
 
 
-func test_offers_alone_leaves_clock_running_and_resuming_yields_build_hold() -> void:
+func test_build_mode_then_offers_ending_build_mode_first_stays_paused() -> void:
 	_press_speed(2)
-	_panel.open()
-	assert_bool(_panel.is_open()).is_true()
-	assert_bool(_clock.paused).is_false()
-	assert_int(_clock.holds.count()).is_equal(0)
-	assert_int(_ticks_after(0.11)).is_equal(4)
-	_panel.close()
 	_start_building()
+	_panel.open()
+	_session.set_building(false)
 	assert_bool(_clock.paused).is_true()
 	assert_int(_clock.holds.count()).is_equal(1)
-	_clock.set_paused(false)
+	assert_int(_ticks_after(0.11)).is_equal(0)
+	_panel.close()
+	assert_bool(_clock.paused).is_false()
+	assert_int(_clock.speed).is_equal(2)
+	assert_int(_clock.holds.count()).is_equal(0)
+
+
+func test_resuming_while_both_hold_yields_build_hold_and_runs_under_the_sheet() -> void:
+	_press_speed(1)
+	_start_building()
+	_panel.open()
+	_press_speed(2)
 	_session.sync()
 	assert_bool(_session.active).is_true()
+	assert_bool(_panel.is_open()).is_true()
 	assert_bool(_clock.paused).is_false()
-	assert_int(_clock.holds.count()).is_equal(0)
 	assert_int(_ticks_after(0.11)).is_equal(4)
+	_panel.close()
 	_session.set_building(false)
 	assert_bool(_clock.paused).is_false()
+	assert_int(_clock.speed).is_equal(2)
+	assert_int(_clock.holds.count()).is_equal(0)
 
 
 func test_a_game_paused_before_both_stays_paused_after_both() -> void:
@@ -118,16 +132,19 @@ func test_a_game_paused_before_both_stays_paused_after_both() -> void:
 	assert_int(_clock.speed).is_equal(2)
 
 
-func test_the_unlock_dialog_still_holds_the_clock_regardless_of_build_mode_or_offers() -> void:
+func test_the_unlock_dialog_keeps_the_clock_paused_across_build_mode_and_offers() -> void:
 	_press_speed(3)
 	_start_building()
 	_panel.open()
 	_guide.open_dialog([2])
-	assert_bool(_guide.is_open()).is_true()
+	assert_bool(_guide.is_open()).is_false()
+	assert_bool(_clock.paused).is_true()
+	assert_int(_clock.holds.count()).is_equal(3)
+	_session.set_building(false)
 	assert_bool(_clock.paused).is_true()
 	assert_int(_clock.holds.count()).is_equal(2)
-	_session.set_building(false)
 	_panel.close()
+	assert_bool(_guide.is_open()).is_true()
 	assert_bool(_clock.paused).is_true()
 	assert_int(_clock.holds.count()).is_equal(1)
 	_guide.dismiss()
@@ -147,16 +164,36 @@ func test_a_resume_while_the_unlock_dialog_is_open_waits_for_it_to_close() -> vo
 	assert_int(_clock.speed).is_equal(3)
 
 
-func test_offers_opened_under_the_unlock_dialog_opens_immediately_without_a_hold() -> void:
+func test_offers_opened_under_the_unlock_dialog_opens_when_the_dialog_closes() -> void:
 	_press_speed(1)
 	_guide.open_dialog([2])
 	_panel.open()
+	assert_bool(_panel.is_open()).is_false()
+	assert_bool(_clock.paused).is_true()
+	_guide.dismiss()
 	assert_bool(_panel.is_open()).is_true()
+	assert_bool(_clock.paused).is_true()
+	_panel.close()
+	assert_bool(_clock.paused).is_false()
+
+
+func test_an_unlock_reached_while_play_runs_under_offers_waits_for_the_sheet() -> void:
+	_press_speed(1)
+	_panel.open()
+	_press_speed(3)
+	assert_bool(_clock.paused).is_false()
+	assert_int(_ticks_after(0.11)).is_equal(6)
+	_guide.open_dialog([2])
+	assert_bool(_guide.is_open()).is_false()
+	assert_bool(_panel.is_open()).is_true()
+	assert_bool(_clock.paused).is_true()
+	assert_int(_ticks_after(0.11)).is_equal(0)
+	_panel.close()
+	assert_bool(_guide.is_open()).is_true()
 	assert_bool(_clock.paused).is_true()
 	_guide.dismiss()
 	assert_bool(_clock.paused).is_false()
-	_panel.close()
-	assert_bool(_clock.paused).is_false()
+	assert_int(_clock.speed).is_equal(3)
 
 
 ## The old dialog's layer leaves the tree a frame after a replacement; that

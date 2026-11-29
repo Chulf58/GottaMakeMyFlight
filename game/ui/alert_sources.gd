@@ -433,10 +433,12 @@ static func charter_gap(desk: OfferDesk, flights: FlightSim = null) -> Array[Dic
 		return [
 			{
 				"key": CHARTER_GAP,
-				"title": _translator.tr("Charter available"),
+				"title": _translator.tr("Bonus flight today"),
 				"detail":
-				_translator.tr("One-off {time} flight to {destination} · click to review").format(
-					{"time": time, "destination": charter["destination"]}
+				(
+					_translator
+					. tr("Optional one-time {time} flight to {destination} · click to review")
+					. format({"time": time, "destination": charter["destination"]})
 				),
 				"targets": [],
 				"show_after": 0,

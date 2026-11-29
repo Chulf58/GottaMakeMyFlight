@@ -122,3 +122,60 @@ func test_the_new_lines_fit_the_card_text_width() -> void:
 		assert_float(width).is_greater(50.0)
 		assert_float(width).is_less_equal(room)
 	label.free()
+
+
+func test_accepting_a_daily_offer_closes_sheet_after_discard_and_releases_clock_hold() -> void:
+	var clock := SimClock.new()
+	clock.set_speed(2)
+	clock.set_paused(false)
+	_port.add_child(clock)
+	_panel.close()
+	_panel.clock = clock
+	_panel.open()
+	assert_bool(_panel.is_open()).is_true()
+	assert_bool(clock.paused).is_true()
+	assert_int(clock.holds.count()).is_equal(1)
+
+	await get_tree().process_frame
+	_panel.accept_button("O0N1").pressed.emit()
+	assert_bool(_panel.is_discard_animating()).is_true()
+	assert_bool(_panel.is_open()).is_true()
+
+	var safety := 0
+	while _panel.is_discard_animating() and safety < 40:
+		safety += 1
+		await get_tree().create_timer(0.05).timeout
+	await get_tree().process_frame
+	assert_bool(_panel.is_discard_animating()).is_false()
+	assert_bool(_panel.is_open()).is_false()
+	assert_bool(clock.paused).is_false()
+	assert_int(clock.speed).is_equal(2)
+	assert_int(clock.holds.count()).is_equal(0)
+
+
+func test_passing_all_offers_closes_sheet_after_discard_and_releases_clock_hold() -> void:
+	var clock := SimClock.new()
+	clock.set_speed(3)
+	clock.set_paused(false)
+	_port.add_child(clock)
+	_panel.close()
+	_panel.clock = clock
+	_panel.open()
+	assert_bool(_panel.is_open()).is_true()
+	assert_bool(clock.paused).is_true()
+	assert_int(clock.holds.count()).is_equal(1)
+
+	await get_tree().process_frame
+	_panel.pass_button().pressed.emit()
+	assert_bool(_panel.is_discard_animating()).is_true()
+
+	var safety := 0
+	while _panel.is_discard_animating() and safety < 40:
+		safety += 1
+		await get_tree().create_timer(0.05).timeout
+	await get_tree().process_frame
+	assert_bool(_panel.is_discard_animating()).is_false()
+	assert_bool(_panel.is_open()).is_false()
+	assert_bool(clock.paused).is_false()
+	assert_int(clock.speed).is_equal(3)
+	assert_int(clock.holds.count()).is_equal(0)

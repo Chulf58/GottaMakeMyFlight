@@ -301,7 +301,7 @@ func test_cards_show_airline_badge_monogram_and_tailored_route_pitch() -> void:
 	assert_str(pitch.text).is_not_empty()
 	var charter := TestOfferBoard.record("CH01", 0, 720)
 	charter[FlightContract.ONE_OFF_DAY_KEY] = 0
-	assert_str(OfferPanel.route_pitch(charter)).contains("charter hop")
+	assert_str(OfferPanel.route_pitch(charter)).contains("Optional single extra flight")
 	var top_fare := TestOfferBoard.record("O0N8", 0, 720)
 	top_fare[FlightContract.TRAITS_KEY] = {
 		"up": OfferTraits.TOP_FARE, "down": "miss_fine", "level": 1
@@ -335,7 +335,10 @@ func test_new_offer_and_hint_msgids_are_translated_and_in_messages_pot() -> void
 	var expected := [
 		["", "Airline offers available"],
 		["", "Airlines are ready with new flights — click Offers at the top to review contracts."],
-		["", "Last-minute charter hop to {destination} — light bags, quick turnaround."],
+		[
+			"",
+			"Optional single extra flight to {destination} today — quick turnaround, no daily commitment."
+		],
 		["", "Premium cabin demand to {destination} — passengers pay top fare."],
 		["", "Holiday crowd bound for {destination} — plenty of time to shop."],
 		["", "Smooth bag handling to {destination} — {airline} covers missed bags."],

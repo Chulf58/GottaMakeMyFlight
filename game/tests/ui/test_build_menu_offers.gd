@@ -1,8 +1,9 @@
 class_name TestBuildMenuOffers
 extends GdUnitTestSuite
-## Build mode pauses the clock via a yielding ClockHolds hold while OfferPanel
-## stays unpaused (decision
-## build-mode-auto-pause-restored-while-offers-planner-stay-unpaused, 9e86b858):
+## Build mode and the Offers sheet both pause the clock via yielding ClockHolds
+## holds (decisions
+## build-mode-auto-pause-restored-while-offers-planner-stay-unpaused, 9e86b858,
+## and offer-panel-restores-clockholds-auto-pause-while-open, effc9074):
 ## closing the Offers sheet inside build mode keeps the game paused, and opening
 ## a build tray over the sheet closes the sheet and pauses until build mode ends.
 
@@ -77,7 +78,8 @@ func test_closing_the_offers_sheet_inside_build_mode_keeps_the_game_paused() -> 
 func test_a_tray_opened_over_the_offers_sheet_closes_sheet_and_pauses_until_closed() -> void:
 	_press_speed(3)
 	_panel.open()
-	assert_bool(_clock.paused).is_false()
+	assert_bool(_panel.is_open()).is_true()
+	assert_bool(_clock.paused).is_true()
 	_menu.press_category(STRUCTURE)
 	assert_bool(_panel.is_open()).is_false()
 	_menu.build_session.sync()
