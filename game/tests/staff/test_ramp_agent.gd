@@ -161,10 +161,11 @@ func test_baggage_cart_hard_wait_none_hired_vs_all_busy_and_release_on_return() 
 	_bag_world.flights.add_flight("Z2", PassengerTestWorld.starts_with(3900, 4000))
 	var staff := _dispatch.staff
 	var desk := _bag_world.line()
+	assert_str(_dispatch.block_state()).is_equal("none")
 	var bag := _bag_world.sim.check_in(1, BagTestWorld.FLIGHT, desk)
 	_bag_world.run_to(BagTestWorld.ARRIVAL)
 	assert_int(bag.state).is_equal(Bag.State.IN_ROOM)
-	assert_str(_dispatch.block_state()).is_equal("none")
+	assert_str(_dispatch.block_state()).is_equal("none_hired")
 
 	_bag_world.run_to(bag.cutoff_tick)
 	assert_array(_bag_world.sim.shuttles()).is_empty()

@@ -179,6 +179,8 @@ signal loaded(ok: bool)
 ## 51: Bag Room Rethink B2: BaggageSnapshot v5 (TO_BAG_ROOM/TRANSFER_OUT/TRANSFER_IN
 ## phases, bay_door_id, transfer_start_tick, pickup/bay anchors, carried_bag_ids);
 ## version 50 saves are refused (no migration).
+## 52: Incremental outbound cart loading: BaggageSnapshot v6 (WAIT_BAGS_OUT phase);
+## version 51 saves are refused (no migration).
 ## 53: FlightSim v16 (MEDIUM_DEBOARDING_TICKS = 240, LARGE_DEBOARDING_TICKS = 400,
 ## LARGE_BOARDING_TICKS = 1800); version 52 saves are refused (no migration).
 const SAVE_VERSION := 53

@@ -152,7 +152,7 @@ const HUNGER_START_MAX := 53
 const HUNGER_MAX := 100
 const HUNGRY_AT := 50
 ## Hunger rises +1 once every this many passenger beats (seconds).
-const HUNGER_RISE_BEATS := 16
+const HUNGER_RISE_BEATS := 9
 ## A hungry passenger with no visit loses a mood point every this many beats.
 const HUNGRY_MOOD_BEATS := 5
 ## A refused hungry passenger tries again after this long.
@@ -160,17 +160,21 @@ const HUNGER_RETRY_TICKS := 100
 ## A refused browse retries sooner than a completed visit's cooldown so passing
 ## a busy or landside venue does not block later airside or hunger visits.
 const BROWSE_RETRY_TICKS := 120
-## Browsing: how near a cafe's order spot a walking passenger must pass, by
-## octile distance first and then by path; airside and arriving passengers
-## browse more.
+## Browsing: how near a cafe's order spot a walking or gate-waiting passenger
+## must pass, by octile distance first and then by path; airside and arriving
+## passengers browse more.
 const BROWSE_REACH_MM := 5500
-const AIRSIDE_BROWSE_REACH_MM := 8500
+const NEAR_AIRSIDE_BROWSE_REACH_MM := 8500
+const AIRSIDE_BROWSE_REACH_MM := 20000
 const ARRIVAL_BROWSE_REACH_MM := 15000
 ## A browser drops in only with this much spare beyond the margin. Boarding
 ## caps the spare: in the reference flight a passenger who reaches the gate
 ## early has about 220 ticks beyond the margin, whatever it does before.
-const BROWSE_SPARE_TICKS := 200
-const BROWSE_COOLDOWN_TICKS := 600
+const BROWSE_SPARE_TICKS := 120
+const BROWSE_COOLDOWN_TICKS := 1200
+## Share of passengers willing to detour past near-door reach or leave a gate
+## seat for a spare-time cafe browse.
+const GATE_BROWSE_PERCENT := 15
 ## Spend in whole percent: mood 0 spends 80% of the base, 100 spends 120%.
 const MOOD_SPEND_MIN := 80
 const MOOD_SPEND_SPAN := 40
@@ -314,8 +318,10 @@ func wants_food(p: Passenger) -> bool:
 	return p.hunger >= HUNGRY_AT and _may_start(p)
 
 
-## Whether `p`, not hungry, is walking past a cafe within its browse reach and
-## may start a visit now.
+## Whether `p`, not hungry, is walking past or waiting at the gate near a cafe
+## within its browse reach and may start a visit now. Near-door passers-by
+## may always drop in; extended-reach detours and gate waiters only do so for
+## the spontaneous GATE_BROWSE_PERCENT cohort.
 func wants_browse(p: Passenger) -> bool:
 	if p.hunger >= HUNGRY_AT or not _may_start(p):
 		return false
@@ -330,7 +336,12 @@ func wants_browse(p: Passenger) -> bool:
 			]
 		)
 	)
-	return walking and _passing_cafe(p)
+	var at_gate := p.stage in [Passenger.Stage.SEATED, Passenger.Stage.STANDING]
+	if not walking and not at_gate:
+		return false
+	if walking and _passing_cafe(p, _near_reach_mm(p)):
+		return true
+	return _is_gate_browser(p) and _passing_cafe(p, _reach_mm(p))
 
 
 ## A wanted visit could not start: `p` waits HUNGER_RETRY_TICKS before trying
@@ -990,20 +1001,30 @@ func _may_start(p: Passenger) -> bool:
 	)
 
 
+func _near_reach_mm(p: Passenger) -> int:
+	if p.is_arriving():
+		return ARRIVAL_BROWSE_REACH_MM
+	return NEAR_AIRSIDE_BROWSE_REACH_MM if p.cleared else BROWSE_REACH_MM
+
+
 func _reach_mm(p: Passenger) -> int:
 	if p.is_arriving():
 		return ARRIVAL_BROWSE_REACH_MM
 	return AIRSIDE_BROWSE_REACH_MM if p.cleared else BROWSE_REACH_MM
 
 
-## Whether some open counter's order spot is within the passenger's browse
-## reach, by octile distance (the cheap first test; _plans() checks the path).
-func _passing_cafe(p: Passenger) -> bool:
+static func _is_gate_browser(p: Passenger) -> bool:
+	return WishTable._mix(p.id ^ 0x43414645) % 100 < GATE_BROWSE_PERCENT
+
+
+## Whether some open counter's order spot is within `reach` of `p`, by octile
+## distance (the cheap first test; _plans() checks the path).
+func _passing_cafe(p: Passenger, reach := -1) -> bool:
 	refresh()
-	var reach := _reach_mm(p)
+	var limit := _reach_mm(p) if reach < 0 else reach
 	for cafe in layout.cafes:
 		for counter in cafe["counters"]:
-			if _open(counter["id"]) and Passenger.octile_mm(p.at, counter["lane"][0]) <= reach:
+			if _open(counter["id"]) and Passenger.octile_mm(p.at, counter["lane"][0]) <= limit:
 				return true
 	return false
 

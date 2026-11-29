@@ -1,4 +1,4 @@
-[gd_scene load_steps=58 format=3]
+[gd_scene load_steps=59 format=3]
 
 [ext_resource type="PackedScene" path="res://camera/tycoon_camera.tscn" id="1_cam"]
 [ext_resource type="Script" path="res://core/sim_clock.gd" id="2_clock"]
@@ -56,6 +56,7 @@
 [ext_resource type="Script" path="res://airside/bus_shuttle_sim.gd" id="57_busshuttle"]
 [ext_resource type="Script" path="res://airside/bus_view.gd" id="58_busview"]
 [ext_resource type="Script" path="res://economy/airport_goals.gd" id="59_goals"]
+[ext_resource type="Script" path="res://world/day_night_cycle.gd" id="60_daynight"]
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
 size = Vector2(2400, 2400)
@@ -75,6 +76,14 @@ tonemap_mode = 2
 
 [node name="SimClock" type="Node" parent="."]
 script = ExtResource("2_clock")
+
+[node name="DayNightCycle" type="Node" parent="." node_paths=PackedStringArray("clock", "world_environment", "sun", "airfield_backdrop", "build_mode")]
+script = ExtResource("60_daynight")
+clock = NodePath("../SimClock")
+world_environment = NodePath("../WorldEnvironment")
+sun = NodePath("../Sun")
+airfield_backdrop = NodePath("../Airside/AirfieldBackdrop")
+build_mode = NodePath("../BuildMode")
 
 [node name="DayLedger" type="Node" parent="." node_paths=PackedStringArray("clock", "finances")]
 script = ExtResource("29_dayledger")
@@ -430,7 +439,7 @@ director = NodePath("../IncidentDirector")
 clock = NodePath("../SimClock")
 save_game = NodePath("../SaveGame")
 
-[node name="GameMenu" type="Node" parent="." node_paths=PackedStringArray("director", "clock", "build_menu", "build_mode", "save_game", "quit_log")]
+[node name="GameMenu" type="Node" parent="." node_paths=PackedStringArray("director", "clock", "build_menu", "build_mode", "save_game", "quit_log", "day_night_cycle")]
 script = ExtResource("50_gamemenu")
 director = NodePath("../IncidentDirector")
 clock = NodePath("../SimClock")
@@ -438,6 +447,7 @@ build_menu = NodePath("../BuildMenu")
 build_mode = NodePath("../BuildMode")
 save_game = NodePath("../SaveGame")
 quit_log = NodePath("../QuitLogRecorder")
+day_night_cycle = NodePath("../DayNightCycle")
 
 [node name="OfferPanel" type="CanvasLayer" parent="." node_paths=PackedStringArray("desk", "flights", "clock", "build_mode", "save_game")]
 layer = 2

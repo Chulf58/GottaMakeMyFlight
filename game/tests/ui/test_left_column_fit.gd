@@ -84,14 +84,14 @@ func test_the_mood_legend_card_clears_the_departures_row() -> void:
 	assert_float(card.position.y).is_equal_approx(mood.position.y, 0.5)
 
 
-## The bottom-left follow card is in LeftColumn.FLOOR_GROUP (while
-## PassengerInspect moved to the bottom-right floor group): the staff hint
-## card's room ends a GAP above its top, and the shown hint card folds there.
+## Both PassengerInspect and FollowCard belong to LeftColumn.FLOOR_GROUP (and not
+## RIGHT_FLOOR_GROUP): the staff hint card's room ends a GAP above their top,
+## and the shown hint card folds there.
 func test_the_follow_card_caps_the_staff_hint_card() -> void:
 	var inspect := _main.find_child("PassengerInspect", true, false) as PassengerInspect
 	assert_object(inspect).is_not_null()
-	assert_bool(inspect.is_in_group(LeftColumn.FLOOR_GROUP)).is_false()
-	assert_bool(inspect.is_in_group(BottomDocks.RIGHT_FLOOR_GROUP)).is_true()
+	assert_bool(inspect.is_in_group(LeftColumn.FLOOR_GROUP)).is_true()
+	assert_bool(inspect.is_in_group(BottomDocks.RIGHT_FLOOR_GROUP)).is_false()
 	var follow := _main.find_child("FollowCard", true, false) as Control
 	assert_object(follow).is_not_null()
 	assert_bool(follow.is_in_group(LeftColumn.FLOOR_GROUP)).is_true()

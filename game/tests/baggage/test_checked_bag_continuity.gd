@@ -190,7 +190,6 @@ func test_no_cart_before_doors_close_misses_bag_late() -> void:
 func test_one_by_one_visible_cart_loading_preserves_colors_across_ticks() -> void:
 	var w := BagTestWorld.make(self, 600)
 	var desk := w.line()
-	PassengerTestWorld.place(w.grid, &"baggage_cart", Vector2i(11, 7), 0)
 	var views: BaggageViews = auto_free(BaggageViews.new())
 	views.clock = w.clock
 	views.sim = w.sim
@@ -204,9 +203,11 @@ func test_one_by_one_visible_cart_loading_preserves_colors_across_ticks() -> voi
 		assert_int(bag.state).is_equal(Bag.State.IN_ROOM)
 	assert_int(views.active_count()).is_equal(3)
 
-	w.run_to(b0.cutoff_tick)
+	PassengerTestWorld.place(w.grid, &"baggage_cart", Vector2i(11, 7), 0)
+	w.step()
 	assert_int(w.sim.shuttles().size()).is_equal(1)
 	var shuttle := w.sim.shuttles()[0]
+	var load_start := shuttle.transfer_start_tick
 	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TRANSFER_OUT)
 	assert_int(shuttle.bag_ids.size()).is_equal(0)
 	assert_int(shuttle.carried_bag_ids.size()).is_equal(2)
@@ -214,7 +215,7 @@ func test_one_by_one_visible_cart_loading_preserves_colors_across_ticks() -> voi
 	assert_int(views.shuttle_bag_count(shuttle.id)).is_equal(0)
 	assert_int(views.active_count()).is_equal(1)
 
-	w.run_to(b0.cutoff_tick + shuttle.load_step_ticks)
+	w.run_to(load_start + shuttle.load_step_ticks)
 	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TRANSFER_OUT)
 	assert_int(shuttle.bag_ids.size()).is_equal(2)
 	assert_int(shuttle.carried_bag_ids.size()).is_equal(0)
@@ -222,7 +223,7 @@ func test_one_by_one_visible_cart_loading_preserves_colors_across_ticks() -> voi
 	assert_int(views.shuttle_bag_count(shuttle.id)).is_equal(2)
 	assert_int(views.active_count()).is_equal(1)
 
-	w.run_to(b0.cutoff_tick + shuttle.load_step_ticks * 2)
+	w.run_to(load_start + shuttle.load_step_ticks * 2)
 	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TRANSFER_OUT)
 	assert_int(shuttle.bag_ids.size()).is_equal(2)
 	assert_int(shuttle.carried_bag_ids.size()).is_equal(1)
@@ -230,8 +231,8 @@ func test_one_by_one_visible_cart_loading_preserves_colors_across_ticks() -> voi
 	assert_int(views.shuttle_bag_count(shuttle.id)).is_equal(2)
 	assert_int(views.active_count()).is_equal(0)
 
-	w.run_to(shuttle.start_tick)
-	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.OUTBOUND)
+	w.run_to(load_start + shuttle.load_step_ticks * 3)
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
 	assert_int(shuttle.bag_ids.size()).is_equal(3)
 	assert_int(views.shuttle_bag_count(shuttle.id)).is_equal(3)
 	var cart_nodes: Array[Node3D] = views.shuttle_bag_nodes(shuttle.id)
@@ -239,6 +240,10 @@ func test_one_by_one_visible_cart_loading_preserves_colors_across_ticks() -> voi
 	assert_bool(_bag_swatch_color(cart_nodes[0]).is_equal_approx(Bag.suitcase_color(0))).is_true()
 	assert_bool(_bag_swatch_color(cart_nodes[1]).is_equal_approx(Bag.suitcase_color(2))).is_true()
 	assert_bool(_bag_swatch_color(cart_nodes[2]).is_equal_approx(Bag.suitcase_color(4))).is_true()
+
+	w.run_to(b0.cutoff_tick)
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.OUTBOUND)
+	assert_int(shuttle.bag_ids.size()).is_equal(3)
 
 	w.run_to(shuttle.unload_tick)
 	assert_int(w.sim.loaded_total).is_equal(3)
@@ -249,11 +254,12 @@ func test_one_by_one_visible_cart_loading_preserves_colors_across_ticks() -> voi
 func test_mid_load_snapshot_round_trip_and_rejects_previous_save_version() -> void:
 	var ctrl := BagTestWorld.make(self, 600)
 	var desk := ctrl.line()
-	PassengerTestWorld.place(ctrl.grid, &"baggage_cart", Vector2i(11, 7), 0)
 	var c0 := ctrl.sim.check_in(1, BagTestWorld.FLIGHT, desk, 1)
 	var c1 := ctrl.sim.check_in(2, BagTestWorld.FLIGHT, desk, 3)
 	var c2 := ctrl.sim.check_in(3, BagTestWorld.FLIGHT, desk, 5)
-	ctrl.run_to(c0.cutoff_tick)
+	ctrl.run_to(250)
+	PassengerTestWorld.place(ctrl.grid, &"baggage_cart", Vector2i(11, 7), 0)
+	ctrl.step()
 	var shuttle := ctrl.sim.shuttles()[0]
 	ctrl.run_to(shuttle.transfer_start_tick + shuttle.load_step_ticks)
 	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TRANSFER_OUT)
@@ -303,13 +309,14 @@ func test_mid_load_snapshot_round_trip_and_rejects_previous_save_version() -> vo
 func test_malformed_loading_snapshot_and_cross_flight_bags_are_refused() -> void:
 	var w := BagTestWorld.make(self, 600)
 	var desk := w.line()
-	PassengerTestWorld.place(w.grid, &"baggage_cart", Vector2i(11, 7), 0)
 	assert_bool(w.flights.add_flight("GMF202", PassengerTestWorld.starts_with(550, 650))).is_true()
-	var b0 := w.sim.check_in(1, BagTestWorld.FLIGHT, desk, 0)
+	w.sim.check_in(1, BagTestWorld.FLIGHT, desk, 0)
 	w.sim.check_in(2, BagTestWorld.FLIGHT, desk, 1)
 	w.sim.check_in(3, BagTestWorld.FLIGHT, desk, 2)
 	var xbag := w.sim.check_in(4, "GMF202", desk, 3)
-	w.run_to(b0.cutoff_tick)
+	w.run_to(250)
+	PassengerTestWorld.place(w.grid, &"baggage_cart", Vector2i(11, 7), 0)
+	w.step()
 	assert_int(w.sim.shuttles().size()).is_equal(1)
 	var shuttle := w.sim.shuttles()[0]
 	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TRANSFER_OUT)
@@ -369,11 +376,12 @@ func test_mid_loading_cart_room_and_belt_end_removals() -> void:
 	# Case A: removing cart mid-TRANSFER_OUT loses carried bags and keeps pending IN_ROOM.
 	var wa := BagTestWorld.make(self, 600)
 	var desk_a := wa.line()
-	var cart_a := wa.cart()
 	var a0 := wa.sim.check_in(1, BagTestWorld.FLIGHT, desk_a, 0)
 	var a1 := wa.sim.check_in(2, BagTestWorld.FLIGHT, desk_a, 1)
 	var a2 := wa.sim.check_in(3, BagTestWorld.FLIGHT, desk_a, 2)
-	wa.run_to(a0.cutoff_tick)
+	wa.run_to(250)
+	var cart_a := wa.cart()
+	wa.step()
 	assert_int(wa.sim.shuttles()[0].carried_bag_ids.size()).is_equal(2)
 	assert_int(wa.sim.shuttles()[0].pending_bag_ids.size()).is_equal(1)
 	assert_bool(wa.grid.apply(BuildEdit.remove_object(cart_a)).ok).is_true()
@@ -388,11 +396,12 @@ func test_mid_loading_cart_room_and_belt_end_removals() -> void:
 	# Case B: removing bag_room mid-TRANSFER_OUT drops pending LOST and delivers carried bags.
 	var wb := BagTestWorld.make(self, 600)
 	var desk_b := wb.line()
-	wb.cart()
 	var b0 := wb.sim.check_in(1, BagTestWorld.FLIGHT, desk_b, 0)
 	var b1 := wb.sim.check_in(2, BagTestWorld.FLIGHT, desk_b, 1)
 	var b2 := wb.sim.check_in(3, BagTestWorld.FLIGHT, desk_b, 2)
-	wb.run_to(b0.cutoff_tick)
+	wb.run_to(250)
+	wb.cart()
+	wb.step()
 	var sb := wb.sim.shuttles()[0]
 	var room_id := wb.grid.room_at(BagTestWorld.END)
 	assert_bool(wb.grid.apply(BuildEdit.remove_room(room_id)).ok).is_true()
@@ -400,24 +409,26 @@ func test_mid_loading_cart_room_and_belt_end_removals() -> void:
 	assert_int(b2.state).is_equal(Bag.State.MISSED)
 	assert_int(b2.cause).is_equal(Bag.Cause.LOST)
 	assert_array(sb.pending_bag_ids).is_empty()
-	wb.run_to(sb.unload_tick)
+	wb.run_to(sb.return_tick)
 	assert_int(b0.state).is_equal(Bag.State.LOADED)
 	assert_int(b1.state).is_equal(Bag.State.LOADED)
 
 	# Case C: removing belt end mid-TRANSFER_OUT drops pending LOST and delivers carried bags.
 	var wc := BagTestWorld.make(self, 600)
 	var desk_c := wc.line()
-	wc.cart()
 	var c0 := wc.sim.check_in(1, BagTestWorld.FLIGHT, desk_c, 0)
 	var c1 := wc.sim.check_in(2, BagTestWorld.FLIGHT, desk_c, 1)
 	var c2 := wc.sim.check_in(3, BagTestWorld.FLIGHT, desk_c, 2)
-	wc.run_to(c0.cutoff_tick)
+	wc.run_to(250)
+	wc.cart()
+	wc.step()
 	var sc := wc.sim.shuttles()[0]
 	wc.unlay(BagTestWorld.END)
 	wc.step()
 	assert_int(c2.state).is_equal(Bag.State.MISSED)
 	assert_int(c2.cause).is_equal(Bag.Cause.LOST)
 	assert_array(sc.pending_bag_ids).is_empty()
+	wc.run_to(c0.cutoff_tick)
 	wc.run_to(sc.unload_tick)
 	assert_int(c0.state).is_equal(Bag.State.LOADED)
 	assert_int(c1.state).is_equal(Bag.State.LOADED)

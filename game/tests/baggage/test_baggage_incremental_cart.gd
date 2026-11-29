@@ -1,0 +1,511 @@
+class_name TestBaggageIncrementalCart
+extends GdUnitTestSuite
+## Incremental outbound cart loading (WAIT_BAGS_OUT), PassengerSim check-in
+## completion check, cutoff/hard-deadline safety, 1-cart inbound & earlier-
+## flight preemption, and SaveGame/BaggageSnapshot v6 WAIT_BAGS_OUT round-trip.
+
+const RAMP := StaffMember.Role.RAMP
+
+
+func before() -> void:
+	PassengerTestWorld.tracker = self
+
+
+func after() -> void:
+	PassengerTestWorld.tracker = null
+
+
+func _wire_passenger_bag_world() -> Dictionary:
+	var pw := PassengerTestWorld.reference_world(7)
+	BagRoomKit.connect_reference_desk2(pw.grid)
+	# Remove unconnected desk 1 so every passenger checks in onto the connected belt.
+	var desks: Array[int] = pw.sim.layout.desks.duplicate()
+	desks.sort()
+	if desks.size() > 1:
+		pw.grid.apply(BuildEdit.remove_object(desks[0]))
+	var bags := auto_free(BaggageSim.new()) as BaggageSim
+	bags.bind(pw.clock, pw.flights, pw.grid, pw.sim)
+	var finances := auto_free(Finances.new()) as Finances
+	finances.clock = pw.clock
+	finances.start_new_game()
+	var dispatch := auto_free(RampDispatch.new()) as RampDispatch
+	dispatch.bind(pw.clock, pw.staff, bags, pw.flights, finances, null)
+	pw.staff.hire(RAMP)
+	var views := auto_free(BaggageViews.new()) as BaggageViews
+	views.clock = pw.clock
+	views.sim = bags
+	add_child(views)
+	return {"pw": pw, "bags": bags, "dispatch": dispatch, "views": views}
+
+
+func _build_shared_inbound_outbound_world(
+	in_starts: Array[int], out_starts: Array[int]
+) -> Dictionary:
+	var grid := PassengerTestWorld.floored(Vector2i(20, 14))
+	for y in range(0, 4):
+		for x in range(0, 20):
+			grid.apply(BuildEdit.remove_floor(Vector2i(x, y)))
+	for y in range(4, 14):
+		grid.apply(BuildEdit.remove_floor(Vector2i(19, y)))
+	(
+		assert_bool(grid.apply(BuildEdit.place_room(Rect2i(13, 4, 4, 5), BeltShaper.BAG_ROOM)).ok)
+		. is_true()
+	)
+	var bay := BuildEdit.place_object(BuildCatalog.BAY_DOOR_ID, Vector2i(14, 4), 0)
+	for edit: BuildEdit in DoorPlacement.edits_for(grid, bay):
+		assert_bool(grid.apply(edit).ok).is_true()
+	var cart_id := PassengerTestWorld.place(grid, BaggageSim.CART_DEF, Vector2i(15, 5), 0)
+	assert_int(cart_id).is_greater(0)
+	var desk_id := PassengerTestWorld.place(grid, BeltShaper.DESK, Vector2i(2, 7), 0)
+	var out_plan := BeltShaper.plan_line(grid, Vector2i(3, 6), Vector2i(13, 6), 0)
+	assert_bool(out_plan.result.ok).is_true()
+	for res in grid.apply_batch(out_plan.edits):
+		assert_bool(res.ok).is_true()
+	(
+		assert_bool(
+			grid.apply(BuildEdit.place_room(Rect2i(7, 8, 6, 4), BeltShaper.BAGGAGE_CLAIM)).ok
+		)
+		. is_true()
+	)
+	(
+		assert_bool(
+			grid.apply(BuildEdit.place_object(BeltShaper.CLAIM_CAROUSEL, Vector2i(8, 9), 0)).ok
+		)
+		. is_true()
+	)
+	assert_bool(grid.apply(BuildEdit.place_object(BeltShaper.END, Vector2i(13, 8), 1)).ok).is_true()
+	var in_cells: Array[Vector2i] = [Vector2i(10, 8), Vector2i(11, 8), Vector2i(12, 8)]
+	for c in in_cells:
+		var plan := BeltShaper.plan_line(grid, c, c, 0)
+		assert_bool(plan.result.ok).is_true()
+		for res in grid.apply_batch(plan.edits):
+			assert_bool(res.ok).is_true()
+	in_cells.append(Vector2i(13, 8))
+	for res in grid.apply_batch(BeltShaper.reshape_edits(grid, in_cells)):
+		assert_bool(res.ok).is_true()
+
+	var clock := auto_free(SimClock.new()) as SimClock
+	var flights := auto_free(FlightSim.new()) as FlightSim
+	flights.bind_clock(clock)
+	assert_bool(flights.add_flight("GMF_IN", in_starts)).is_true()
+	assert_bool(flights.add_flight("GMF_OUT", out_starts)).is_true()
+	var sim := auto_free(BaggageSim.new()) as BaggageSim
+	sim.bind(clock, flights, grid)
+	var pax := auto_free(PassengerSim.new()) as PassengerSim
+	pax.clock = clock
+	pax.flights = flights
+	pax.grid = grid
+	pax.layout = TerminalLayout.new()
+	pax.layout.rebuild(grid)
+	var staff := auto_free(StaffSim.new()) as StaffSim
+	pax.staff = staff
+	staff.sim = pax
+	staff.hire(RAMP)
+	var fin := auto_free(Finances.new()) as Finances
+	fin.clock = clock
+	fin.start_new_game()
+	var disp := auto_free(RampDispatch.new()) as RampDispatch
+	disp.bind(clock, staff, sim, flights, fin, null)
+	clock.advance(SimClock.STEP)
+	assert_bool(sim.routes.has_connected_baggage_claim()).is_true()
+	return {
+		"grid": grid,
+		"clock": clock,
+		"flights": flights,
+		"sim": sim,
+		"staff": staff,
+		"desk_id": desk_id,
+		"cart_id": cart_id,
+	}
+
+
+func test_incremental_trickle_waits_for_all_passengers_then_delivers_once() -> void:
+	var ctx := _wire_passenger_bag_world()
+	var pw: PassengerTestWorld = ctx["pw"]
+	var bags: BaggageSim = ctx["bags"]
+	var views: BaggageViews = ctx["views"]
+	var fid := PassengerTestWorld.FLIGHT
+	var doors := pw.flights.doors_close_tick(fid)
+	var dispatched := []
+	bags.shuttle_dispatched.connect(
+		func(sid: int, f: String, cid: int) -> void: dispatched.append([sid, f, cid])
+	)
+
+	# Schedule 3 passengers staggered across time: t=1, t=220, t=440.
+	PassengerLifecycle.add_spawn(pw.sim, 1, fid, 0)
+	PassengerLifecycle.add_spawn(pw.sim, 220, fid, 1)
+	PassengerLifecycle.add_spawn(pw.sim, 440, fid, 0)
+	assert_bool(pw.sim.has_pending_checkins(fid)).is_true()
+
+	var shuttle: BaggageShuttle = null
+	var saw_wait_with_1 := false
+	var saw_wait_with_2 := false
+	var saw_resume_for_2 := false
+	var departed_tick := -1
+	for _i in 1500:
+		pw.step()
+		views.draw()
+		if not bags.shuttles().is_empty():
+			var s := bags.shuttles()[0]
+			if shuttle == null:
+				shuttle = s
+			else:
+				assert_int(s.id).is_equal(shuttle.id)
+			if s.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT:
+				assert_bool(s.carrying_bags()).is_true()
+				assert_vector(s.pose_at(pw.clock.tick, pw.grid).origin).is_equal_approx(
+					s.origin_world, Vector3.ONE * 0.01
+				)
+				if s.bag_ids.size() == 1:
+					saw_wait_with_1 = true
+				elif s.bag_ids.size() == 2:
+					saw_wait_with_2 = true
+			elif (
+				s.phase == BaggageShuttle.Phase.TRANSFER_OUT
+				and saw_wait_with_1
+				and s.bag_ids.size() == 1
+			):
+				saw_resume_for_2 = true
+			elif s.phase == BaggageShuttle.Phase.OUTBOUND and departed_tick < 0:
+				departed_tick = pw.clock.tick
+				assert_int(s.bag_ids.size()).is_equal(3)
+				assert_bool(pw.sim.has_pending_checkins(fid)).is_false()
+		if bags.loaded_total == 3 and bags.shuttles().is_empty():
+			break
+
+	assert_bool(saw_wait_with_1).is_true()
+	assert_bool(saw_resume_for_2).is_true()
+	assert_bool(saw_wait_with_2).is_true()
+	assert_int(departed_tick).is_greater(0)
+	assert_int(departed_tick).is_less(doors - BaggageSim.LOAD_LEAD_TICKS)
+	assert_int(dispatched.size()).is_equal(1)
+	assert_int(bags.loaded_total).is_equal(3)
+	pw.free_all()
+
+
+func test_no_show_passenger_cutoff_dispatches_staged_bags_and_loads_before_doors_close() -> void:
+	var ctx := _wire_passenger_bag_world()
+	var pw: PassengerTestWorld = ctx["pw"]
+	var bags: BaggageSim = ctx["bags"]
+	var fid := PassengerTestWorld.FLIGHT
+	var doors := pw.flights.doors_close_tick(fid)
+	# p1 spawns immediately and checks in; p2 is scheduled past doors_close (no-show).
+	PassengerLifecycle.add_spawn(pw.sim, 1, fid, 0)
+	PassengerLifecycle.add_spawn(pw.sim, doors + 100, fid, 1)
+
+	var cutoff := doors - BaggageSim.LOAD_LEAD_TICKS
+	var saw_waiting_before_cutoff := false
+	var departed_tick := -1
+	while pw.clock.tick < doors:
+		pw.step()
+		if not bags.shuttles().is_empty():
+			var s := bags.shuttles()[0]
+			if pw.clock.tick < cutoff and s.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT:
+				saw_waiting_before_cutoff = true
+			if s.phase == BaggageShuttle.Phase.OUTBOUND and departed_tick < 0:
+				departed_tick = pw.clock.tick
+				assert_int(s.unload_tick).is_less(doors)
+
+	assert_bool(saw_waiting_before_cutoff).is_true()
+	assert_int(departed_tick).is_equal(cutoff)
+	assert_int(bags.loaded_total).is_equal(1)
+	assert_int(bags.missed_total).is_equal(0)
+	pw.free_all()
+
+
+func test_full_cart_dispatches_at_16_and_overflow_takes_followup_trip() -> void:
+	var w := BagTestWorld.make(self, 2000)
+	var desk := w.line()
+	w.cart()
+	var bags: Array[Bag] = []
+	for i in 18:
+		var b := w.sim.check_in(i + 1, BagTestWorld.FLIGHT, desk, i % 6)
+		b.state = Bag.State.IN_ROOM
+		b.cell = BagTestWorld.END
+		b.rest_tick = 10 + i
+		bags.append(b)
+	w.step()
+	assert_int(w.sim.shuttles().size()).is_equal(1)
+	var s1 := w.sim.shuttles()[0]
+	var s1_id := s1.id
+	while s1.phase == BaggageShuttle.Phase.TRANSFER_OUT:
+		w.step()
+	# Dispatched immediately upon hitting MAX_CART_BAGS (16) even well before cutoff (1800).
+	assert_int(w.clock.tick).is_less(1800)
+	assert_int(s1.phase).is_equal(BaggageShuttle.Phase.OUTBOUND)
+	assert_int(s1.bag_ids.size()).is_equal(BaggageViews.MAX_CART_BAGS)
+	w.run_to(s1.return_tick + 1)
+	assert_int(w.sim.loaded_total).is_equal(16)
+	# Remaining 2 overflow bags stage onto follow-up shuttle and load at cutoff.
+	assert_int(w.sim.shuttles().size()).is_equal(1)
+	var s2 := w.sim.shuttles()[0]
+	assert_int(s2.id).is_not_equal(s1_id)
+	w.run_to(1800)
+	w.run_to(s2.unload_tick)
+	assert_int(w.sim.loaded_total).is_equal(18)
+
+
+func test_inbound_preemption_early_dispatches_if_fits_else_returns_bags_to_room() -> void:
+	# Case A: generous PUSHBACK (1260) -> early-dispatches outbound cart, then serves inbound.
+	var ca := _build_shared_inbound_outbound_world(
+		[0, 1, 2, 3, 150, 200, 260, 1260, 1320, 1440, 1740, 1940],
+		[0, 1, 2, 3, 100, 150, 200, 2000, 2060, 2180, 2480, 2680]
+	)
+	var clk_a: SimClock = ca["clock"]
+	var sim_a: BaggageSim = ca["sim"]
+	var out_a := sim_a.check_in(1, "GMF_OUT", ca["desk_id"], 0)
+	out_a.state = Bag.State.IN_ROOM
+	out_a.cell = Vector2i(13, 6)
+	out_a.rest_tick = clk_a.tick
+	while clk_a.tick < 100:
+		clk_a.advance(SimClock.STEP)
+	assert_int(sim_a.shuttles().size()).is_equal(1)
+	assert_int(sim_a.shuttles()[0].phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+	while clk_a.tick < 150:
+		clk_a.advance(SimClock.STEP)
+	var in_a := Bag.new()
+	in_a.id = sim_a._next_id
+	sim_a._next_id += 1
+	in_a.inbound = true
+	in_a.flight = "GMF_IN"
+	in_a.state = Bag.State.ON_PLANE
+	in_a.created_tick = clk_a.tick
+	in_a.wait_tick = clk_a.tick
+	in_a.cutoff_tick = 1260
+	sim_a._bags.append(in_a)
+	sim_a._by_id[in_a.id] = in_a
+	clk_a.advance(SimClock.STEP)
+	assert_int(sim_a.shuttles().size()).is_equal(1)
+	assert_bool(sim_a.shuttles()[0].inbound).is_false()
+	assert_int(sim_a.shuttles()[0].phase).is_equal(BaggageShuttle.Phase.OUTBOUND)
+	for _i in 900:
+		clk_a.advance(SimClock.STEP)
+		if out_a.state == Bag.State.LOADED and in_a.state == Bag.State.ON_CAROUSEL:
+			break
+	assert_int(out_a.state).is_equal(Bag.State.LOADED)
+	assert_int(in_a.state).is_equal(Bag.State.ON_CAROUSEL)
+
+	# Case B: tight PUSHBACK (280) -> returns bags to IN_ROOM & cancels for inbound.
+	var cb := _build_shared_inbound_outbound_world(
+		[0, 1, 2, 3, 150, 200, 250, 260, 280, 340, 440, 540],
+		[0, 1, 2, 3, 100, 150, 200, 2000, 2060, 2180, 2480, 2680]
+	)
+	var clk_b: SimClock = cb["clock"]
+	var sim_b: BaggageSim = cb["sim"]
+	var out_b := sim_b.check_in(2, "GMF_OUT", cb["desk_id"], 1)
+	out_b.state = Bag.State.IN_ROOM
+	out_b.cell = Vector2i(13, 6)
+	out_b.rest_tick = clk_b.tick
+	while clk_b.tick < 100:
+		clk_b.advance(SimClock.STEP)
+	assert_int(sim_b.shuttles().size()).is_equal(1)
+	assert_int(sim_b.shuttles()[0].phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+	while clk_b.tick < 150:
+		clk_b.advance(SimClock.STEP)
+	var in_b := Bag.new()
+	in_b.id = sim_b._next_id
+	sim_b._next_id += 1
+	in_b.inbound = true
+	in_b.flight = "GMF_IN"
+	in_b.state = Bag.State.ON_PLANE
+	in_b.created_tick = clk_b.tick
+	in_b.wait_tick = clk_b.tick
+	in_b.cutoff_tick = 280
+	sim_b._bags.append(in_b)
+	sim_b._by_id[in_b.id] = in_b
+	clk_b.advance(SimClock.STEP)
+	assert_int(sim_b.shuttles().size()).is_equal(1)
+	assert_bool(sim_b.shuttles()[0].inbound).is_true()
+	assert_int(out_b.state).is_equal(Bag.State.IN_ROOM)
+	assert_int(out_b.shuttle_id).is_equal(0)
+	for _i in 600:
+		clk_b.advance(SimClock.STEP)
+		if in_b.state == Bag.State.ON_CAROUSEL:
+			break
+	assert_int(in_b.state).is_equal(Bag.State.ON_CAROUSEL)
+	assert_int(sim_b.inbound_lost_total).is_equal(0)
+
+
+func test_earlier_cutoff_flight_preempts_later_flight_holding_cart() -> void:
+	var w := BagTestWorld.make(self, 2000)
+	var desk := w.line()
+	w.cart()
+	(
+		assert_bool(w.flights.add_flight("GMF_EARLY", PassengerTestWorld.starts_with(600, 700)))
+		. is_true()
+	)
+	var b_late := w.sim.check_in(1, BagTestWorld.FLIGHT, desk, 0)
+	b_late.state = Bag.State.IN_ROOM
+	b_late.cell = BagTestWorld.END
+	b_late.rest_tick = 10
+	w.run_to(30)
+	assert_int(w.sim.shuttles().size()).is_equal(1)
+	assert_str(w.sim.shuttles()[0].flight).is_equal(BagTestWorld.FLIGHT)
+	assert_int(w.sim.shuttles()[0].phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+
+	# Earlier flight (doors=700, cutoff=500) gets a bag; later flight must release cart.
+	var b_early := w.sim.check_in(2, "GMF_EARLY", desk, 2)
+	b_early.state = Bag.State.IN_ROOM
+	b_early.cell = BagTestWorld.END
+	b_early.rest_tick = 31
+	var preempted_early := false
+	for _i in 650:
+		w.step()
+		if not w.sim.shuttles().is_empty() and w.sim.shuttles()[0].flight == "GMF_EARLY":
+			preempted_early = true
+		if b_late.state == Bag.State.LOADED and b_early.state == Bag.State.LOADED:
+			break
+	assert_bool(preempted_early).is_true()
+	assert_int(b_early.state).is_equal(Bag.State.LOADED)
+	assert_int(b_late.state).is_equal(Bag.State.LOADED)
+
+
+func test_agent_constrained_preemption_evicts_latest_closing_flight() -> void:
+	var w := BagTestWorld.make(self, 800)
+	w.room(Rect2i(10, 6, 5, 3))
+	var desk := w.desk(BagTestWorld.DESK)
+	w.lay(BagTestWorld.ENTRY, BagTestWorld.END)
+	w.cart(Vector2i(11, 7))
+	w.cart(Vector2i(12, 7))
+	w.cart(Vector2i(13, 7))
+	(
+		assert_bool(w.flights.add_flight("GMF_MID", PassengerTestWorld.starts_with(1000, 1200)))
+		. is_true()
+	)
+	(
+		assert_bool(w.flights.add_flight("GMF_LATE", PassengerTestWorld.starts_with(1800, 2000)))
+		. is_true()
+	)
+	var staff := auto_free(StaffSim.new()) as StaffSim
+	var pax := auto_free(PassengerSim.new()) as PassengerSim
+	pax.clock = w.clock
+	pax.flights = w.flights
+	pax.grid = w.grid
+	pax.layout = TerminalLayout.new()
+	pax.layout.rebuild(w.grid)
+	pax.staff = staff
+	staff.sim = pax
+	var finances := auto_free(Finances.new()) as Finances
+	finances.clock = w.clock
+	finances.start_new_game()
+	var dispatch := auto_free(RampDispatch.new()) as RampDispatch
+	dispatch.bind(w.clock, staff, w.sim, w.flights, finances, null)
+	staff.hire(RAMP)
+	staff.hire(RAMP)
+
+	# Stage F1 (doors=800) and F3 (doors=2000) onto carts 1 and 2 using both Ramp Agents.
+	var b1 := w.sim.check_in(1, BagTestWorld.FLIGHT, desk, 0)
+	var b3 := w.sim.check_in(3, "GMF_LATE", desk, 2)
+	for b in [b1, b3]:
+		b.state = Bag.State.IN_ROOM
+		b.cell = BagTestWorld.END
+		b.rest_tick = 10
+	w.run_to(30)
+	assert_int(w.sim.shuttles().size()).is_equal(2)
+	var s1_id := 0
+	var s3_id := 0
+	for s in w.sim.shuttles():
+		assert_int(s.phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+		if s.flight == BagTestWorld.FLIGHT:
+			s1_id = s.id
+		elif s.flight == "GMF_LATE":
+			s3_id = s.id
+	assert_int(s1_id).is_greater(0)
+	assert_int(s3_id).is_greater(0)
+
+	# F2 (doors=1200, cutoff=1000) arrives on 3rd cart while both agents are busy:
+	# preemption must evict F3 (doors=2000), leaving F1 (doors=800) untouched in WAIT_BAGS_OUT!
+	var b2 := w.sim.check_in(2, "GMF_MID", desk, 4)
+	b2.state = Bag.State.IN_ROOM
+	b2.cell = BagTestWorld.END
+	b2.rest_tick = 31
+	var preempted_late := false
+	var saw_mid_shuttle := false
+	for _i in 1200:
+		w.step()
+		if w.clock.tick < 600:
+			var s1 := w.sim.get_shuttle(s1_id)
+			if s1 != null:
+				assert_int(s1.phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+		if (
+			w.sim.get_shuttle(s3_id) == null
+			or w.sim.get_shuttle(s3_id).phase == BaggageShuttle.Phase.OUTBOUND
+		):
+			preempted_late = true
+		for s in w.sim.shuttles():
+			if s.flight == "GMF_MID":
+				saw_mid_shuttle = true
+		if b1.state == Bag.State.LOADED and b2.state == Bag.State.LOADED:
+			break
+	assert_bool(preempted_late).is_true()
+	assert_bool(saw_mid_shuttle).is_true()
+	assert_int(b1.state).is_equal(Bag.State.LOADED)
+	assert_int(b2.state).is_equal(Bag.State.LOADED)
+
+
+func test_wait_bags_out_snapshot_round_trip_and_validation() -> void:
+	var ctrl := BagTestWorld.make(self, 800)
+	var desk := ctrl.line()
+	ctrl.cart()
+	var b1 := ctrl.sim.check_in(1, BagTestWorld.FLIGHT, desk, 1)
+	ctrl.run_to(BagTestWorld.ARRIVAL + 10)
+	assert_int(ctrl.sim.shuttles().size()).is_equal(1)
+	assert_int(ctrl.sim.shuttles()[0].phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+	assert_array(ctrl.sim.shuttles()[0].bag_ids).is_equal([b1.id])
+
+	var snap: Dictionary = JSON.parse_string(JSON.stringify(ctrl.sim.to_snapshot()))
+	assert_int(int(snap["save_version"])).is_equal(BaggageSnapshot.SAVE_VERSION)
+
+	# Malformed WAIT_BAGS_OUT snapshots must be refused.
+	var empty_bags := snap.duplicate(true)
+	empty_bags["shuttles"][0]["bag_ids"] = []
+	for entry: Dictionary in empty_bags["bags"]:
+		entry["shuttle_id"] = 0
+	assert_bool(BaggageSnapshot.load(empty_bags).has("error")).is_true()
+
+	var with_carried := snap.duplicate(true)
+	with_carried["shuttles"][0]["carried_bag_ids"] = [b1.id]
+	with_carried["shuttles"][0]["bag_ids"] = []
+	assert_bool(BaggageSnapshot.load(with_carried).has("error")).is_true()
+
+	var past_start := snap.duplicate(true)
+	past_start["shuttles"][0]["start_tick"] = int(snap["tick"])
+	assert_bool(BaggageSnapshot.load(past_start).has("error")).is_true()
+
+	var twin := BagTestWorld.make(self, 800)
+	twin.line()
+	twin.cart()
+	twin.run_to(ctrl.clock.tick)
+	assert_bool(twin.sim.from_snapshot(snap)).is_true()
+	assert_str(twin.signature()).is_equal(ctrl.signature())
+
+	# Trickle a second bag in both worlds: verify mid-resumed TRANSFER_OUT snapshot round-trip.
+	var b2_ctrl := ctrl.sim.check_in(2, BagTestWorld.FLIGHT, desk, 3)
+	var b2_twin := twin.sim.check_in(2, BagTestWorld.FLIGHT, desk, 3)
+	assert_int(b2_ctrl.id).is_equal(b2_twin.id)
+	var saw_resumed_snap := false
+	var twin2 := BagTestWorld.make(self, 800)
+	twin2.line()
+	twin2.cart()
+	while ctrl.clock.tick < 800:
+		ctrl.step()
+		twin.step()
+		if saw_resumed_snap:
+			twin2.step()
+			assert_str(twin2.signature()).is_equal(ctrl.signature())
+		assert_str(twin.signature()).is_equal(ctrl.signature())
+		if (
+			not saw_resumed_snap
+			and not ctrl.sim.shuttles().is_empty()
+			and ctrl.sim.shuttles()[0].phase == BaggageShuttle.Phase.TRANSFER_OUT
+			and ctrl.sim.shuttles()[0].bag_ids.size() == 1
+		):
+			var mid_snap: Dictionary = JSON.parse_string(JSON.stringify(ctrl.sim.to_snapshot()))
+			twin2.run_to(ctrl.clock.tick)
+			assert_bool(twin2.sim.from_snapshot(mid_snap)).is_true()
+			assert_str(twin2.signature()).is_equal(ctrl.signature())
+			saw_resumed_snap = true
+	assert_bool(saw_resumed_snap).is_true()
+	assert_int(ctrl.sim.loaded_total).is_equal(2)
+	assert_int(twin.sim.loaded_total).is_equal(2)
+	assert_int(twin2.sim.loaded_total).is_equal(2)

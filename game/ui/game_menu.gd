@@ -61,6 +61,12 @@ const ESC_KEY := "Esc"
 ## Optional: the HUD's Hints controller for the Settings Reset hints button.
 ## Falls back to `../PassengerHud/Hints` when left unset.
 @export var hints: Hints
+## Optional: the DayNightCycle controller toggled by the Settings switch.
+## Falls back to sibling `../DayNightCycle` when left unset.
+@export var day_night_cycle: DayNightCycle
+## Settings file used when persisting the Day/Night toggle without a wired
+## DayNightCycle node (overridden in tests).
+var day_night_settings_path := UserSettings.DEFAULT_PATH
 ## Opens a folder in the system's file browser; tests swap in a recorder.
 var open_folder := Callable()
 ## Changes to a scene file; tests swap in a recorder. Defaults to the tree's
@@ -82,6 +88,7 @@ var language_picker: LanguagePicker
 var exit_confirm_page: Control
 var camera_angle_picker: HBoxContainer
 var camera_angle_option: OptionButton
+var day_night_switch: CheckButton
 
 var _layer: CanvasLayer
 var _question_layer: CanvasLayer
@@ -216,7 +223,9 @@ func press_settings() -> void:
 	audio_card.visible = true
 	language_picker.visible = true
 	camera_angle_picker.visible = true
+	day_night_switch.visible = true
 	_sync_camera_angle_picker()
+	_sync_day_night_switch()
 	_settings_page.visible = true
 
 
@@ -228,6 +237,7 @@ func press_back() -> void:
 	audio_card.visible = false
 	language_picker.visible = false
 	camera_angle_picker.visible = false
+	day_night_switch.visible = false
 	_settings_page.visible = false
 	_load_page.visible = false
 	exit_confirm_page.visible = false
@@ -380,6 +390,7 @@ func _show() -> void:
 	language_picker.visible = false
 	pages.add_child(language_picker)
 	_build_camera_angle_picker(pages)
+	_build_day_night_switch(pages)
 	_settings_page = _page("SettingsPage", tr("Settings"))
 	_settings_page.visible = false
 	pages.add_child(_settings_page)
@@ -696,6 +707,7 @@ func _free_layer() -> void:
 	exit_confirm_page = null
 	camera_angle_picker = null
 	camera_angle_option = null
+	day_night_switch = null
 	_camera_angle_label = null
 	_settings_page = null
 	_load_page = null
@@ -788,6 +800,46 @@ func _on_camera_pitch_changed(_degrees: float) -> void:
 		_sync_camera_angle_picker()
 
 
+func _build_day_night_switch(pages: Control) -> void:
+	day_night_switch = CheckButton.new()
+	day_night_switch.name = "DayNightCycle"
+	day_night_switch.text = tr("Day/Night cycle")
+	day_night_switch.focus_mode = Control.FOCUS_NONE
+	day_night_switch.visible = false
+	day_night_switch.toggled.connect(_on_day_night_toggled)
+	pages.add_child(day_night_switch)
+	_sync_day_night_switch()
+
+
+func _resolve_day_night_cycle() -> DayNightCycle:
+	if is_instance_valid(day_night_cycle):
+		return day_night_cycle
+	var sibling := get_node_or_null("../DayNightCycle") as DayNightCycle
+	if sibling != null:
+		day_night_cycle = sibling
+	return day_night_cycle
+
+
+func _sync_day_night_switch() -> void:
+	if day_night_switch == null:
+		return
+	var cycle := _resolve_day_night_cycle()
+	var on := (
+		cycle.is_enabled()
+		if cycle != null
+		else UserSettings.day_night_enabled(day_night_settings_path)
+	)
+	day_night_switch.set_pressed_no_signal(on)
+
+
+func _on_day_night_toggled(on: bool) -> void:
+	var cycle := _resolve_day_night_cycle()
+	if cycle != null:
+		cycle.set_enabled(on)
+	else:
+		UserSettings.set_day_night_enabled(on, day_night_settings_path)
+
+
 func _retranslate() -> void:
 	if not _shown or not is_instance_valid(_layer):
 		return
@@ -815,6 +867,8 @@ func _retranslate() -> void:
 			_exit_cancel_btn.text = tr("Cancel", "menu")
 	(_settings_page.get_node("Title") as Label).text = tr("Settings")
 	_sync_camera_angle_picker()
+	if day_night_switch != null:
+		day_night_switch.text = tr("Day/Night cycle")
 	_incidents_switch.text = tr("Incidents")
 	if _reset_hints_btn != null:
 		_reset_hints_btn.text = tr("Reset hints")

@@ -6,7 +6,15 @@ extends RefCounted
 ## Routes exclusively through a valid Roll-Up Bay Door (baggage_bay_door) with
 ## orthogonal clearance anchors, and tracks brisk 2-bag hand-carry transfers.
 
-enum Phase { TO_BAG_ROOM, TRANSFER_OUT, OUTBOUND, UNLOADING, RETURNING, TRANSFER_IN }
+enum Phase {
+	TO_BAG_ROOM,
+	TRANSFER_OUT,
+	WAIT_BAGS_OUT,
+	OUTBOUND,
+	UNLOADING,
+	RETURNING,
+	TRANSFER_IN,
+}
 
 const ENTRY_TICKS := 10
 const TRANSFER_LEG_TICKS := 4
@@ -116,6 +124,8 @@ func agent_pose_at(at_tick: int, grid: BuildGrid, bag_sim: BaggageSim = null) ->
 		return _entry_agent_pose(at_tick, grid)
 	if phase == Phase.TRANSFER_OUT:
 		return _transfer_out_agent_pose(at_tick, grid, bag_sim)
+	if phase == Phase.WAIT_BAGS_OUT:
+		return _wait_bags_out_agent_pose(grid)
 	if phase == Phase.TRANSFER_IN:
 		return _transfer_in_agent_pose(at_tick, grid, bag_sim)
 	var cart_xform := pose_at(at_tick, grid)
@@ -131,6 +141,18 @@ func agent_pose_at(at_tick: int, grid: BuildGrid, bag_sim: BaggageSim = null) ->
 	var walk_mps := StaffCharacters.CLIP_WALK_MPS[StaffMember.Role.RAMP]
 	var speed := clampf((step_m * SimClock.TICK_RATE) / walk_mps, 0.5, 2.5)
 	return {"pos": pos, "yaw": yaw, "clip": "walk", "speed": speed}
+
+
+func _wait_bags_out_agent_pose(grid: BuildGrid) -> Dictionary:
+	var cart_pos := _cart_stand_pos(origin_world, pickup_world)
+	var handle_pos := Transform3D(Basis(Vector3.UP, origin_yaw), origin_world) * SHUTTLE_OFFSET
+	var wait_pos := cart_pos.lerp(handle_pos, 0.35)
+	if segment_hits_wall(grid, cart_pos, wait_pos, false):
+		wait_pos = cart_pos
+	wait_pos.y = ground_y(grid, wait_pos)
+	var to_end := Vector2(pickup_world.x - wait_pos.x, pickup_world.z - wait_pos.z)
+	var yaw := atan2(to_end.x, to_end.y) if to_end.length_squared() > 1e-5 else origin_yaw
+	return {"pos": wait_pos, "yaw": yaw, "clip": "idle", "speed": 1.0}
 
 
 ## Orthogonal inside/threshold/outside clearance anchors for a valid Roll-Up Bay Door,

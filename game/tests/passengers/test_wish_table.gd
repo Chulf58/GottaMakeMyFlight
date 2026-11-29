@@ -11,6 +11,10 @@ const IDS := 20000
 const SHARE_SLACK_PERMILLE := 15
 
 
+func after_test() -> void:
+	DemoMode.clear_override()
+
+
 func _wish_index(wish: StringName) -> int:
 	return 0 if wish == WishTable.NONE else WishTable.CANDIDATES.find(wish) + 1
 
@@ -98,3 +102,26 @@ func test_the_wish_is_independent_of_the_starting_boredom() -> void:
 	var span := BoredomSim.START_MAX - BoredomSim.START_MIN
 	var expected_var := float((span + 1) * (span + 1) - 1) / 12.0
 	assert_float(var_b).is_greater(expected_var * 0.90)
+
+
+func test_demo_mode_restricts_wishes_to_kiosk_while_full_game_keeps_all_four() -> void:
+	DemoMode.set_override_for_test(true)
+	assert_array(WishTable.candidates()).is_equal([&"kiosk"])
+	var demo_seen := {}
+	for type in ArrivalTypes.Type.values():
+		for id in range(1, 2001):
+			var wish := WishTable.pick(type, id)
+			assert_bool(wish == WishTable.NONE or wish == &"kiosk").is_true()
+			demo_seen[wish] = true
+	assert_bool(demo_seen.has(&"kiosk")).is_true()
+	assert_bool(demo_seen.has(&"pharmacy")).is_false()
+	assert_bool(demo_seen.has(&"duty_free")).is_false()
+	assert_bool(demo_seen.has(&"fashion")).is_false()
+
+	DemoMode.clear_override()
+	assert_array(WishTable.candidates()).is_equal([&"kiosk", &"pharmacy", &"duty_free", &"fashion"])
+	var full_seen := {}
+	for id in range(1, 2001):
+		full_seen[WishTable.pick(ArrivalTypes.Type.RELAXED, id)] = true
+	for kind in WishTable.CANDIDATES:
+		assert_bool(full_seen.has(kind)).is_true()

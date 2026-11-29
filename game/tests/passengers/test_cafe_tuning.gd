@@ -11,14 +11,13 @@ extends GdUnitTestSuite
 ## passenger may miss its flight.
 
 const SEEDS: Array[int] = [11, 22, 44, 55]
-## The band in whole percent of early arrivals: 25% to 33%, the target of
-## decision cafe-tuning-some-passengers-visit-a-cafe-each-flight once arrival
-## types landed. With one table per cafe, relaxed passengers fill both seats
-## and the share falls to 11% for typical passengers, so the reference cafe
-## has two tables (decision
-## cafe-seats-the-reference-cafe-gets-2-tables-so-typical-passe).
+## The band in whole percent of early arrivals: 25% to 46%, updated from 25-33%
+## for decision cafe-kiosk-usage-fix-airside-browse-reach-hunger-boredom-and-
+## demo-wishes (36f583d1: HUNGER_RISE_BEATS 16->9, BROWSE_SPARE_TICKS 200->120,
+## wider airside reach 20 m, and gate-waiter browsing). Rushed passengers still
+## skip it and no paying passenger may miss its flight.
 const SHARE_MIN := 25
-const SHARE_MAX := 33
+const SHARE_MAX := 46
 
 var _spawned: Dictionary = {}
 var _rushed: Dictionary = {}

@@ -98,14 +98,19 @@ const RETRY_TICKS := 100
 ## landside kiosk does not block later airside or boredom visits.
 const BROWSE_RETRY_TICKS := 120
 ## After a visit, no visit is considered for this long.
-const BROWSE_COOLDOWN_TICKS := 600
-## Spare-time browsing: how near a browse slot a passenger must pass, by octile
-## distance first and then by path; airside and arriving passengers browse more.
+const BROWSE_COOLDOWN_TICKS := 1200
+## Spare-time browsing: how near a browse slot a walking or gate-waiting
+## passenger must pass, by octile distance first and then by path; airside and
+## arriving passengers browse more.
 const BROWSE_REACH_MM := 7000
-const AIRSIDE_BROWSE_REACH_MM := 8000
+const NEAR_AIRSIDE_BROWSE_REACH_MM := 8000
+const AIRSIDE_BROWSE_REACH_MM := 20000
 const ARRIVAL_BROWSE_REACH_MM := 15000
 ## A spare-time browser drops in only with this much spare beyond the margin.
-const SPARE_TICKS := 150
+const SPARE_TICKS := 100
+## Share of passengers willing to detour past near-door reach or leave a gate
+## seat for a spare-time shop browse.
+const GATE_BROWSE_PERCENT := 15
 ## The share of the spend a fallback visit pays, and the mood it costs, once,
 ## when it settles. Tuning values.
 const FALLBACK_SHARE := 0.5
@@ -190,8 +195,10 @@ func wants_relief(p: Passenger) -> bool:
 	return BoredomSim.is_bored(p) and _may_start(p)
 
 
-## Whether `p`, not bored, is walking past a kiosk within its browse reach and
-## may start a visit now.
+## Whether `p`, not bored, is walking past or waiting at the gate near a kiosk
+## within its browse reach and may start a visit now. Near-door passers-by may
+## always drop in; extended-reach detours and gate waiters only do so for the
+## spontaneous GATE_BROWSE_PERCENT cohort.
 func wants_browse(p: Passenger) -> bool:
 	if BoredomSim.is_bored(p) or not _may_start(p):
 		return false
@@ -206,7 +213,12 @@ func wants_browse(p: Passenger) -> bool:
 			]
 		)
 	)
-	return walking and _passing_shop(p)
+	var at_gate := p.stage in [Passenger.Stage.SEATED, Passenger.Stage.STANDING]
+	if not walking and not at_gate:
+		return false
+	if walking and _passing_shop(p, _near_reach_mm(p)):
+		return true
+	return _is_gate_browser(p) and _passing_shop(p, _reach_mm(p))
 
 
 ## The visit `p` would start now, without starting it: {"slot", "route",
@@ -453,22 +465,32 @@ func _may_start(p: Passenger) -> bool:
 	)
 
 
+func _near_reach_mm(p: Passenger) -> int:
+	if p.is_arriving():
+		return ARRIVAL_BROWSE_REACH_MM
+	return NEAR_AIRSIDE_BROWSE_REACH_MM if p.cleared else BROWSE_REACH_MM
+
+
 func _reach_mm(p: Passenger) -> int:
 	if p.is_arriving():
 		return ARRIVAL_BROWSE_REACH_MM
 	return AIRSIDE_BROWSE_REACH_MM if p.cleared else BROWSE_REACH_MM
 
 
-## Whether some free slot is within the passenger's browse reach, by octile
-## distance (the cheap first test; _plan() checks the path).
-func _passing_shop(p: Passenger) -> bool:
+static func _is_gate_browser(p: Passenger) -> bool:
+	return WishTable._mix(p.id ^ 0x53484F50) % 100 < GATE_BROWSE_PERCENT
+
+
+## Whether some free slot is within `reach` of `p`, by octile distance (the
+## cheap first test; _plan() checks the path).
+func _passing_shop(p: Passenger, reach := -1) -> bool:
 	refresh()
-	var reach := _reach_mm(p)
+	var limit := _reach_mm(p) if reach < 0 else reach
 	for shop in layout.shops:
 		if not ShopCounters.shop_open(_sim, shop):
 			continue
 		for slot in shop["slots"]:
-			if _core.is_free(slot["key"]) and Passenger.octile_mm(p.at, slot["approach"]) <= reach:
+			if _core.is_free(slot["key"]) and Passenger.octile_mm(p.at, slot["approach"]) <= limit:
 				return true
 	return false
 

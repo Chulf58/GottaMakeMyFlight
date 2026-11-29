@@ -11,7 +11,7 @@ extends RefCounted
 ## against the other parts: a settled passenger is retired and a desk can be
 ## demolished while its bags remain.
 
-const SAVE_VERSION := 5
+const SAVE_VERSION := 6
 const KEYS := [
 	"save_version",
 	"tick",
@@ -455,6 +455,15 @@ static func _shuttle_rules(shuttle: BaggageShuttle, tick: int) -> String:
 			or tick >= shuttle.start_tick
 		):
 			return "transfer_out shuttle is outside [transfer_start_tick, start_tick)"
+	elif shuttle.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT:
+		if shuttle.inbound:
+			return "inbound shuttle cannot be in wait_bags_out"
+		if (
+			shuttle.transfer_start_tick >= shuttle.start_tick
+			or tick < shuttle.transfer_start_tick
+			or tick >= shuttle.start_tick
+		):
+			return "wait_bags_out shuttle is outside [transfer_start_tick, start_tick)"
 	elif shuttle.phase == BaggageShuttle.Phase.OUTBOUND:
 		if tick < shuttle.start_tick or tick >= shuttle.arrive_tick:
 			return "outbound shuttle is outside [start_tick, arrive_tick)"
@@ -516,7 +525,14 @@ static func _single_shuttle_links_problem(
 		):
 			return "shuttle %d: returning shuttle must hold no bags" % shuttle.id
 		return ""
-	if shuttle.phase != BaggageShuttle.Phase.TRANSFER_OUT:
+	if shuttle.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT:
+		if (
+			not shuttle.carried_bag_ids.is_empty()
+			or not shuttle.pending_bag_ids.is_empty()
+			or shuttle.bag_ids.is_empty()
+		):
+			return "shuttle %d: wait_bags_out shuttle must hold bag_ids only" % shuttle.id
+	elif shuttle.phase != BaggageShuttle.Phase.TRANSFER_OUT:
 		if (
 			not shuttle.carried_bag_ids.is_empty()
 			or not shuttle.pending_bag_ids.is_empty()

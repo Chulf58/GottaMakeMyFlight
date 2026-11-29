@@ -217,6 +217,7 @@ func _ready() -> void:
 	if clock != null:
 		clock.ticked.connect(on_tick)
 	tier_changed.connect(_apply_hunger)
+	_connect_grid()
 	_apply_hunger(_tier)
 
 
@@ -355,10 +356,10 @@ func allows(tool: BuildMode.Tool) -> bool:
 	return tier_of(tool) <= cap
 
 
-## True from the cafe tier on: hunger, the food mood penalty and the cafe hint
-## all start with it.
+## True from the cafe tier on, or once any food room/counter is built: hunger,
+## the food mood penalty and the cafe hint start with it.
 func cafe_open() -> bool:
-	return tier() >= CAFE_TIER
+	return tier() >= CAFE_TIER or _has_food_built()
 
 
 ## The requirement of the tier `tool` needs, and how far the game is from it.
@@ -386,6 +387,7 @@ func tier_args(needed: int) -> Dictionary:
 ## Evaluates unlocks on every tick (after AirportRating has recorded outcomes
 ## and no-shows). Demo builds stop unlocking once day >= MAX_DEMO_DAY.
 func on_tick(tick: int) -> void:
+	_connect_grid()
 	var day := GameCalendar.day_of(tick, SimClock.epoch_of(clock))
 	if DemoMode.is_demo() and day >= DemoMode.MAX_DEMO_DAY:
 		return
@@ -586,8 +588,36 @@ func _on_outcome(id: int, made: bool) -> void:
 
 
 func _apply_hunger(_new_tier: int) -> void:
+	_connect_grid()
 	if passengers != null:
 		passengers.cafes.hunger_enabled = cafe_open()
+
+
+func _connect_grid() -> void:
+	if passengers != null and passengers.grid != null:
+		if not passengers.grid.edit_applied.is_connected(_on_grid_edit):
+			passengers.grid.edit_applied.connect(_on_grid_edit)
+
+
+func _on_grid_edit(_edit: BuildEdit, _result: BuildResult) -> void:
+	_apply_hunger(_tier)
+
+
+func _has_food_built() -> bool:
+	if passengers == null or passengers.grid == null:
+		return false
+	var grid := passengers.grid
+	for room_id in grid.room_ids():
+		var room := grid.get_room(room_id)
+		var type := RoomTypes.get_type(room.get("type", &""))
+		if type != null and type.food:
+			return true
+	for obj_id in grid.object_ids():
+		var obj := grid.get_object(obj_id)
+		var svc := ServiceTypes.by_piece(StringName(obj.get("def", &"")))
+		if svc != null and svc.food:
+			return true
+	return false
 
 
 ## tr() is an instance method, so the static functions of this file ask a Words.

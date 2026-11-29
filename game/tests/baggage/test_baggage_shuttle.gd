@@ -46,27 +46,35 @@ func test_cart_shuttle_animates_out_to_stand_during_load_lead_and_settles_loaded
 	)
 	_world.run_to(BagTestWorld.ARRIVAL)
 	assert_int(bag.state).is_equal(Bag.State.IN_ROOM)
-	assert_array(_world.sim.shuttles()).is_empty()
-	# Cutoff is doors (600) - LOAD_LEAD_TICKS (200) = 400.
-	_world.run_to(bag.cutoff_tick)
 	assert_array(dispatched).is_equal([[1, BagTestWorld.FLIGHT, cart_id]])
 	assert_int(_world.sim.shuttles().size()).is_equal(1)
 	var shuttle := _world.sim.shuttles()[0]
 	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TRANSFER_OUT)
 	assert_int(bag.shuttle_id).is_equal(shuttle.id)
-	assert_int(bag.state).is_equal(Bag.State.IN_ROOM)
 	assert_array(shuttle.carried_bag_ids).is_equal([bag.id])
 	assert_bool(shuttle.carrying_bags()).is_false()
-	assert_int(shuttle.unload_tick).is_less(_world.flights.doors_close_tick(BagTestWorld.FLIGHT))
-	# Bag leaves end stack once picked up; cart node appears and gains Cart_Bags at start_tick.
+	# Bag leaves end stack once picked up; cart node appears and gains Cart_Bags once loaded.
 	assert_object(_views.node_for(bag.id)).is_null()
 	var cart_node := _views.shuttle_node_for(shuttle.id)
 	assert_object(cart_node).is_not_null()
 	var cart_bags := cart_node.find_child(BaggageViews.CART_BAGS_NODE, true, false) as Node3D
 	assert_object(cart_bags).is_not_null()
 	assert_bool(cart_bags.visible).is_false()
-	_world.run_to(shuttle.start_tick)
+	_world.run_to(BagTestWorld.ARRIVAL + shuttle.load_step_ticks)
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+	assert_array(shuttle.bag_ids).is_equal([bag.id])
+	assert_bool(shuttle.carrying_bags()).is_true()
+	assert_bool(cart_bags.visible).is_true()
+	# Cart stays parked in WAIT_BAGS_OUT until cutoff (400) because passengers == null.
+	_world.run_to(bag.cutoff_tick - 1)
+	_views.draw()
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+	assert_vector(cart_node.transform.origin).is_equal_approx(
+		shuttle.origin_world, Vector3.ONE * 0.01
+	)
+	_world.run_to(bag.cutoff_tick)
 	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.OUTBOUND)
+	assert_int(shuttle.unload_tick).is_less(_world.flights.doors_close_tick(BagTestWorld.FLIGHT))
 	assert_bool(shuttle.carrying_bags()).is_true()
 	assert_bool(cart_bags.visible).is_true()
 	# Mid-outbound: cart moves smoothly toward the plane stand cargo point.

@@ -81,16 +81,20 @@ func test_the_card_is_hidden_with_no_passenger_selected() -> void:
 
 func test_the_card_shows_live_status_apart_from_the_thoughts_newest_first() -> void:
 	var p := _world.passenger(_id)
+	p.mood = 71
 	p.hunger = 47
 	p.toilet_need = 81
 	p.boredom = 12
 	_select()
 	print(
 		(
-			"%s | %s | %s | %s"
+			"%s | mood=%.2f food=%.2f toilet=%.2f fun=%.2f | %s | %s"
 			% [
 				_inspect.name_text(),
-				_inspect.status_text(),
+				_inspect.need_bar(PassengerInspect.Need.MOOD).value,
+				_inspect.need_bar(PassengerInspect.Need.FOOD).value,
+				_inspect.need_bar(PassengerInspect.Need.TOILET).value,
+				_inspect.need_bar(PassengerInspect.Need.FUN).value,
 				_inspect.flight_text(),
 				_inspect.row_texts()
 			]
@@ -100,15 +104,109 @@ func test_the_card_shows_live_status_apart_from_the_thoughts_newest_first() -> v
 	assert_str(_inspect.name_text()).is_equal(PassengerNames.name_of(_id))
 	assert_str(_inspect.trip_text()).is_equal(PassengerTrip.line(_world.passenger(_id)))
 	assert_str(_inspect.bags_text()).contains("carry-on")
-	assert_str(_inspect.status_text()).contains("Hunger 47")
-	assert_str(_inspect.status_text()).contains("Toilet 81")
-	assert_str(_inspect.status_text()).contains("Boredom 12")
+	assert_int(_inspect.needs_grid().columns).is_equal(2)
+	assert_float(_inspect.need_bar(PassengerInspect.Need.MOOD).value).is_equal_approx(0.71, 0.01)
+	assert_float(_inspect.need_bar(PassengerInspect.Need.FOOD).value).is_equal_approx(0.53, 0.01)
+	assert_float(_inspect.need_bar(PassengerInspect.Need.TOILET).value).is_equal_approx(0.19, 0.01)
+	assert_float(_inspect.need_bar(PassengerInspect.Need.FUN).value).is_equal_approx(0.88, 0.01)
 	assert_str(_inspect.flight_text()).contains(PassengerTestWorld.FLIGHT)
 	assert_array(Array(_inspect.row_texts())).is_equal(
 		["That hit the spot · 10 min ago", "Gave up on getting food · 25 min ago"]
 	)
 	var label := _hud.find_child("FollowText", true, false) as Label
 	assert_bool(label.visible).is_false()
+	for node in _inspect.find_children("*", "Label", true, false):
+		var text := (node as Label).text
+		assert_str(text).not_contains("Hunger ")
+		assert_str(text).not_contains("Boredom ")
+
+
+func test_need_bars_map_satisfaction_colors_and_tooltips() -> void:
+	var p := _world.passenger(_id)
+	p.mood = 60
+	p.hunger = 41
+	p.toilet_need = 65
+	p.boredom = 66
+	_select()
+
+	assert_str(_inspect.need_label(PassengerInspect.Need.MOOD).text).is_equal("Mood")
+	assert_str(_inspect.need_label(PassengerInspect.Need.FOOD).text).is_equal("Food")
+	assert_str(_inspect.need_label(PassengerInspect.Need.TOILET).text).is_equal("Toilet")
+	assert_str(_inspect.need_label(PassengerInspect.Need.FUN).text).is_equal("Fun")
+
+	# 0.60 -> green, 0.59 -> amber, 0.35 -> amber, 0.34 -> coral-red
+	assert_that(_inspect.need_fill_color(PassengerInspect.Need.MOOD)).is_equal(
+		PassengerInspect.NEED_GOOD_COLOR
+	)
+	assert_that(_inspect.need_fill_color(PassengerInspect.Need.FOOD)).is_equal(
+		PassengerInspect.NEED_AMBER_COLOR
+	)
+	assert_that(_inspect.need_fill_color(PassengerInspect.Need.TOILET)).is_equal(
+		PassengerInspect.NEED_AMBER_COLOR
+	)
+	assert_that(_inspect.need_fill_color(PassengerInspect.Need.FUN)).is_equal(
+		PassengerInspect.NEED_URGENT_COLOR
+	)
+
+	assert_str(_inspect.need_bar(PassengerInspect.Need.MOOD).tooltip_text).is_equal("Mood: 60%")
+	assert_str(_inspect.need_bar(PassengerInspect.Need.FOOD).tooltip_text).is_equal(
+		"Food: getting hungry"
+	)
+	assert_str(_inspect.need_bar(PassengerInspect.Need.TOILET).tooltip_text).is_equal(
+		"Toilet: getting full"
+	)
+	assert_str(_inspect.need_bar(PassengerInspect.Need.FUN).tooltip_text).is_equal("Fun: bored")
+
+	p.mood = 20
+	p.hunger = 15
+	p.toilet_need = 85
+	p.boredom = 10
+	_hud.refresh()
+	assert_that(_inspect.need_fill_color(PassengerInspect.Need.MOOD)).is_equal(
+		PassengerInspect.NEED_URGENT_COLOR
+	)
+	assert_that(_inspect.need_fill_color(PassengerInspect.Need.FOOD)).is_equal(
+		PassengerInspect.NEED_GOOD_COLOR
+	)
+	assert_that(_inspect.need_fill_color(PassengerInspect.Need.TOILET)).is_equal(
+		PassengerInspect.NEED_URGENT_COLOR
+	)
+	assert_that(_inspect.need_fill_color(PassengerInspect.Need.FUN)).is_equal(
+		PassengerInspect.NEED_GOOD_COLOR
+	)
+	assert_str(_inspect.need_bar(PassengerInspect.Need.FOOD).tooltip_text).is_equal(
+		"Food: satisfied"
+	)
+	assert_str(_inspect.need_bar(PassengerInspect.Need.TOILET).tooltip_text).is_equal(
+		"Toilet: urgent"
+	)
+	assert_str(_inspect.need_bar(PassengerInspect.Need.FUN).tooltip_text).is_equal(
+		"Fun: entertained"
+	)
+
+
+func test_food_bar_hides_when_hunger_disabled_and_bars_fit_list_width() -> void:
+	_world.sim.cafes.hunger_enabled = false
+	_select()
+	await get_tree().process_frame
+	assert_bool(_inspect.need_cell(PassengerInspect.Need.MOOD).visible).is_true()
+	assert_bool(_inspect.need_cell(PassengerInspect.Need.FOOD).visible).is_false()
+	assert_bool(_inspect.need_cell(PassengerInspect.Need.TOILET).visible).is_true()
+	assert_bool(_inspect.need_cell(PassengerInspect.Need.FUN).visible).is_true()
+
+	_world.sim.cafes.hunger_enabled = true
+	_hud.refresh()
+	await get_tree().process_frame
+	for need in PassengerInspect.NEED_ORDER:
+		assert_bool(_inspect.need_cell(need).visible).is_true()
+		var bar := _inspect.need_bar(need)
+		var bar_rect := bar.get_global_rect()
+		var card_rect := _inspect.get_global_rect()
+		assert_float(bar_rect.size.x).is_greater(40.0)
+		assert_float(bar_rect.end.x).is_less_equal(card_rect.end.x + 0.5)
+	assert_float(_inspect.needs_grid().get_combined_minimum_size().x).is_less_equal(
+		float(HudLayout.LIST_W)
+	)
 
 
 func test_clicking_a_thought_glides_there_stops_following_and_pins_the_spot() -> void:
@@ -171,16 +269,16 @@ func test_deselecting_or_a_load_clears_the_pin() -> void:
 	assert_bool(_inspect.marker.is_shown()).is_false()
 
 
-func test_the_card_docks_bottom_right_at_rail_width() -> void:
+func test_the_card_docks_bottom_left_at_list_width() -> void:
 	_select()
-	assert_float(_inspect.anchor_left).is_equal(1.0)
-	assert_float(_inspect.anchor_right).is_equal(1.0)
+	assert_float(_inspect.anchor_left).is_equal(0.0)
+	assert_float(_inspect.anchor_right).is_equal(0.0)
 	assert_float(_inspect.anchor_top).is_equal(1.0)
 	assert_float(_inspect.anchor_bottom).is_equal(1.0)
-	assert_float(-_inspect.offset_right).is_equal(float(HudLayout.MARGIN))
-	assert_float(_inspect.offset_right - _inspect.offset_left).is_equal(float(HudLayout.RAIL_W))
+	assert_float(_inspect.offset_left).is_equal(float(HudLayout.MARGIN))
+	assert_float(_inspect.offset_right - _inspect.offset_left).is_equal(float(HudLayout.LIST_W))
 	assert_float(-_inspect.offset_bottom).is_greater_equal(float(HudLayout.MARGIN))
-	assert_int(_inspect.grow_horizontal).is_equal(Control.GROW_DIRECTION_BEGIN)
+	assert_int(_inspect.grow_horizontal).is_equal(Control.GROW_DIRECTION_END)
 	assert_int(_inspect.grow_vertical).is_equal(Control.GROW_DIRECTION_BEGIN)
 
 
