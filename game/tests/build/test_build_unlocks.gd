@@ -227,6 +227,38 @@ func test_hunger_starts_with_the_cafe_tier() -> void:
 	assert_bool(_pax.cafes.hunger_enabled).is_true()
 
 
+func test_building_a_cafe_at_tier_1_enables_hunger_while_no_cafe_keeps_it_off() -> void:
+	var grid := BuildGrid.new()
+	assert_bool(ReferenceTerminal.build(grid)).is_true()
+	for y in range(3, 8):
+		for x in range(22, 27):
+			(
+				assert_bool(
+					grid.apply(BuildEdit.paint_floor(Vector2i(x, y), BuildGrid.FLOOR_TILE, 1)).ok
+				)
+				. is_true()
+			)
+	var clock: SimClock = auto_free(SimClock.new())
+	var flights: FlightSim = auto_free(FlightSim.new())
+	flights.bind_clock(clock)
+	flights.add_flight(PassengerTestWorld.FLIGHT, FlightSim.schedule_starts(0))
+	var sim: PassengerSim = auto_free(PassengerSim.new())
+	sim.bind(clock, flights, grid)
+	var unlocks: BuildUnlocks = auto_free(BuildUnlocks.new())
+	unlocks.rating = _rating
+	unlocks.passengers = sim
+	unlocks.manual = true
+	add_child(unlocks)
+	assert_int(unlocks.tier()).is_equal(1)
+	assert_bool(unlocks.cafe_open()).is_false()
+	assert_bool(sim.cafes.hunger_enabled).is_false()
+	var placed := grid.apply(BuildEdit.place_room(Rect2i(22, 3, 5, 5), &"cafe"))
+	assert_bool(placed.ok).override_failure_message(placed.reason_text()).is_true()
+	assert_int(unlocks.tier()).is_equal(1)
+	assert_bool(unlocks.cafe_open()).is_true()
+	assert_bool(sim.cafes.hunger_enabled).is_true()
+
+
 func test_a_card_says_what_unlocks_it_and_how_far_the_game_is() -> void:
 	_made(12)
 	assert_str(_unlocks.unlock_text(BuildMode.Tool.CAFE_ROOM)).is_equal(

@@ -31,8 +31,8 @@ extends RefCounted
 ## facility). A finished kiosk browse resets it (ShopSim, which NeedsPolicy
 ## asks after hunger). Tuned by test_boredom_tuning.
 
-const START_MIN := 14
-const START_MAX := 36
+const START_MIN := 20
+const START_MAX := 44
 const MAX := 100
 ## The rise once every RISE_BEATS waiting seconds.
 const RISE := 1
