@@ -39,7 +39,14 @@ func test_plane_04a_rotors_and_jet_fans_spin_when_powered_and_stop_at_gate() -> 
 			"airline": spec[1],
 			"destination": "Oslo",
 			"departure_minute":
-			TestFlightContracts.bootstrap_minute() + (3 if spec[0] == PlaneClasses.LARGE else 0),
+			(
+				TestFlightContracts.bootstrap_minute()
+				+ (
+					10
+					if spec[0] == PlaneClasses.MEDIUM
+					else (45 if spec[0] == PlaneClasses.LARGE else 0)
+				)
+			),
 			"plane_size": spec[0],
 			"booked_passengers": PlaneClasses.passenger_range(spec[0])[0],
 			"fee_per_passenger": 20,

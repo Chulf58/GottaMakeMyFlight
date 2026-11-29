@@ -165,8 +165,14 @@ static func _raw_entry(occurrence: Dictionary) -> Dictionary:
 ## A save taken after an occurrence was pruned must not list it again.
 func test_a_pruned_occurrence_in_a_save_is_refused() -> void:
 	# NIGHT-d0 starts at 15340 and is pruned an hour after it departs.
-	var night_start := GameCalendar.tick_at(0, 1260, 0) - FlightTimetable.departure_offset()
-	var pruned := night_start + FlightTimetable.reserved_ticks() + FlightTimetable.PRUNE_AFTER_TICKS
+	var night_start := (
+		GameCalendar.tick_at(0, 1260, 0)
+		- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
+	)
+	var med_reserved := FlightTimetable.reserved_ticks(
+		TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+	)
+	var pruned := night_start + med_reserved + FlightTimetable.PRUNE_AFTER_TICKS
 	var good: Dictionary = _saved(_timetabled(pruned))["flights"]
 	assert_array(good["flights"]).is_empty()
 	assert_bool((auto_free(FlightSim.new()) as FlightSim).from_snapshot(good)).is_true()
@@ -200,8 +206,11 @@ func test_live_flights_out_of_timetable_order_are_refused() -> void:
 	var sim: FlightSim = world[1]
 	assert_bool(sim.accept_contract(TestFlightContracts.terms("EARLY", 600))).is_true()
 	# NEXT's gate time starts the tick EARLY's ends: 195 minutes later.
+	var med_reserved := FlightTimetable.reserved_ticks(
+		TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+	)
 	@warning_ignore("integer_division")
-	var next_minute := 600 + FlightTimetable.reserved_ticks() / GameCalendar.TICKS_PER_MINUTE
+	var next_minute := 600 + med_reserved / GameCalendar.TICKS_PER_MINUTE
 	assert_bool(sim.accept_contract(TestFlightContracts.terms("NEXT", next_minute))).is_true()
 	_run(world[0], 5000)
 	assert_array(sim.flight_ids()).is_equal(["EARLY-d0", "NEXT-d0"])

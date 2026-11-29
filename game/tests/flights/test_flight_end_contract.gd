@@ -65,9 +65,18 @@ func test_an_ended_contract_issues_no_later_day_but_issued_flights_still_fly() -
 	var added := _log.filter(func(line: String) -> bool: return " add " in line)
 	assert_array(added.filter(func(line: String) -> bool: return "AM-d2" in line)).is_empty()
 	assert_array(added.filter(func(line: String) -> bool: return "PM-d2" in line)).is_not_empty()
-	var am_first := GameCalendar.tick_at(0, 480, 0) - FlightTimetable.departure_offset()
+	var am_first := (
+		GameCalendar.tick_at(0, 480, 0)
+		- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
+	)
 	assert_array(_log).contains(["%d AM-d1 %d" % [DAY + am_first + 100, FlightSim.State.APPROACH]])
-	var departed := DAY + am_first + FlightTimetable.reserved_ticks()
+	var departed := (
+		DAY
+		+ am_first
+		+ FlightTimetable.reserved_ticks(
+			TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+		)
+	)
 	assert_array(_log).contains(["%d AM-d1 %d" % [departed, FlightSim.State.DEPARTED]])
 	# On day 3 AM-d1's landed record is gone (kept through the day after its
 	# day), and an occurrence is never rebuilt from its contract (flight save

@@ -93,8 +93,14 @@ func test_a_long_route_moves_the_first_state_earlier_and_keeps_the_departure() -
 	assert_int(base[FlightSim.State.PUSHBACK]).is_equal(GameCalendar.tick_at(0, TEN, 0))
 	assert_int(long[FlightSim.State.DEPARTED]).is_equal(base[FlightSim.State.DEPARTED] + extra_out)
 	var held := long[FlightSim.State.DEPARTED] - long[0]
-	assert_int(held).is_equal(FlightTimetable.reserved_ticks(long_pair()))
-	assert_int(held).is_equal(FlightTimetable.reserved_ticks() + extra_in + extra_out)
+	var med_base := FlightTimetable.reserved_ticks(
+		TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+	)
+	var med_long := FlightTimetable.reserved_ticks(
+		long_pair(), PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+	)
+	assert_int(held).is_equal(med_long)
+	assert_int(held).is_equal(med_base + extra_in + extra_out)
 	var issue := FlightTimetable.issue_tick(far.contract_of("T"), 0, 0)
 	assert_int(issue).is_equal(FlightTimetable.issue_tick(north.contract_of("T"), 0, 0))
 	assert_int(issue).is_less_equal(long[0])
@@ -137,16 +143,31 @@ func test_a_clash_at_a_gate_counts_each_contract_s_own_gate_hold() -> void:
 ## longer hold makes, and the same two fit gate C.
 func test_the_sim_refuses_a_clash_that_only_the_long_pair_makes() -> void:
 	# With today's pair A's hold after departure and B's before it fit the gap.
-	var gap := (800 - TEN) * GameCalendar.TICKS_PER_MINUTE
-	var reach := 320 + TaxiTimes.BASE[1] + 1660 + TaxiTimes.BASE[0]
+	var second_min := 810
+	var gap := (second_min - TEN) * GameCalendar.TICKS_PER_MINUTE
+	var reach := (
+		FlightSim.PHASE_TICKS[FlightSim.State.DOORS_CLOSED]
+		+ FlightSim.PHASE_TICKS[FlightSim.State.PUSHBACK]
+		+ FlightSim.PHASE_TICKS[FlightSim.State.TAKEOFF]
+		+ TaxiTimes.BASE[1]
+		+ FlightSim.PHASE_TICKS[FlightSim.State.SCHEDULED]
+		+ FlightSim.PHASE_TICKS[FlightSim.State.APPROACH]
+		+ FlightSim.PHASE_TICKS[FlightSim.State.LANDING]
+		+ TaxiTimes.BASE[0]
+		+ FlightSim.PHASE_TICKS[FlightSim.State.AT_STAND]
+		+ FlightSim.MEDIUM_DEBOARDING_TICKS
+		+ FlightSim.PHASE_TICKS[FlightSim.State.BOARDING]
+	)
 	print("gap %d ticks, today's holds need %d" % [gap, reach])
 	assert_int(gap).is_greater(reach)
 	var north := open_sim(["C"] as Array[String])
 	var far := open_sim(["D"] as Array[String])
 	for sim: FlightSim in [north, far]:
 		assert_bool(sim.accept_contract(TestFlightContracts.terms("A", TEN))).is_true()
-	assert_str(north.accept_problem(TestFlightContracts.terms("B", 800))).is_empty()
-	assert_str(far.accept_problem(TestFlightContracts.terms("B", 800))).contains("clashes with A")
+	assert_str(north.accept_problem(TestFlightContracts.terms("B", second_min))).is_empty()
+	assert_str(far.accept_problem(TestFlightContracts.terms("B", second_min))).contains(
+		"clashes with A"
+	)
 
 
 ## The offer card's note reads the pair of the gate the offer gets: between the

@@ -56,17 +56,15 @@ func test_a_gate_clash_with_a_contract_names_both_and_the_gate() -> void:
 ## comes before.
 func test_a_gate_clash_with_a_one_off_flight_names_the_flight() -> void:
 	assert_bool(_sim.add_default_flight()).is_true()
-	var hour_later := TestFlightContracts.bootstrap_minute() + 60
-	assert_str(_sim.accept_problem(TestFlightContracts.terms("A2", hour_later))).is_equal(
+	var small_terms := TestFlightContracts.terms("A2", TestFlightContracts.bootstrap_minute() + 60)
+	small_terms["plane_size"] = PlaneClasses.SMALL
+	small_terms["booked_passengers"] = 8
+	assert_str(_sim.accept_problem(small_terms)).is_equal(
 		"contract A2 clashes with flight GMF101 at gate C"
 	)
-	(
-		assert_str(
-			_sim.accept_problem(
-				TestFlightContracts.terms("A2", TestFlightContracts.bootstrap_minute())
-			)
-		)
-		. is_equal("contract A2 clashes with flight GMF101 at gate C")
+	small_terms["departure_minute"] = TestFlightContracts.bootstrap_minute()
+	assert_str(_sim.accept_problem(small_terms)).is_equal(
+		"contract A2 clashes with flight GMF101 at gate C"
 	)
 
 

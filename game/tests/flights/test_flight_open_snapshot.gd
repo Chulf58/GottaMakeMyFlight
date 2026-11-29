@@ -39,7 +39,7 @@ func _run(clock: SimClock, target: int) -> void:
 func _opened_world(at_tick: int) -> Array:
 	var world := _world()
 	var sim: FlightSim = world[1]
-	assert_bool(sim.accept_contract(TestFlightContracts.terms("AM", 500))).is_true()
+	assert_bool(sim.accept_contract(TestFlightContracts.terms("AM", 520))).is_true()
 	_run(world[0], OPENED)
 	assert_bool(sim.open_airport()).is_true()
 	assert_bool(sim.accept_contract(TestFlightContracts.terms("LATE", 1260))).is_true()
@@ -52,8 +52,8 @@ func _saved(world: Array) -> Dictionary:
 	return JSON.parse_string(text)
 
 
-func test_version_is_15_with_the_opening_tick_start_days_and_ended() -> void:
-	assert_int(FlightSim.SAVE_VERSION).is_equal(15)
+func test_version_is_16_with_the_opening_tick_start_days_and_ended() -> void:
+	assert_int(FlightSim.SAVE_VERSION).is_equal(16)
 	var data: Dictionary = _saved(_opened_world(OPENED + 100))["flights"]
 	assert_int(int(data["save_version"])).is_equal(FlightSim.SAVE_VERSION)
 	assert_int(int(data["opened_tick"])).is_equal(OPENED)
@@ -64,7 +64,7 @@ func test_version_is_15_with_the_opening_tick_start_days_and_ended() -> void:
 
 func test_a_closed_save_round_trips_and_stays_closed() -> void:
 	var world := _world()
-	assert_bool(world[1].accept_contract(TestFlightContracts.terms("AM", 500))).is_true()
+	assert_bool(world[1].accept_contract(TestFlightContracts.terms("AM", 520))).is_true()
 	_run(world[0], 5000)
 	var data := _saved(world)
 	assert_int(int(data["flights"]["opened_tick"])).is_equal(-1)
@@ -96,7 +96,7 @@ func test_an_open_save_with_skipped_days_round_trips_and_plays_out_the_same() ->
 	_log.clear()
 	_run(source[0], end)
 	assert_array(after_load).is_equal(_log)
-	var am_first := GameCalendar.tick_at(0, 500, 0) - FlightTimetable.departure_offset()
+	var am_first := GameCalendar.tick_at(0, 520, 0) - FlightTimetable.departure_offset()
 	var issued := 4 * 28800 + am_first - FlightTimetable.ISSUE_LEAD_TICKS
 	assert_bool(_log.has("%d add AM-d4" % issued)).is_true()
 	assert_str(JSON.stringify(loaded[1].to_snapshot())).is_equal(

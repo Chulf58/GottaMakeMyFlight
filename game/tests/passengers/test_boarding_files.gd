@@ -565,6 +565,7 @@ func test_a_late_walker_held_back_in_a_line_misses_from_crowds() -> void:
 	var grid := BuildGrid.new()
 	ReferenceTerminal.build(grid)
 	var closing := BOARDING + 60
+	var pushback := closing + 60
 	_world = PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(BOARDING, closing))
 	_world.flights.add_flight("GMF202", PassengerTestWorld.starts_with(BOARDING, DOORS))
 	_world.run_to(BOARDING + 5)
@@ -572,7 +573,7 @@ func test_a_late_walker_held_back_in_a_line_misses_from_crowds() -> void:
 	var other := walker(_world, Vector2i(20, 6), "GMF202")
 	var held := walker(_world, Vector2i(20, 6))
 	var held_ticks := 0
-	while _world.clock.tick < closing:
+	while _world.clock.tick < pushback:
 		_world.step()
 		held_ticks += int(_world.sim.files.was_delayed(held.id))
 	assert_bool(_world.sim.files.was_delayed(free.id)).is_false()

@@ -304,40 +304,29 @@ func test_a_build_edit_leaves_a_bridge_walker_untouched() -> void:
 	assert_int(bridge.stage).is_equal(Passenger.Stage.MADE)
 
 
-func test_a_walker_still_on_the_bridge_when_the_doors_close_misses_its_flight() -> void:
+func test_a_walker_on_the_bridge_gets_doors_closed_grace_and_misses_at_pushback() -> void:
 	var flight: String = _flights[MODEL_05]
 	var doors := _world.flights.doors_close_tick(flight)
+	var pushback := _world.flights.state_start(flight, FlightSim.State.PUSHBACK)
 	_world.run_to(doors - 400)
 	var early := _put_on_walk(MODEL_05)
-	_world.run_to(doors - 30)
+	_world.run_to(doors - 20)
 	var late := _put_on_walk(MODEL_05)
 	var total := late.apron_total_mm()
 	_world.run_to(doors - 1)
 	var at := late.apron_position()
 	var walked := late.apron_mm
 	_world.run_to(doors + 2)
-	print(
-		(
-			(
-				"doors at %d: early %s; late %s, %d of %d mm walked, at %s (%.2f m up) the tick"
-				+ " before"
-			)
-			% [
-				doors,
-				Passenger.Stage.keys()[early.stage],
-				Passenger.Stage.keys()[late.stage],
-				walked,
-				total,
-				at,
-				at.y - SITE.ground_height
-			]
-		)
-	)
 	assert_int(early.stage).is_equal(Passenger.Stage.MADE)
-	assert_int(late.stage).is_equal(Passenger.Stage.MISSED)
+	assert_int(late.stage).is_equal(Passenger.Stage.APRON)
 	assert_int(walked).is_greater(0)
 	assert_int(walked).is_less(total)
 	assert_float(at.y - SITE.ground_height).is_greater(RAISED_M)
+	_world.run_to(pushback - 10)
+	var too_late := _put_on_walk(MODEL_05)
+	_world.run_to(pushback + 2)
+	assert_int(late.stage).is_equal(Passenger.Stage.MADE)
+	assert_int(too_late.stage).is_equal(Passenger.Stage.MISSED)
 
 
 ## The drawn bridge docks from the flight model the walk is chosen from: its
@@ -670,7 +659,7 @@ func _contract(id: String, airline: String, later_min: int) -> String:
 		"id": id,
 		"airline": airline,
 		"destination": "Oslo",
-		"departure_minute": TestFlightContracts.bootstrap_minute() + later_min,
+		"departure_minute": TestFlightContracts.bootstrap_minute() + 10 + later_min,
 		"plane_size": PlaneClasses.MEDIUM,
 		"booked_passengers": 24,
 		"fee_per_passenger": 25,

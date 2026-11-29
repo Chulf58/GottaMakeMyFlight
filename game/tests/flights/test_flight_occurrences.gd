@@ -33,12 +33,20 @@ func _run_to(target: int) -> void:
 
 
 ## 21:00 on day 0, the last departure the quiet night allows, is tick 18000.
-## Its occurrence starts at 18:43 (tick 15260), is issued two hours earlier
-## (12860) and departs at 18000 (DEPARTED at 19240), all on its departure day.
+## Its medium occurrence starts at 15120, is issued at 12860, and departs at 18000
+## (DEPARTED at 19240), all on its departure day.
 func test_the_last_departure_of_the_day_runs_under_its_departure_day() -> void:
-	var first := 15260
-	var issued := first - FlightTimetable.ISSUE_LEAD_TICKS
-	var ended := first + FlightTimetable.reserved_ticks()
+	var first := (
+		18000
+		- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
+	)
+	var issued := 18000 - FlightTimetable.issue_lead()
+	var ended := (
+		first
+		+ FlightTimetable.reserved_ticks(
+			TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+		)
+	)
 	assert_bool(_sim.accept_contract(TestFlightContracts.terms("LAST", 1260))).is_true()
 	_run_to(issued - 1)
 	assert_array(_added_ids).is_empty()
@@ -51,7 +59,9 @@ func test_the_last_departure_of_the_day_runs_under_its_departure_day() -> void:
 	assert_int(GameCalendar.day_of(pushback, 0)).is_equal(0)
 	assert_int(GameCalendar.day_of(ended, 0)).is_equal(0)
 	assert_str(GameCalendar.clock_text(pushback, 0)).is_equal("21:00")
-	var starts := FlightSim.schedule_starts(first)
+	var starts := FlightSim.schedule_starts(
+		first, TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+	)
 	_run_to((starts[FlightSim.State.BOARDING] + starts[FlightSim.State.DOORS_CLOSED]) / 2)
 	assert_int(_sim.state_of("LAST-d0")).is_equal(FlightSim.State.BOARDING)
 	_run_to(ended)
@@ -62,7 +72,14 @@ func test_the_last_departure_of_the_day_runs_under_its_departure_day() -> void:
 func test_a_departed_occurrence_is_pruned_an_hour_later_and_still_answers() -> void:
 	_sim.accept_contract(TestFlightContracts.terms("LAST", 1260))
 	# Departed at 19240, so dropped at 20440.
-	var pruned := 15260 + FlightTimetable.reserved_ticks() + FlightTimetable.PRUNE_AFTER_TICKS
+	var pruned := (
+		18000
+		- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
+		+ FlightTimetable.reserved_ticks(
+			TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+		)
+		+ FlightTimetable.PRUNE_AFTER_TICKS
+	)
 	_run_to(pruned - 1)
 	assert_array(_sim.flight_ids()).is_equal(["LAST-d0"])
 	var window := _sim.boarding_window("LAST-d0")
@@ -88,8 +105,8 @@ func test_only_issued_canonical_ids_are_answered() -> void:
 ## Two contracts over four days: one live occurrence each at most, issued in
 ## time order, and the save does not grow.
 func test_several_days_run_without_growing_state() -> void:
-	_sim.accept_contract(TestFlightContracts.terms("AM", 500))
-	_sim.accept_contract(TestFlightContracts.terms("PM", 880))
+	_sim.accept_contract(TestFlightContracts.terms("AM", 515))
+	_sim.accept_contract(TestFlightContracts.terms("PM", 895))
 	_run_to(GameCalendar.TICKS_PER_DAY)
 	var day_one_size := JSON.stringify(_sim.to_snapshot()).length()
 	_run_to(4 * GameCalendar.TICKS_PER_DAY)
@@ -113,12 +130,19 @@ func test_several_days_run_without_growing_state() -> void:
 ## flight_at_gate holds each day's occurrence from SCHEDULED until it departs
 ## (PlaneView also draws the sky lead-in before and the climb-out after).
 func test_flight_at_gate_follows_each_days_occurrence() -> void:
-	_sim.accept_contract(TestFlightContracts.terms("AM", 500))
+	_sim.accept_contract(TestFlightContracts.terms("AM", 515))
 	assert_array(_sim.flight_ids()).is_equal(["AM-d0"])
 	assert_str(_sim.flight_at_gate("C")).is_equal("")
-	# 08:20 minus 137 minutes is 06:03, tick 60; it departs 3980 ticks later.
-	var first := 60
-	var ended := first + FlightTimetable.reserved_ticks()
+	var first := (
+		GameCalendar.tick_at(0, 515, 0)
+		- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
+	)
+	var ended := (
+		first
+		+ FlightTimetable.reserved_ticks(
+			TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+		)
+	)
 	_run_to(first)
 	assert_str(_sim.flight_at_gate("C")).is_equal("AM-d0")
 	_run_to(ended - 1)
@@ -141,7 +165,7 @@ func test_the_bootstrap_flight_holds_gate_c() -> void:
 ## A tick that jumps past several issue ticks issues them oldest first.
 func test_a_jump_issues_overdue_occurrences_in_time_order() -> void:
 	_sim.accept_contract(TestFlightContracts.terms("PM", 860))
-	_sim.accept_contract(TestFlightContracts.terms("AM", 500))
+	_sim.accept_contract(TestFlightContracts.terms("AM", 515))
 	assert_array(_added_ids).is_equal(["AM-d0"])
 	_sim.on_tick(2 * GameCalendar.TICKS_PER_DAY)
 	assert_array(_added_ids).is_equal(["AM-d0", "PM-d0", "AM-d1", "PM-d1", "AM-d2"])
@@ -151,11 +175,15 @@ func test_a_jump_issues_overdue_occurrences_in_time_order() -> void:
 
 ## flight_ids() is in timetable order whatever order flights were added in.
 func test_flights_are_listed_by_first_start_then_id() -> void:
-	# AM-d0 starts at tick 140 and holds the gate for 3900 ticks; the one-off
-	# flights start after it.
-	var after := 140 + FlightTimetable.reserved_ticks()
+	var after := (
+		GameCalendar.tick_at(0, 515, 0)
+		- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
+		+ FlightTimetable.reserved_ticks(
+			TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+		)
+	)
 	assert_bool(_sim.add_flight("LATER", FlightSim.schedule_starts(after + 900))).is_true()
 	assert_bool(_sim.add_flight("SOONER", FlightSim.schedule_starts(after))).is_true()
 	assert_bool(_sim.add_flight("ALSO", FlightSim.schedule_starts(after))).is_true()
-	assert_bool(_sim.accept_contract(TestFlightContracts.terms("AM", 500))).is_true()
+	assert_bool(_sim.accept_contract(TestFlightContracts.terms("AM", 515))).is_true()
 	assert_array(_sim.flight_ids()).is_equal(["AM-d0", "ALSO", "SOONER", "LATER"])

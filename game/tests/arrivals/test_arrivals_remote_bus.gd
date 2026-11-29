@@ -244,7 +244,7 @@ func _accept_remote_large(id: String, start_min: int, pax := 120) -> Dictionary:
 			"id": "BLK" + id,
 			"airline": "Gotta Air",
 			"destination": "Oslo",
-			"departure_minute": start_min - 45,
+			"departure_minute": start_min + 45,
 			"plane_size": PlaneClasses.MEDIUM,
 			"booked_passengers": 24,
 			"fee_per_passenger": 20,
@@ -437,12 +437,12 @@ func test_arriving_on_bus_isolated_from_late_count_flight_result_rescue_and_fore
 
 func test_save_game_v50_round_trip_mid_inbound_driving_back_and_validation() -> void:
 	_pax.auto_schedule = false
-	assert_int(SaveGame.SAVE_VERSION).is_equal(52)
+	assert_int(SaveGame.SAVE_VERSION).is_equal(53)
 	assert_int(BusShuttleSnapshot.SNAPSHOT_VERSION).is_equal(2)
 
 	var a_max := String(_flights.gate_grounds().get("A", {}).get("max_class", ""))
 	if a_max == PlaneClasses.LARGE:
-		_accept_offer(0, 720, PlaneClasses.MEDIUM, 24, "Gotta Air", 25)
+		_accept_offer(0, 810, PlaneClasses.MEDIUM, 24, "Gotta Air", 25)
 		var desk := _main.get_node("OfferDesk") as OfferDesk
 		var clock := _main.get_node("SimClock") as SimClock
 		var day_now := GameCalendar.day_of(clock.tick, clock.epoch)
@@ -485,7 +485,7 @@ func test_save_game_v50_round_trip_mid_inbound_driving_back_and_validation() -> 
 
 	assert_bool(_save.save_to_file(_save_path)).is_true()
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_save_path))
-	assert_int(int(raw["save_version"])).is_equal(52)
+	assert_int(int(raw["save_version"])).is_equal(SaveGame.SAVE_VERSION)
 
 	# Refuse v48 saves.
 	var v48 := raw.duplicate(true)

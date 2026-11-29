@@ -8,7 +8,7 @@ extends RefCounted
 ## and walks them out the nearest entrance to the road.
 
 const DEBOARD_FINISH_MARGIN_TICKS := 10
-const DEBOARD_HOLD_CAP_TICKS := 300
+const DEBOARD_HOLD_CAP_TICKS := 90
 const ARRIVAL_NO_ROUTE_TIMEOUT_TICKS := 1200
 const ARRIVAL_MAX_LIFETIME_TICKS := 6000
 const PARK_PICKUP_SHARE := 30
@@ -59,13 +59,14 @@ static func spawn_due(sim: PassengerSim) -> void:
 		spawn(sim, entry["flight"], int(entry["variant"]))
 
 
-## Flights that still have deboarding arrivals scheduled or outside the terminal
-## (DEPLANING or ON_BUS), mapped to their earliest arrival spawn tick.
+## Flights that still have non-remote deboarding arrivals scheduled or actively
+## walking on the shared bridge/door (DEPLANING), mapped to their earliest
+## arrival spawn tick. ON_BUS and already-inside arrivals never hold boarding.
 static func active_deboarding_flights(sim: PassengerSim) -> Dictionary:
 	var active := {}
 	for entry: Dictionary in sim._arrival_schedule:
 		var fid := String(entry.get("flight", ""))
-		if fid == "":
+		if fid == "" or _is_remote_flight(sim, fid):
 			continue
 		var tick := int(entry.get("tick", sim.tick))
 		if not active.has(fid) or tick < int(active[fid]):
@@ -73,10 +74,18 @@ static func active_deboarding_flights(sim: PassengerSim) -> Dictionary:
 	for p in sim._passengers:
 		if p.is_done() or not p.is_arriving() or p.flight_id == "":
 			continue
-		if p.stage == Passenger.Stage.DEPLANING or p.stage == Passenger.Stage.ON_BUS:
+		if p.stage == Passenger.Stage.DEPLANING and not _is_remote_flight(sim, p.flight_id):
 			if not active.has(p.flight_id) or p.spawn_tick < int(active[p.flight_id]):
 				active[p.flight_id] = p.spawn_tick
 	return active
+
+
+static func _is_remote_flight(sim: PassengerSim, flight_id: String) -> bool:
+	return (
+		sim.flights != null
+		and flight_id != ""
+		and BusGatePairing.is_remote_stand_id(sim.flights.flight_stand_id(flight_id))
+	)
 
 
 ## Latest tick boarding for `flight_id` may stay gated waiting for deboarding

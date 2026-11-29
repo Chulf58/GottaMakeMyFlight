@@ -145,24 +145,34 @@ func test_deboarding_gate_releases_at_bounded_cap_if_arrival_stuck() -> void:
 	assert_int(sim.missed_count()).is_equal(0)
 
 
-func test_deboarding_gate_holds_while_inbound_arrival_is_on_bus() -> void:
+func test_deboarding_gate_does_not_hold_for_on_bus_or_terminal_arrivals() -> void:
 	_world = _site_world(100, 1200)
 	var sim := _world.sim
 	var board_window := _world.flights.boarding_window(PassengerTestWorld.FLIGHT)
 	_world.run_to(board_window.x - 10)
-	var departee := _seated_departee(_world, SITE.starter_offset + Vector2i(14, 5))
+	var departee_bus := _seated_departee(_world, SITE.starter_offset + Vector2i(14, 5))
 	var bus_arr := PassengerArrivals.spawn(sim, PassengerTestWorld.FLIGHT, 0)
 	assert_object(bus_arr).is_not_null()
 	PassengerArrivals.board_bus(sim, bus_arr)
 	assert_int(bus_arr.stage).is_equal(Passenger.Stage.ON_BUS)
 
-	_world.run_to(board_window.x + 25)
-	assert_bool(departee.stage in [Passenger.Stage.TO_EXIT, Passenger.Stage.APRON]).is_false()
+	_world.run_to(board_window.x + 30)
+	var allowed := [
+		Passenger.Stage.STANDING_UP,
+		Passenger.Stage.TO_EXIT,
+		Passenger.Stage.APRON,
+		Passenger.Stage.MADE,
+	]
+	assert_bool(departee_bus.stage in allowed).is_true()
 
-	# Bus arrives and unloads inbound passenger into the terminal -> boarding opens.
-	PassengerArrivals.unload_from_bus(sim, bus_arr, bus_arr.exit_object)
-	assert_int(bus_arr.stage).is_equal(Passenger.Stage.TO_AIRSIDE_EXIT)
-	while _world.clock.tick < board_window.y and not departee.is_done():
+	# An arrival already inside the terminal (TO_AIRSIDE_EXIT) also does not hold boarding.
+	var terminal_arr := PassengerArrivals.spawn(sim, PassengerTestWorld.FLIGHT, 0)
+	assert_object(terminal_arr).is_not_null()
+	PassengerArrivals.unload_from_bus(sim, terminal_arr, terminal_arr.exit_object)
+	assert_int(terminal_arr.stage).is_equal(Passenger.Stage.TO_AIRSIDE_EXIT)
+	assert_dict(PassengerArrivals.active_deboarding_flights(sim)).is_empty()
+
+	while _world.clock.tick < board_window.y and not departee_bus.is_done():
 		_world.step()
-	assert_int(departee.stage).is_equal(Passenger.Stage.MADE)
+	assert_int(departee_bus.stage).is_equal(Passenger.Stage.MADE)
 	assert_int(sim.missed_count()).is_equal(0)

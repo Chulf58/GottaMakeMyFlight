@@ -50,6 +50,8 @@ const WALK_MM := 98
 const RUN_MM := 175
 ## Brisk stair climb pace for remote-stand bus riders unloading during DOORS_CLOSED grace.
 const BRISK_APRON_MM := 270
+## Brisk deplaning walk speed for non-bus arriving passengers clearing the bridge/apron.
+const DEPLANE_MM := 175
 const CHECKIN_TICKS := 80
 ## The sit clips last 1.2 s.
 const SIT_DOWN_TICKS := 24
@@ -846,8 +848,8 @@ func _move(p: Passenger) -> void:
 		and flights.is_doors_closed(p.flight_id)
 	):
 		speed = maxi(speed, BRISK_APRON_MM)
-	elif p.stage == Passenger.Stage.DEPLANING and _is_compact_charter(p.flight_id):
-		speed = maxi(speed, RUN_MM)
+	elif p.stage == Passenger.Stage.DEPLANING and not _is_remote_flight(p.flight_id):
+		speed = maxi(speed, DEPLANE_MM)
 	if files.holds(p.id) or files.waiters.back_mm(p.id) > 0:
 		speed = files.step_of(self, p, speed)
 	# The line outside moves up together at a walk, so it keeps its spacing.
@@ -886,14 +888,11 @@ func _move(p: Passenger) -> void:
 			p.stand_from = Passenger.NO_CELL
 
 
-func _is_compact_charter(flight_id: String) -> bool:
-	if flights == null or flight_id == "":
-		return false
-	var win := flights.boarding_window(flight_id)
+func _is_remote_flight(flight_id: String) -> bool:
 	return (
-		win.x >= 0
-		and win.y > win.x
-		and win.y - win.x < FlightSim.PHASE_TICKS[FlightSim.State.BOARDING]
+		flights != null
+		and flight_id != ""
+		and BusGatePairing.is_remote_stand_id(flights.flight_stand_id(flight_id))
 	)
 
 
