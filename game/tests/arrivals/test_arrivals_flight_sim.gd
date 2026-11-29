@@ -8,9 +8,11 @@ extends GdUnitTestSuite
 func test_deboarding_phase_lengths_and_at_stand_shortening() -> void:
 	assert_int(FlightSim.PHASE_TICKS[FlightSim.State.AT_STAND]).is_equal(20)
 	assert_int(FlightSim.PHASE_TICKS[FlightSim.State.DEBOARDING]).is_equal(100)
-	assert_int(FlightSim.LARGE_DEBOARDING_TICKS).is_equal(160)
+	assert_int(FlightSim.MEDIUM_DEBOARDING_TICKS).is_equal(240)
+	assert_int(FlightSim.LARGE_DEBOARDING_TICKS).is_equal(400)
 	assert_int(FlightSim.CHARTER_DEBOARDING_TICKS).is_equal(60)
 	assert_int(FlightSim.PHASE_TICKS[FlightSim.State.BOARDING]).is_equal(1200)
+	assert_int(FlightSim.LARGE_BOARDING_TICKS).is_equal(1800)
 	assert_int(FlightSim.CHARTER_BOARDING_TICKS).is_equal(380)
 
 	var starts := FlightSim.schedule_starts(0)
@@ -31,13 +33,18 @@ func test_pushback_departure_stays_anchored_for_every_contract_class() -> void:
 		contract[FlightContract.TAXI_KEY] = TaxiTimes.BASE
 		var starts := FlightTimetable.starts_for(contract, 0, 0)
 		assert_int(starts[FlightSim.State.PUSHBACK]).is_equal(expected_pushback)
-		var expected_deboard := 160 if size == PlaneClasses.LARGE else 100
+		var expected_deboard := 100
+		if size == PlaneClasses.MEDIUM:
+			expected_deboard = 240
+		elif size == PlaneClasses.LARGE:
+			expected_deboard = 400
+		var expected_board := 1800 if size == PlaneClasses.LARGE else 1200
 		assert_int(starts[FlightSim.State.BOARDING] - starts[FlightSim.State.DEBOARDING]).is_equal(
 			expected_deboard
 		)
 		(
 			assert_int(starts[FlightSim.State.DOORS_CLOSED] - starts[FlightSim.State.BOARDING])
-			. is_equal(1200)
+			. is_equal(expected_board)
 		)
 
 	var charter := TestFlightContracts.terms("CH", minute)

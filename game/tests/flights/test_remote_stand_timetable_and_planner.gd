@@ -171,7 +171,7 @@ func test_nearest_bus_gate_pairing_staggered_reuse_and_clash_refusal() -> void:
 	# Occupy regular gate A at 14:00 ([11:47..15:02]) and 18:10 ([15:57..19:12]).
 	assert_bool(_flights.accept_contract(_medium_terms("REG1", 840))).is_true()
 	assert_str(_flights.contract_of("REG1")["gate"]).is_equal("A")
-	assert_bool(_flights.accept_contract(_medium_terms("REG2", 1090))).is_true()
+	assert_bool(_flights.accept_contract(_medium_terms("REG2", 1120))).is_true()
 	assert_str(_flights.contract_of("REG2")["gate"]).is_equal("A")
 
 	# Remove far bus gate so only _bg_near exists first, then verify staggered vs clash.
@@ -193,7 +193,7 @@ func test_nearest_bus_gate_pairing_staggered_reuse_and_clash_refusal() -> void:
 	# REM2 at 17:45 (195 min after REM1, overlapping REM1 [TAXI_IN..DEPARTED] and REG2 on A
 	# while [TAXI_IN, DOORS_CLOSED + bus_return] bus spans do not overlap) -> R2 reuses _bg_near.
 	var s1 := FlightTimetable.starts_for(c1, 0, 0)
-	assert_bool(_flights.accept_contract(_medium_terms("REM2", 1065))).is_true()
+	assert_bool(_flights.accept_contract(_medium_terms("REM2", 1075))).is_true()
 	var c2 := _flights.contract_of("REM2")
 	var s2 := FlightTimetable.starts_for(c2, 0, 0)
 	assert_str(c2["stand"]).is_equal("R2")

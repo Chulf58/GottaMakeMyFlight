@@ -181,7 +181,9 @@ signal loaded(ok: bool)
 ## version 50 saves are refused (no migration).
 ## 52: Incremental outbound cart loading: BaggageSnapshot v6 (WAIT_BAGS_OUT phase);
 ## version 51 saves are refused (no migration).
-const SAVE_VERSION := 52
+## 53: FlightSim v16 (MEDIUM_DEBOARDING_TICKS = 240, LARGE_DEBOARDING_TICKS = 400,
+## LARGE_BOARDING_TICKS = 1800); version 52 saves are refused (no migration).
+const SAVE_VERSION := 53
 ## Parts a version 2 save may lack: "day_ledger" came after the version.
 const OPTIONAL_PARTS := ["day_ledger"]
 const SAVE_DIR := "user://saves"

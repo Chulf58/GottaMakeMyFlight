@@ -273,10 +273,10 @@ func test_apron_return_walk_out_from_mid_apron_to_road() -> void:
 	assert_int(p.stage).is_equal(Passenger.Stage.APRON)
 	assert_int(p.apron_mm).is_greater(3000)
 
-	# Close flight doors while passenger is mid-apron walk to the plane.
-	_world.flights.add_flight(
-		"CLOSE_NOW", PassengerTestWorld.starts_with(10, _world.clock.tick + 1)
-	)
+	# Push back flight while passenger is mid-apron walk (after DOORS_CLOSED grace).
+	var close_starts := PassengerTestWorld.starts_with(10, _world.clock.tick + 1)
+	close_starts[FlightSim.State.PUSHBACK] = _world.clock.tick + 1
+	_world.flights.add_flight("CLOSE_NOW", close_starts)
 	p.flight_id = "CLOSE_NOW"
 	_world.step()
 	assert_int(p.stage).is_equal(Passenger.Stage.MISSED)

@@ -47,24 +47,30 @@ static func taxi_of(contract: Dictionary) -> Array:
 
 
 ## Deboarding duration in ticks for `contract`: compact charters use
-## FlightSim.CHARTER_DEBOARDING_TICKS, large regular contracts use
-## FlightSim.LARGE_DEBOARDING_TICKS, and small/medium use PHASE_TICKS[DEBOARDING].
+## FlightSim.CHARTER_DEBOARDING_TICKS, medium regular contracts use
+## FlightSim.MEDIUM_DEBOARDING_TICKS, large regular contracts use
+## FlightSim.LARGE_DEBOARDING_TICKS, and small uses PHASE_TICKS[DEBOARDING].
 static func deboarding_ticks_of(contract: Dictionary) -> int:
 	if FlightContract.is_charter(contract):
 		return FlightSim.CHARTER_DEBOARDING_TICKS
-	if String(contract.get("plane_size", "")) == PlaneClasses.LARGE:
-		return FlightSim.LARGE_DEBOARDING_TICKS
-	return FlightSim.PHASE_TICKS[FlightSim.State.DEBOARDING]
+	match String(contract.get("plane_size", "")):
+		PlaneClasses.MEDIUM:
+			return FlightSim.MEDIUM_DEBOARDING_TICKS
+		PlaneClasses.LARGE:
+			return FlightSim.LARGE_DEBOARDING_TICKS
+		_:
+			return FlightSim.PHASE_TICKS[FlightSim.State.DEBOARDING]
 
 
 ## Boarding duration in ticks for `contract`: charters use the compact
-## same-day turnaround, regular contracts use FlightSim.PHASE_TICKS[BOARDING].
+## same-day turnaround, large regular contracts use FlightSim.LARGE_BOARDING_TICKS,
+## and small/medium use FlightSim.PHASE_TICKS[BOARDING].
 static func boarding_ticks_of(contract: Dictionary) -> int:
-	return (
-		FlightSim.CHARTER_BOARDING_TICKS
-		if FlightContract.is_charter(contract)
-		else FlightSim.PHASE_TICKS[FlightSim.State.BOARDING]
-	)
+	if FlightContract.is_charter(contract):
+		return FlightSim.CHARTER_BOARDING_TICKS
+	if String(contract.get("plane_size", "")) == PlaneClasses.LARGE:
+		return FlightSim.LARGE_BOARDING_TICKS
+	return FlightSim.PHASE_TICKS[FlightSim.State.BOARDING]
 
 
 ## Deterministic arriving passenger count for an occurrence on `day`: 60-90% of

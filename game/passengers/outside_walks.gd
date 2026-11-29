@@ -31,6 +31,7 @@ const SAME_POINT_M := 0.01
 ## outside BoardingFiles / EntranceLine / station queues, in millimetres.
 const FOLLOW_GAP_MM := 900
 const FOLLOW_ROLLER_GAP_MM := 1400
+const DEPLANE_FOLLOW_GAP_MM := 600
 const FOLLOW_LATERAL_M := 0.55
 const FOLLOW_DIR_DOT := 0.55
 
@@ -469,7 +470,8 @@ static func _default_departure(sim: PassengerSim, exit_door: int) -> Array[Vecto
 
 ## Caps `p`'s step this tick (at most `speed`) so it stays behind any actively
 ## walking leader heading in the same direction (clearing a leader's pulled
-## roller by FOLLOW_ROLLER_GAP_MM, or FOLLOW_GAP_MM otherwise).
+## roller by FOLLOW_ROLLER_GAP_MM, DEPLANE_FOLLOW_GAP_MM for non-roller
+## deplaners, or FOLLOW_GAP_MM otherwise).
 static func follow_step(sim: PassengerSim, p: Passenger, speed: int) -> int:
 	if speed <= 0 or sim == null or p == null:
 		return speed
@@ -513,6 +515,8 @@ static func _step_against_entry(
 		var cell: Vector2i = entry["cell"]
 		if absi(cell.x - p.at.x) > 2 or absi(cell.y - p.at.y) > 2:
 			return step
+	if p.stage == Passenger.Stage.DEPLANING and not other_out:
+		return step
 	var their_dir: Vector2 = entry["dir"]
 	if my_dir.dot(their_dir) <= FOLLOW_DIR_DOT:
 		return step
@@ -582,7 +586,11 @@ static func _follow_bucket(pos: Vector2) -> Vector2i:
 
 
 static func _follow_gap(leader: Passenger) -> int:
-	return FOLLOW_ROLLER_GAP_MM if QueueRipple.pulls_roller(leader) else FOLLOW_GAP_MM
+	if QueueRipple.pulls_roller(leader):
+		return FOLLOW_ROLLER_GAP_MM
+	if leader.stage == Passenger.Stage.DEPLANING:
+		return DEPLANE_FOLLOW_GAP_MM
+	return FOLLOW_GAP_MM
 
 
 static func _is_outside_walk(p: Passenger) -> bool:

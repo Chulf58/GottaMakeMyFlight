@@ -116,11 +116,12 @@ enum State {
 const STATE_COUNT := 12
 ## How long each state lasts in ticks, SCHEDULED to TAKEOFF. DEPARTED is final.
 ## AT_STAND (20) is brief bridge-docking/marshal settle before DEBOARDING (100 for
-## small/medium regular, LARGE_DEBOARDING_TICKS for large, CHARTER_DEBOARDING_TICKS
-## for charters).
-## BOARDING is 1200 ticks (60 s): in the reference terminal the walk from the
-## farthest gate seat out through the exit and along the apron to the plane
-## door is about 915 ticks at walking pace (test_boarding_window.gd).
+## small regular, MEDIUM_DEBOARDING_TICKS for medium regular, LARGE_DEBOARDING_TICKS
+## for large regular, CHARTER_DEBOARDING_TICKS for charters).
+## BOARDING is 1200 ticks (60 s) for small/medium, LARGE_BOARDING_TICKS (1800) for
+## large, CHARTER_BOARDING_TICKS (380) for charters: in the reference terminal the
+## walk from the farthest gate seat out through the exit and along the apron to the
+## plane door is about 915 ticks at walking pace (test_boarding_window.gd).
 ## TAXI_IN (1000) and TAXI_OUT (920) keep the peak taxi speed at or under
 ## 16 m/s on the longest route a stand of the first site gives, with no pause
 ## and with the longest pause MovementPlan allows (user-ruled in decision
@@ -131,8 +132,12 @@ const STATE_COUNT := 12
 ## Departure is the start of PUSHBACK, so DEBOARDING and longer TAXI_IN move
 ## earlier phases earlier while keeping departure anchored.
 const PHASE_TICKS: Array[int] = [100, 120, 140, 1000, 20, 100, 1200, 60, 120, 920, 200]
-## Longer deboarding phase for large regular flights (net +140 ticks vs old AT_STAND).
-const LARGE_DEBOARDING_TICKS := 160
+## Scaled deboarding phase for medium regular flights (24-48 booked).
+const MEDIUM_DEBOARDING_TICKS := 240
+## Scaled deboarding phase for large regular flights (48-120 booked).
+const LARGE_DEBOARDING_TICKS := 400
+## Widened boarding phase for large regular flights (up to 120 passengers).
+const LARGE_BOARDING_TICKS := 1800
 ## Compact deboarding length for same-day one-off charters (net +40 ticks vs old AT_STAND).
 const CHARTER_DEBOARDING_TICKS := 60
 ## Compact boarding length for same-day one-off charters (one_off_day >= 0).
@@ -190,7 +195,10 @@ const STARTER_TERMS := {
 ## 15: State.DEBOARDING inserted before State.BOARDING (AT_STAND 40 -> 20) and
 ## flight records carry "arriving_passengers". A version 14 save is refused;
 ## there is no migration.
-const SAVE_VERSION := 15
+## 16: MEDIUM_DEBOARDING_TICKS = 240, LARGE_DEBOARDING_TICKS = 400, and
+## LARGE_BOARDING_TICKS = 1800 change contract timetable starts. A version 15
+## save is refused; there is no migration.
+const SAVE_VERSION := 16
 const CHARTER_LATE_TEXT := "this charter's departure window has already passed"
 ## The refusal of a flight no taxi pause fits (user ruling a-gate-has-no-size-
 ## planes-use-any-stand-they-fit-neighbours-share-apron-space).
