@@ -321,11 +321,11 @@ func test_ramp_agent_walks_through_bay_door_with_zero_wall_teleport() -> void:
 	var staff: StaffSim = ctx["staff"]
 	var chars: StaffCharacters = ctx["chars"]
 	var bviews: BaggageViews = ctx["bviews"]
-	var ramp_id := staff.hire(RAMP)
 	var bag0 := w.sim.check_in(1, BagTestWorld.FLIGHT, ctx["desk"], 0)
 	var bag1 := w.sim.check_in(2, BagTestWorld.FLIGHT, ctx["desk"], 2)
 	var bag2 := w.sim.check_in(3, BagTestWorld.FLIGHT, ctx["desk"], 4)
-	w.run_to(BagTestWorld.ARRIVAL + 60)
+	w.run_to(BagTestWorld.ARRIVAL + 45)
+	var ramp_id := staff.hire(RAMP)
 	chars.sync(true)
 	chars.draw()
 	var node := chars.node_for(ramp_id)
@@ -511,11 +511,7 @@ func test_thirty_bags_hand_carry_completes_inside_load_lead_window() -> void:
 		b.cell = BagTestWorld.END
 		b.rest_tick = 10 + i
 		bags.append(b)
-	w.run_to(bags[0].cutoff_tick)
-	assert_int(w.sim.shuttles().size()).is_equal(1)
-	var s := w.sim.shuttles()[0]
-	assert_int(s.unload_tick).is_less(600)
-	w.run_to(s.unload_tick)
+	w.run_to(599)
 	assert_int(w.sim.loaded_total).is_equal(30)
 
 
@@ -525,14 +521,15 @@ func test_boarding_waves_guard_round_trip_flight_specificity_and_inbound_priorit
 	var staff: StaffSim = ctx["staff"]
 	staff.hire(RAMP)
 	# Flight A: BOARDING from 200 to 1200 (final_cutoff = 1000).
-	# Flight B: BOARDING from 200 to 1200 (final_cutoff = 1000).
+	# Flight B: BOARDING from 200 to 1600 (final_cutoff = 1400).
 	# Flight C: AT_STAND from 195 to 260 (inbound priority test).
 	var starts_a: Array[int] = [0, 1, 2, 3, 100, 150, 200, 1200, 1260, 1380, 1680, 1880]
-	var starts_b: Array[int] = [0, 1, 2, 3, 100, 150, 200, 1200, 1260, 1380, 1680, 1880]
+	var starts_b: Array[int] = [0, 1, 2, 3, 100, 150, 200, 1600, 1660, 1780, 2080, 2280]
 	w.flights.add_flight("GMF202", starts_a)
 	w.flights.add_flight("GMF303", starts_b)
 	w.step()
-	# Manually test flight-specific BOARDING wave: bags for GMF202 and GMF303 in room at tick 200.
+	# Incremental staging starts as soon as bags reach IN_ROOM (even pre-BOARDING),
+	# ordering earliest doors_close_tick (GMF202) first and waiting in WAIT_BAGS_OUT.
 	var a0 := w.sim.check_in(1, "GMF202", ctx["desk"], 0)
 	var a1 := w.sim.check_in(2, "GMF202", ctx["desk"], 1)
 	var b0 := w.sim.check_in(3, "GMF303", ctx["desk"], 2)
@@ -541,39 +538,25 @@ func test_boarding_waves_guard_round_trip_flight_specificity_and_inbound_priorit
 		bag.cell = BagTestWorld.END
 		bag.rest_tick = 50
 	w.run_to(199)
-	assert_array(w.sim.shuttles()).is_empty()
-	# Tick 200: both enter BOARDING; GMF202 dispatches an early wave loading ONLY GMF202 bags.
-	w.step()
 	assert_int(w.sim.shuttles().size()).is_equal(1)
 	var wave := w.sim.shuttles()[0]
 	assert_str(wave.flight).is_equal("GMF202")
-	assert_array(wave.pending_bag_ids).is_equal([a0.id, a1.id])
+	assert_int(wave.phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+	assert_array(wave.bag_ids).is_equal([a0.id, a1.id])
 	assert_int(b0.shuttle_id).is_equal(0)
 
-	# Wait for wave to finish and return; GMF303 wave then runs.
+	# GMF202 departs at cutoff (1000), unloads a0/a1, and returns; GMF303 then stages and loads b0.
+	w.run_to(1000)
+	assert_int(wave.phase).is_equal(BaggageShuttle.Phase.OUTBOUND)
 	w.run_to(wave.return_tick + 2)
 	assert_int(a0.state).is_equal(Bag.State.LOADED)
 	assert_int(a1.state).is_equal(Bag.State.LOADED)
 	assert_int(w.sim.shuttles().size()).is_equal(1)
 	assert_str(w.sim.shuttles()[0].flight).is_equal("GMF303")
+	w.run_to(1400)
+	assert_int(w.sim.shuttles()[0].phase).is_equal(BaggageShuttle.Phase.OUTBOUND)
 	w.run_to(w.sim.shuttles()[0].return_tick + 1)
 	assert_int(b0.state).is_equal(Bag.State.LOADED)
-
-	# Guard test: at tick 950 (50 ticks before final_cutoff = 1000), est_return > 1000 -> holds off!
-	w.run_to(950)
-	var late_a := w.sim.check_in(4, "GMF202", ctx["desk"], 3)
-	late_a.state = Bag.State.IN_ROOM
-	late_a.cell = BagTestWorld.END
-	late_a.rest_tick = 950
-	w.step()
-	assert_array(w.sim.shuttles()).is_empty()
-	# Held until final_cutoff = 1000, then final sweep dispatches and loads before 1200!
-	w.run_to(999)
-	assert_array(w.sim.shuttles()).is_empty()
-	w.run_to(1000)
-	assert_int(w.sim.shuttles().size()).is_equal(1)
-	w.run_to(w.sim.shuttles()[0].unload_tick)
-	assert_int(late_a.state).is_equal(Bag.State.LOADED)
 
 	# 1-cart AT_STAND inbound priority: when an AT_STAND flight has pending ON_PLANE
 	# inbound bags, an early BOARDING wave on the same 1-cart bag room must wait.
@@ -696,6 +679,7 @@ func test_inbound_transfer_in_two_bag_hand_carry_and_at_stand_priority() -> void
 	var saw_transfer_in := false
 	var saw_hand_carry_in := false
 	var saw_incremental_drop := false
+	chars.draw()
 	var ramp_node := chars.node_for(ramp_id)
 	var prev_pos := ramp_node.position if ramp_node != null else Vector3.ZERO
 	for _i in 900:
@@ -766,8 +750,8 @@ func test_save_v51_round_trips_mid_to_bag_room_transfer_out_and_transfer_in() ->
 		SaveTestKit.step(m)
 	# Wait until mid-TO_BAG_ROOM of the inbound shuttle, save & load.
 	var s_entry: BaggageShuttle = null
-	for _i in 50:
-		if not bag_sim.shuttles().is_empty():
+	for _i in 400:
+		if not bag_sim.shuttles().is_empty() and bag_sim.shuttles()[0].inbound:
 			s_entry = bag_sim.shuttles()[0]
 			break
 		SaveTestKit.step(m)
@@ -775,11 +759,11 @@ func test_save_v51_round_trips_mid_to_bag_room_transfer_out_and_transfer_in() ->
 	assert_int(s_entry.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
 	assert_bool(save.save_to_file(_save_path)).is_true()
 	var raw_entry: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_save_path))
-	assert_int(int(raw_entry["save_version"])).is_equal(51)
-	var v50 := raw_entry.duplicate(true)
-	v50["save_version"] = 50
+	assert_int(int(raw_entry["save_version"])).is_equal(52)
+	var v51 := raw_entry.duplicate(true)
+	v51["save_version"] = 51
 	var reject := _boot_main(51204)
-	assert_bool(SaveTestKit.save_game(reject).load_world(v50)).is_false()
+	assert_bool(SaveTestKit.save_game(reject).load_world(v51)).is_false()
 	var loaded_entry := _boot_main(51205)
 	assert_bool(SaveTestKit.save_game(loaded_entry).load_from_file(_save_path)).is_true()
 	var le_shuttle: BaggageShuttle = (
@@ -848,7 +832,6 @@ func test_demolishing_sole_bay_door_holds_indoor_agent_until_door_rebuilt() -> v
 	var w: BagTestWorld = ctx["world"]
 	var staff: StaffSim = ctx["staff"]
 	var chars: StaffCharacters = ctx["chars"]
-	var ramp_id := staff.hire(RAMP)
 	var bay_doors := BaggageShuttle.valid_bay_doors_in_room(w.grid, BagTestWorld.ROOM)
 	assert_int(bay_doors.size()).is_equal(1)
 	var bay_id: int = bay_doors[0]["bay_door_id"]
@@ -858,6 +841,7 @@ func test_demolishing_sole_bay_door_holds_indoor_agent_until_door_rebuilt() -> v
 	for p in 6:
 		bags.append(w.sim.check_in(p + 1, BagTestWorld.FLIGHT, ctx["desk"], p))
 	w.run_to(bags[0].cutoff_tick - 1)
+	var ramp_id := staff.hire(RAMP)
 	chars.sync(true)
 	chars.draw()
 	var ramp_node := chars.node_for(ramp_id)
@@ -1007,7 +991,6 @@ func test_tight_avail_dispatch_saves_and_reloads_cleanly_on_every_tick() -> void
 	var ctx := _build_ramp_bag_world(600)
 	var w: BagTestWorld = ctx["world"]
 	var staff: StaffSim = ctx["staff"]
-	staff.hire(RAMP)
 	var stand := w.flights.flight_stand(BagTestWorld.FLIGHT)
 	var plan := w.sim._shuttle_plan(ctx["cart_id"], BagTestWorld.FLIGHT, stand)
 	assert_bool(bool(plan["ok"])).is_true()
@@ -1020,6 +1003,8 @@ func test_tight_avail_dispatch_saves_and_reloads_cleanly_on_every_tick() -> void
 		bag.cell = BagTestWorld.END
 		bag.rest_tick = 100
 		bag.cutoff_tick = tight_tick
+	w.run_to(tight_tick - 1)
+	staff.hire(RAMP)
 	w.run_to(tight_tick)
 	assert_int(w.sim.shuttles().size()).is_equal(1)
 	var shuttle: BaggageShuttle = w.sim.shuttles()[0]
@@ -1058,7 +1043,7 @@ func test_multi_belt_end_estimate_matches_pickup_outbound_batch() -> void:
 	b2.rest_tick = 12
 	assert_int(w.sim._trip_count_for_group([b0, b1, b2])).is_equal(2)
 
-	w.run_to(b0.cutoff_tick)
+	w.step()
 	assert_int(w.sim.shuttles().size()).is_equal(1)
 	var s := w.sim.shuttles()[0]
 	var batches: Array = []
@@ -1067,7 +1052,10 @@ func test_multi_belt_end_estimate_matches_pickup_outbound_batch() -> void:
 		if not s.carried_bag_ids.is_empty() and s.carried_bag_ids != prev_carried:
 			batches.append(s.carried_bag_ids.duplicate())
 		prev_carried = s.carried_bag_ids.duplicate()
-		if s.phase == BaggageShuttle.Phase.OUTBOUND:
+		if (
+			s.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT
+			or s.phase == BaggageShuttle.Phase.OUTBOUND
+		):
 			break
 		w.step()
 	assert_int(batches.size()).is_equal(2)

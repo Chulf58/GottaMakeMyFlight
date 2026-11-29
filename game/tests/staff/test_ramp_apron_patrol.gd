@@ -410,8 +410,9 @@ func test_shuttle_pose_and_smooth_return_preserved() -> void:
 	chars.flights = bag_world.flights
 	add_child(chars)
 
-	var ramp_id := staff.hire(RAMP)
 	var bag := bag_world.sim.check_in(1, BagTestWorld.FLIGHT, bag_world.line())
+	bag_world.run_to(bag.cutoff_tick - 1)
+	var ramp_id := staff.hire(RAMP)
 	bag_world.run_to(bag.cutoff_tick)
 	var shuttle := bag_world.sim.shuttles()[0]
 	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)

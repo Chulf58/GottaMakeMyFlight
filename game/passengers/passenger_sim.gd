@@ -499,6 +499,27 @@ func pending_spawns() -> int:
 	return _schedule.size() + arrivals.pending()
 
 
+## True while `flight_id` still has departing passengers scheduled to arrive,
+## riding in via landside bookings, or not yet finished at check-in.
+func has_pending_checkins(flight_id: String) -> bool:
+	for entry in _schedule:
+		if String(entry.get("flight", "")) == flight_id:
+			return true
+	for id in arrivals.booking_ids():
+		var b := arrivals.get_booking(id)
+		if b != null and b.flight_id == flight_id:
+			return true
+	for p in _passengers:
+		if (
+			p.is_departing()
+			and not p.is_done()
+			and p.flight_id == flight_id
+			and StageKinds.leg(p.stage) == StageKinds.Leg.CHECKIN
+		):
+			return true
+	return false
+
+
 ## Earliest pending spawn tick across _schedule and arrival bookings, or -1
 ## when none.
 func next_spawn_tick() -> int:
