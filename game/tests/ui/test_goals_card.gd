@@ -110,6 +110,8 @@ func test_hidden_while_closed_or_checklist_visible_and_yields_cleanly() -> void:
 	assert_bool(card.is_visible_in_tree()).is_true()
 	assert_int(card.row_count()).is_equal(3)
 	assert_str(card.title_label().text).is_equal("Airport Goals")
+	assert_float(card.size.y).is_less(260.0)
+	assert_float(card.size.y).is_equal_approx(card.get_combined_minimum_size().y, 2.0)
 
 	# 4. If ChecklistCard re-shows (e.g. a new gap / hint), AirportGoalsCard yields cleanly.
 	sp.checklist().show_lines("Your airport needs", [Checklist.line("Need a gate", false)])
@@ -228,3 +230,99 @@ func test_compact_viewport_auto_collapse_and_zero_overlaps_across_layouts() -> v
 		build_menu.press_category(0)
 		board.set_shown(false)
 		await _settle()
+
+
+func test_first_show_and_row_updates_keep_compact_height() -> void:
+	# Reproduce on a brand-new AirportGoalsCard that has NEVER been shown or laid out before.
+	var fresh_port := SubViewport.new()
+	fresh_port.size = LAYOUTS[1]
+	add_child(fresh_port)
+	var fresh_layer := CanvasLayer.new()
+	fresh_port.add_child(fresh_layer)
+	var fresh_flights := FlightSim.new()
+	fresh_flights.opened_tick = 10
+	fresh_port.add_child(fresh_flights)
+	var fresh_goals := AirportGoals.new()
+	fresh_port.add_child(fresh_goals)
+	var fresh_card := AirportGoalsCard.new()
+	fresh_card.goals = fresh_goals
+	fresh_card.flights = fresh_flights
+	fresh_layer.add_child(fresh_card)
+	# Immediately after sync(), GoalTitle labels are unlaid-out so reset_size() is deferred.
+	assert_bool(fresh_card._has_unlaid_autowrap()).is_true()
+	assert_float(fresh_card.size.y).is_less(260.0)
+	await _settle(1)
+	assert_bool(fresh_card._has_unlaid_autowrap()).is_false()
+	var fresh_first_h := fresh_card.size.y
+	assert_float(fresh_first_h).is_less(260.0)
+	assert_float(fresh_first_h).is_equal_approx(fresh_card.get_combined_minimum_size().y, 2.0)
+
+	# Collapse [-] then reopen [+] on the fresh card: post-reopen height must match first show.
+	fresh_card.toggle_button().pressed.emit()
+	await _settle(1)
+	assert_float(fresh_card.size.y).is_less(80.0)
+	assert_float(fresh_card.size.y).is_equal_approx(fresh_card.get_combined_minimum_size().y, 2.0)
+	fresh_card.toggle_button().pressed.emit()
+	await _settle(1)
+	assert_float(fresh_card.size.y).is_equal_approx(fresh_first_h, 2.0)
+	assert_float(fresh_card.size.y).is_equal_approx(fresh_card.get_combined_minimum_size().y, 2.0)
+
+	# Replacing rows while collapsed then expanding must still settle to compact height.
+	fresh_card.toggle_button().pressed.emit()
+	await _settle(1)
+	for i in 10:
+		fresh_goals._on_passenger_outcome(i, true)
+	await _settle(1)
+	fresh_card.toggle_button().pressed.emit()
+	await _settle(1)
+	assert_float(fresh_card.size.y).is_less(260.0)
+	assert_float(fresh_card.size.y).is_equal_approx(fresh_card.get_combined_minimum_size().y, 2.0)
+
+	# Shrinking from 3 active goals to 1 must shrink PanelContainer height cleanly.
+	var snap := fresh_goals.to_snapshot()
+	snap["active_ids"] = ["extra_land_1"]
+	assert_bool(fresh_goals.from_snapshot(snap)).is_true()
+	await _settle(1)
+	assert_int(fresh_card.row_count()).is_equal(1)
+	assert_float(fresh_card.size.y).is_less(fresh_first_h)
+	assert_float(fresh_card.size.y).is_equal_approx(fresh_card.get_combined_minimum_size().y, 2.0)
+	fresh_port.free()
+
+	await _prepare_open_without_checklist()
+	var card := _hud.find_child("AirportGoalsCard", false, false) as AirportGoalsCard
+	assert_object(card).is_not_null()
+	assert_bool(card.is_visible_in_tree()).is_true()
+	assert_int(card.row_count()).is_equal(3)
+
+	var first_show_h := card.size.y
+	var first_show_min_h := card.get_combined_minimum_size().y
+	assert_float(first_show_h).is_less(260.0)
+	assert_float(first_show_h).is_equal_approx(first_show_min_h, 2.0)
+
+	# Collapse [-] then reopen [+]: height should shrink on collapse and return to compact height.
+	card.toggle_button().pressed.emit()
+	await _settle()
+	assert_float(card.size.y).is_less(80.0)
+	assert_float(card.size.y).is_equal_approx(card.get_combined_minimum_size().y, 2.0)
+
+	card.toggle_button().pressed.emit()
+	await _settle()
+	assert_float(card.size.y).is_equal_approx(first_show_h, 2.0)
+	assert_float(card.size.y).is_equal_approx(card.get_combined_minimum_size().y, 2.0)
+
+	# Yielding to ChecklistCard and returning should also keep compact height.
+	var sp := _main.get_node("StaffPanel") as StaffPanel
+	sp.checklist().show_lines("Your airport needs", [Checklist.line("Need a gate", false)])
+	sp._hint_box.visible = true
+	card.sync()
+	await _settle()
+	assert_bool(card.is_visible_in_tree()).is_false()
+
+	sp.checklist().show_lines("", [])
+	sp._open_cue = ""
+	sp._gaps.clear()
+	sp.refresh()
+	await _settle()
+	assert_bool(card.is_visible_in_tree()).is_true()
+	assert_float(card.size.y).is_equal_approx(card.get_combined_minimum_size().y, 2.0)
+	assert_float(card.size.y).is_less(260.0)
