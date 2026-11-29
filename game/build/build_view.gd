@@ -13,6 +13,22 @@ const AREA_COLOR := Color(0.3, 0.42, 0.27)
 ## The build area plane sits under the floor tiles (their top is at 0, their
 ## underside at -0.04).
 const AREA_Y := -0.05
+## Wall and post pieces never cast outdoor sunlight shadows across the indoor
+## floor when zoomed in; zoomed-out RoofView casts the building shadow.
+const WALL_PIECES := [
+	"wall",
+	"wall_glass",
+	InteriorKit.GLASS_KERB,
+	"wall_door",
+	"wall_belt_hatch",
+	"wall_post",
+]
+const INTERIOR_LIGHT_BUCKET_M := 6
+const INTERIOR_LIGHT_HEIGHT := 4.4
+const INTERIOR_LIGHT_RANGE := 13.5
+const INTERIOR_LIGHT_ENERGY := 0.44
+const INTERIOR_LIGHT_COLOR := Color(1.0, 0.84, 0.56)
+const GLASS_GLOW_COLOR := Color(1.0, 0.82, 0.50)
 ## The kit's kind for each BuildGrid.WallKind that is a wall.
 const KIT_WALL_KINDS := {
 	BuildGrid.WallKind.PLAIN: InteriorKit.WallKind.PLAIN,
@@ -58,6 +74,11 @@ var _drawn_grid_id := 0
 var _floor_version := -1
 var _wall_version := -1
 var _wall_kind_source := Callable()
+var _interior_lights_root := Node3D.new()
+var _interior_lights: Array[OmniLight3D] = []
+var _glass_night_mat: StandardMaterial3D
+var _floor_night_mat: ShaderMaterial
+var _night_glow := 0.0
 
 
 ## How tall an object type stands as drawn: the top of its kit piece's meshes,
@@ -173,6 +194,10 @@ func _ready() -> void:
 	_area.mesh = PlaneMesh.new()
 	_area.material_override = _solid(AREA_COLOR)
 	add_child(_area)
+	_interior_lights_root.name = "InteriorLights"
+	add_child(_interior_lights_root)
+	if _grid != null:
+		_rebuild_interior_lights()
 
 
 func _process(_delta: float) -> void:
@@ -402,6 +427,26 @@ func refresh(grid: BuildGrid) -> void:
 	_sync_all_arch_badges()
 	if floor_dirty or wall_dirty or doors_changed:
 		_draw_walls()
+		_rebuild_interior_lights()
+
+
+func set_night_glow(strength: float) -> void:
+	_night_glow = clampf(strength, 0.0, 1.0)
+	_apply_night_glow()
+
+
+func night_glow() -> float:
+	return _night_glow
+
+
+func wall_batch_instances() -> Array[MultiMeshInstance3D]:
+	var out: Array[MultiMeshInstance3D] = []
+	for piece: String in WALL_PIECES:
+		if _batches.has(piece):
+			for inst in _batches[piece]:
+				if inst is MultiMeshInstance3D:
+					out.append(inst as MultiMeshInstance3D)
+	return out
 
 
 func _sync_all_arch_badges() -> void:
@@ -451,10 +496,7 @@ func _draw_walls() -> void:
 		var at := _grid.origin + Vector3(vertex.x, 0.0, vertex.y)
 		for part in InteriorKit.post_parts(not posts[vertex]):
 			_place(placed, part[0], Transform3D(Basis.IDENTITY, at) * part[1])
-	_fill(
-		placed,
-		["wall", "wall_glass", InteriorKit.GLASS_KERB, "wall_door", "wall_belt_hatch", "wall_post"]
-	)
+	_fill(placed, WALL_PIECES)
 
 
 ## Entrance and exit doors: their piece hides and two jambs are drawn on the
@@ -526,6 +568,8 @@ func _sync_objects() -> bool:
 		created.transform = object_transform(
 			_grid, def.footprint(record["anchor"], record["facing"]), record["facing"]
 		)
+		if BuildCatalog.is_any_door(record["def"]):
+			_disable_door_shadows_and_bind_glass(created)
 		if record["def"] == &"toilet_stall":
 			StallDoors.apply(created, 0.0)
 			_stall_nodes[object_id] = created
@@ -558,6 +602,7 @@ func _batch(piece: String) -> Array:
 	if _batches.has(piece):
 		return _batches[piece]
 	var batch := []
+	var disable_shadows := WALL_PIECES.has(piece)
 	for part in InteriorKit.meshes(piece):
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -565,7 +610,107 @@ func _batch(piece: String) -> Array:
 		var instance := MultiMeshInstance3D.new()
 		instance.name = "%s_%d" % [piece, batch.size()]
 		instance.multimesh = multimesh
+		if disable_shadows:
+			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if piece == "wall_glass" and part[0] is Mesh:
+			var mesh := part[0] as Mesh
+			if mesh.get_surface_count() > 0:
+				var mat := mesh.surface_get_material(0)
+				if _is_glass_material(mat):
+					instance.material_override = _ensure_glass_night_mat(mat as StandardMaterial3D)
+		elif piece == "floor_tile" and part[0] is Mesh:
+			var fmesh := part[0] as Mesh
+			if fmesh.get_surface_count() > 0:
+				var fmat := fmesh.surface_get_material(0)
+				if fmat is ShaderMaterial and _floor_night_mat == null:
+					_floor_night_mat = (fmat as ShaderMaterial).duplicate() as ShaderMaterial
+				if _floor_night_mat != null:
+					instance.material_override = _floor_night_mat
 		add_child(instance)
 		batch.append(instance)
 	_batches[piece] = batch
+	_apply_night_glow()
 	return batch
+
+
+func _disable_door_shadows_and_bind_glass(door_root: Node3D) -> void:
+	for child in door_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mi.mesh == null:
+			continue
+		for surface in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(surface)
+			if _is_glass_material(mat):
+				mi.set_surface_override_material(
+					surface, _ensure_glass_night_mat(mat as StandardMaterial3D)
+				)
+
+
+static func _is_glass_material(mat: Material) -> bool:
+	if not mat is StandardMaterial3D:
+		return false
+	return mat.resource_name == "TP_Glass_1A_D" or mat.resource_path.ends_with("tp_glass.tres")
+
+
+func _ensure_glass_night_mat(base: StandardMaterial3D) -> StandardMaterial3D:
+	if _glass_night_mat == null and base != null:
+		_glass_night_mat = base.duplicate() as StandardMaterial3D
+	return _glass_night_mat
+
+
+func _rebuild_interior_lights() -> void:
+	if _interior_lights_root == null:
+		return
+	for child in _interior_lights_root.get_children():
+		_interior_lights_root.remove_child(child)
+		child.free()
+	_interior_lights.clear()
+	if _grid == null:
+		return
+	var buckets := {}
+	for y in _grid.size.y:
+		for x in _grid.size.x:
+			var cell := Vector2i(x, y)
+			if not _grid.is_indoor(cell):
+				continue
+			@warning_ignore("integer_division")
+			var key := Vector2i(x / INTERIOR_LIGHT_BUCKET_M, y / INTERIOR_LIGHT_BUCKET_M)
+			if not buckets.has(key):
+				buckets[key] = []
+			buckets[key].append(_grid.cell_to_world(cell))
+	for key: Vector2i in buckets:
+		var pts: Array = buckets[key]
+		var sum := Vector3.ZERO
+		for pt: Vector3 in pts:
+			sum += pt
+		var center := sum / float(pts.size())
+		var omni := OmniLight3D.new()
+		omni.position = Vector3(center.x, _grid.origin.y + INTERIOR_LIGHT_HEIGHT, center.z)
+		omni.light_color = INTERIOR_LIGHT_COLOR
+		omni.omni_range = INTERIOR_LIGHT_RANGE
+		omni.omni_attenuation = 0.55
+		omni.shadow_enabled = false
+		_interior_lights_root.add_child(omni)
+		_interior_lights.append(omni)
+	_apply_night_glow()
+
+
+func _apply_night_glow() -> void:
+	var lit := _night_glow > 0.005
+	for omni in _interior_lights:
+		if is_instance_valid(omni):
+			omni.visible = lit
+			omni.light_energy = INTERIOR_LIGHT_ENERGY * _night_glow
+	if _glass_night_mat != null:
+		_glass_night_mat.emission_enabled = lit
+		_glass_night_mat.emission = GLASS_GLOW_COLOR
+		_glass_night_mat.emission_energy_multiplier = 0.85 * _night_glow
+		_glass_night_mat.albedo_color = Color(0.85, 0.85, 0.85, 0.29).lerp(
+			Color(1.0, 0.90, 0.68, 0.48), _night_glow
+		)
+	if _floor_night_mat != null:
+		_floor_night_mat.set_shader_parameter(
+			"albedo_tint", Color.WHITE.lerp(Color(1.06, 0.96, 0.80), _night_glow * 0.70)
+		)
+		_floor_night_mat.set_shader_parameter("light_gain", 1.0 + 0.32 * _night_glow)

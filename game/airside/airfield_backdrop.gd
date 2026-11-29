@@ -41,6 +41,15 @@ const STUB_XS := [-124.0, 124.0]
 const CONCRETE_UV := Vector2(2.5 / 32.0, 15.3 / 16.0)
 const WHITE_UV := Vector2(11.5 / 32.0, 14.2 / 16.0)
 const YELLOW_UV := Vector2(0.6083, 0.0067)
+const DAY_GLOW_SIZE_SCALE := 0.65
+const NIGHT_GLOW_SIZE_SCALE := 1.85
+const DAY_GLOW_RGB_SCALE := 0.38
+const NIGHT_GLOW_RGB_SCALE := 1.18
+const DAY_GLOW_ALPHA_SCALE := 0.42
+const NIGHT_GLOW_ALPHA_SCALE := 1.0
+const APRON_LIGHT_COLOR := Color(1.0, 0.86, 0.60)
+const APRON_LIGHT_ENERGY := 0.52
+const APRON_LIGHT_RANGE := 26.0
 
 @export var flights: FlightSim
 @export var airside: Airside
@@ -49,9 +58,16 @@ const YELLOW_UV := Vector2(0.6083, 0.0067)
 var _landmarks_root: Node3D
 var _runway_root: Node3D
 var _taxi_lights_root: Node3D
+var _apron_lights_root: Node3D
 var _radar_node: Node3D
 var _windsock_node: Node3D
 var _operations_life: AirfieldOperationsLife
+var _runway_glow_mesh: MultiMeshInstance3D
+var _runway_glow_items: Array[Dictionary] = []
+var _taxi_glow_mesh: MultiMeshInstance3D
+var _taxi_glow_items: Array[Dictionary] = []
+var _apron_omni_lights: Array[OmniLight3D] = []
+var _night_glow := 0.0
 var _last_runway_size := ""
 var _last_paving_id := 0
 var _scenes := {}
@@ -319,6 +335,9 @@ func _ready() -> void:
 	_taxi_lights_root = Node3D.new()
 	_taxi_lights_root.name = "TaxiEdgeLights"
 	add_child(_taxi_lights_root)
+	_apron_lights_root = Node3D.new()
+	_apron_lights_root.name = "ApronLights"
+	add_child(_apron_lights_root)
 
 	_build_landmarks()
 	_operations_life = AirfieldOperationsLife.new()
@@ -333,6 +352,16 @@ func _ready() -> void:
 	else:
 		rebuild_for_runway(Runway.SMALL)
 	refresh_taxi_lights()
+	_apply_night_glow()
+
+
+func set_night_glow(strength: float) -> void:
+	_night_glow = clampf(strength, 0.0, 1.0)
+	_apply_night_glow()
+
+
+func night_glow() -> float:
+	return _night_glow
 
 
 func _exit_tree() -> void:
@@ -375,9 +404,11 @@ func rebuild_for_runway(runway_size: String) -> void:
 		node.rotation.y = spec["yaw"]
 		_runway_root.add_child(node)
 		_append_glow_for_spec(glows, spec)
-	var glow_mesh := _build_glow_multimesh("RunwayLightGlows", glows)
-	if glow_mesh != null:
-		_runway_root.add_child(glow_mesh)
+	_runway_glow_items = glows
+	_runway_glow_mesh = _build_glow_multimesh("RunwayLightGlows", glows)
+	if _runway_glow_mesh != null:
+		_runway_root.add_child(_runway_glow_mesh)
+	_apply_glow_to_multimesh(_runway_glow_mesh, _runway_glow_items)
 
 
 func refresh_taxi_lights() -> void:
@@ -393,9 +424,12 @@ func refresh_taxi_lights() -> void:
 		node.position = spec["pos"]
 		_taxi_lights_root.add_child(node)
 		_append_glow_for_spec(glows, spec)
-	var glow_mesh := _build_glow_multimesh("TaxiLightGlows", glows)
-	if glow_mesh != null:
-		_taxi_lights_root.add_child(glow_mesh)
+	_taxi_glow_items = glows
+	_taxi_glow_mesh = _build_glow_multimesh("TaxiLightGlows", glows)
+	if _taxi_glow_mesh != null:
+		_taxi_lights_root.add_child(_taxi_glow_mesh)
+	_rebuild_apron_lights()
+	_apply_night_glow()
 
 
 func _build_landmarks() -> void:
@@ -701,6 +735,71 @@ static func _build_glow_multimesh(
 	mmi.material_override = GLOW_MATERIAL
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mmi
+
+
+func _rebuild_apron_lights() -> void:
+	if _apron_lights_root == null:
+		return
+	_clear_children(_apron_lights_root)
+	_apron_omni_lights.clear()
+	_add_apron_omni(Vector3(12.0, 7.5, -402.0))
+	_add_apron_omni(Vector3(96.0, 7.5, -404.0))
+	_add_apron_omni(Vector3(-82.0, 7.5, -404.0))
+	if airside != null:
+		for pad: Rect2 in airside.paving.pads:
+			var center := pad.get_center()
+			_add_apron_omni(Vector3(center.x, 6.5, center.y))
+
+
+func _add_apron_omni(pos: Vector3) -> void:
+	var omni := OmniLight3D.new()
+	omni.position = pos
+	omni.light_color = APRON_LIGHT_COLOR
+	omni.omni_range = APRON_LIGHT_RANGE
+	omni.omni_attenuation = 0.75
+	omni.shadow_enabled = false
+	_apron_lights_root.add_child(omni)
+	_apron_omni_lights.append(omni)
+
+
+func _apply_night_glow() -> void:
+	_apply_glow_to_multimesh(_runway_glow_mesh, _runway_glow_items)
+	_apply_glow_to_multimesh(_taxi_glow_mesh, _taxi_glow_items)
+	var lit := _night_glow > 0.005
+	for omni in _apron_omni_lights:
+		if is_instance_valid(omni):
+			omni.visible = lit
+			omni.light_energy = APRON_LIGHT_ENERGY * _night_glow
+
+
+static func glow_rgb_scale(strength: float) -> float:
+	return lerpf(DAY_GLOW_RGB_SCALE, NIGHT_GLOW_RGB_SCALE, clampf(strength, 0.0, 1.0))
+
+
+func _apply_glow_to_multimesh(
+	mmi: MultiMeshInstance3D, items: Array[Dictionary], day_floor := DAY_GLOW_ALPHA_SCALE
+) -> void:
+	if mmi == null or mmi.multimesh == null or items.is_empty():
+		return
+	var mm := mmi.multimesh
+	var size_mul := lerpf(DAY_GLOW_SIZE_SCALE, NIGHT_GLOW_SIZE_SCALE, _night_glow)
+	var rgb_mul := glow_rgb_scale(_night_glow)
+	var alpha_mul := lerpf(day_floor, NIGHT_GLOW_ALPHA_SCALE, _night_glow)
+	mmi.visible = alpha_mul > 0.005
+	for i in mini(items.size(), mm.instance_count):
+		var item := items[i]
+		var s := float(item["size"]) * size_mul
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(s, s, 1.0)), item["pos"]))
+		var base: Color = item["col"]
+		mm.set_instance_color(
+			i,
+			Color(
+				base.r * rgb_mul,
+				base.g * rgb_mul,
+				base.b * rgb_mul,
+				clampf(base.a * alpha_mul, 0.0, 1.0)
+			)
+		)
 
 
 func _resolve_clock() -> SimClock:
