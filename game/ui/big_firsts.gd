@@ -160,6 +160,7 @@ static func chips_for(kinds: Array, departure_time := "") -> Array[Dictionary]:
 				{
 					"icon": ICON_GATES,
 					"label": flight_lbl,
+					"demo": "first_flight",
 					"tint": Color(0.24, 0.56, 0.72, 1.0),
 					"tooltip": flight_tip,
 				}
@@ -171,6 +172,7 @@ static func chips_for(kinds: Array, departure_time := "") -> Array[Dictionary]:
 				{
 					"icon": ICON_COIN,
 					"label": _translator.tr("Offers"),
+					"demo": "offers",
 					"tint": Color(0.84, 0.58, 0.16, 1.0),
 					"tooltip":
 					(
@@ -190,6 +192,7 @@ static func chips_for(kinds: Array, departure_time := "") -> Array[Dictionary]:
 				{
 					"icon": ICON_GATES,
 					"label": _translator.tr("Larger planes"),
+					"demo": "runway_planes",
 					"tint": Color(0.24, 0.56, 0.72, 1.0),
 					"tooltip":
 					_translator.tr(
@@ -204,6 +207,7 @@ static func chips_for(kinds: Array, departure_time := "") -> Array[Dictionary]:
 				{
 					"icon": ICON_COIN,
 					"label": _translator.tr("New offers"),
+					"demo": "runway_offers",
 					"tint": Color(0.84, 0.58, 0.16, 1.0),
 					"tooltip":
 					_translator.tr(
@@ -219,6 +223,7 @@ static func chips_for(kinds: Array, departure_time := "") -> Array[Dictionary]:
 				{
 					"icon": ICON_SERVICES,
 					"label": _translator.tr("Major event"),
+					"demo": "major_event",
 					"tint": Color(0.78, 0.36, 0.24, 1.0),
 					"tooltip":
 					(

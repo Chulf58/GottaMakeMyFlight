@@ -147,7 +147,9 @@ func test_wrapped_long_chips_and_inline_tip_reserve_height_above_footer_and_butt
 			"tooltip": "Full failure details for wrapped chip two.",
 		},
 	]
-	for screen_size in [Vector2i(1280, 720), Vector2i(1536, 864)]:
+	for screen_size in [
+		Vector2i(1920, 1080), Vector2i(1536, 864), Vector2i(1280, 720), Vector2i(1024, 576)
+	]:
 		_port.size = screen_size
 		var dialog := (
 			IntroDialogue
@@ -179,10 +181,18 @@ func test_wrapped_long_chips_and_inline_tip_reserve_height_above_footer_and_butt
 		await get_tree().process_frame
 		await get_tree().process_frame
 		var tip_rect := dialog.chip_tip().get_global_rect()
+		var tip_label := dialog.find_child("ChipTipLabel", true, false) as Label
+		var demo := dialog.chip_demo_view()
 		chips_rect = dialog.chips_row().get_global_rect()
 		footer_rect = (dialog.find_child("Footer", true, false) as Label).get_global_rect()
 		btn_rect = dialog.continue_button().get_global_rect()
 		assert_bool(dialog.chip_tip().visible).is_true()
+		assert_bool(demo.visible).is_true()
+		assert_float(demo.size.x).is_greater(0.0)
+		assert_float(demo.size.y).is_greater(0.0)
+		assert_float(demo.get_global_rect().position.y).is_greater_equal(
+			tip_label.get_global_rect().end.y - 1.0
+		)
 		var after_box: Rect2 = dialog.part_rects()["box"]
 		assert_bool(after_box.grow(0.5).encloses(tip_rect)).is_true()
 		assert_bool(tip_rect.intersects(chips_rect)).is_false()

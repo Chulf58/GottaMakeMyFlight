@@ -25,15 +25,29 @@ func _words(kind: String, plan: Dictionary) -> Dictionary:
 	assert_bool(_k.director.present(id, IncidentCatalogue.is_offer(kind))).is_true()
 	assert_bool(_k.panel.is_open()).is_true()
 	var dlg := _k.panel.dialog()
+	var hovers := PackedStringArray()
 	var tips := PackedStringArray()
+	var tip_lbl := dlg.chip_tip().find_child("ChipTipLabel", true, false) as Label
 	for child in dlg.chips_row().get_children():
 		var btn := child as Button
-		if btn != null:
-			tips.append(btn.tooltip_text)
+		if btn == null:
+			continue
+		var closed_cue := btn.tooltip_text
+		assert_str(closed_cue).is_not_empty()
+		hovers.append(closed_cue)
+		btn.pressed.emit()
+		assert_bool(dlg.chip_tip().visible).is_true()
+		assert_bool(dlg.chip_demo_view().visible).is_true()
+		assert_str(btn.tooltip_text).is_empty()
+		assert_str(tip_lbl.text).is_not_equal(closed_cue)
+		tips.append(tip_lbl.text)
+		btn.pressed.emit()
+		assert_str(btn.tooltip_text).is_equal(closed_cue)
 	return {
 		"body": "\n".join(dlg.beats()),
 		"chips": "\n".join(dlg.chip_texts()),
 		"chip_list": dlg.chip_texts(),
+		"hovers": "\n".join(hovers),
 		"tips": "\n".join(tips),
 		"footer": dlg.footer_text(),
 	}
