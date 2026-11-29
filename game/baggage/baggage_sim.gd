@@ -408,6 +408,8 @@ func from_snapshot(data: Dictionary) -> bool:
 
 
 func _on_checked_in(passenger_id: int, desk_id: int) -> void:
+	if not Bag.passenger_checks_bag(passenger_id):
+		return
 	var p := passengers.get_passenger(passenger_id)
 	var color_index := p.checked_bag_color if p != null else -1
 	check_in(passenger_id, p.flight_id, desk_id, color_index)

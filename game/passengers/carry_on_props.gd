@@ -262,6 +262,7 @@ func sync() -> void:
 		held["hands"] = hands
 		held["kinds"] = kinds
 		held["checked_hand"] = checked_hand
+		held["checked_is_roller"] = has_checked and not p.is_arriving()
 		held["in_stall"] = StallCarry.in_stall(p)
 		held["sit_face"] = RollerPark.sit_face(sim, p)
 		# At its booth seat (BoothRoller.fix_start()), not queuing for it.
@@ -305,6 +306,40 @@ func sync() -> void:
 					and hands[i] == checked_hand
 				):
 					hands[i] = 1 - checked_hand
+			if held["checked_is_roller"]:
+				var rec: Dictionary = held.get("checked_bag", {})
+				rec["kind"] = SecurityLooks.Kind.ROLLER
+				var handoff_u := CheckedSuitcaseViews.handoff_progress(sim, p, _tick())
+				if handoff_u > 0.0:
+					if not rec.has("handoff_axle"):
+						var pair: Array = rec.get("axle", [])
+						if pair.size() >= 2:
+							rec["handoff_axle"] = pair[1]
+						else:
+							var out := -1.0 if checked_hand == 0 else 1.0
+							var bf := Transform3D(
+								Basis(Vector3.UP, node.rotation.y), views.tick_position(id, true)
+							)
+							rec["handoff_axle"] = (
+								bf
+								* Vector3(
+									out * RollerPull.TRAIL_SIDE_M,
+									ROLLER_AXLE.y,
+									-RollerPull.TRAIL_M
+								)
+							)
+					rec["carry"] = SecurityLooks.Carry.HAND
+				else:
+					rec["carry"] = SecurityLooks.Carry.PULL
+					rec.erase("handoff_axle")
+					var cwalk := PullSide.walk_of(sim, views, p)
+					PullSide.tuck(
+						rec, sim.grid, cwalk[0], cwalk[1], cwalk[2], checked_hand, _tick()
+					)
+					RollerPull.step(self, rec, node, id, SecurityLooks.Home.HAND, checked_hand)
+				held["checked_bag"] = rec
+			else:
+				held.erase("checked_bag")
 			for i in mini(was.size(), kinds.size()):
 				if (
 					kinds[i] == SecurityLooks.Kind.ROLLER
@@ -316,6 +351,7 @@ func sync() -> void:
 					var walk := PullSide.walk_of(sim, views, p)
 					PullSide.tuck(was[i], sim.grid, walk[0], walk[1], walk[2], hands[i], _tick())
 		else:
+			held.erase("checked_bag")
 			PullSide.resolve(was, sim, views, p, kinds, homes, lifts, hands, _tick())
 		var near_row := StallCarry.beside_row(sim, p)
 		# Standing still in a queue, not turned to a front carry (RollerPark.queue_stand());
@@ -698,7 +734,7 @@ func draw() -> void:
 		held["left_to_pose"] = Engine.get_process_frames()
 		held["draw_seq"] = int(held.get("draw_seq", 0)) + 1
 		CarryPlace.place_bags(self, held, body, tray_xf, now, Placing.NOT_HAND)
-		_step_hand_bags(held, body)
+		_step_hand_bags(id, held, body)
 		_sync_checked_pose(id, held, now)
 		CarryArmPose.lead_arms(self, held, body, now)
 		CarryArmPose.pose_arms(self, held, body, now)
@@ -707,15 +743,22 @@ func draw() -> void:
 func _sync_checked_pose(id: int, held: Dictionary, now: float) -> void:
 	var checked_hand := int(held.get("checked_hand", -1))
 	if checked_hand < 0 or sim == null:
+		held["checked_u"] = 0.0
 		held["checked_holds"] = false
 		held["checked_reach"] = 0.0
 		held["checked_curl"] = 0.0
 		return
-	var pose := CheckedSuitcaseViews.handoff_pose(sim, sim.get_passenger(id), now)
+	var p := sim.get_passenger(id)
+	var pose := CheckedSuitcaseViews.handoff_pose(sim, p, now)
+	held["checked_u"] = pose["u"]
 	held["checked_holds"] = pose["holds"]
 	held["checked_curl"] = pose["curl"]
 	held["checked_reach"] = pose["reach"]
-	held["checked_target"] = pose["target"]
+	var body := views.node_for(id) if views != null else null
+	if bool(held.get("checked_is_roller", false)) and body != null:
+		held["checked_target"] = CheckedSuitcaseViews.handoff_target(body, checked_hand, pose)
+	else:
+		held["checked_target"] = pose["target"]
 
 
 ## The once-per-draw part of the bags going to a hand (their moves are stamped
@@ -723,7 +766,7 @@ func _sync_checked_pose(id: int, held: Dictionary, now: float) -> void:
 ## pulled roller's axle takes its one follower step here (RollerPull.drawn), so
 ## placing the bag again on a later report of the same frame never moves it on.
 ## Placing (CarryPlace.place_bags, Placing.HAND) is then a function of the pose alone.
-func _step_hand_bags(held: Dictionary, body: Node3D) -> void:
+func _step_hand_bags(id: int, held: Dictionary, body: Node3D) -> void:
 	var bags: Array = held["bags"]
 	for i in bags.size():
 		if held["homes"][i] != SecurityLooks.Home.HAND:
@@ -732,6 +775,18 @@ func _step_hand_bags(held: Dictionary, body: Node3D) -> void:
 		bag["steps"] = int(bag.get("steps", 0)) + 1
 		if bag["carry"] == SecurityLooks.Carry.PULL:
 			bag["axle_now"] = RollerPull.drawn(self, bag, body, held["scale"], held["hands"][i])
+	var checked_hand := int(held.get("checked_hand", -1))
+	if checked_hand >= 0 and bool(held.get("checked_is_roller", false)) and sim != null:
+		var rec: Dictionary = held.get("checked_bag", {})
+		var p := sim.get_passenger(id)
+		if (
+			not rec.is_empty()
+			and rec.get("carry") == SecurityLooks.Carry.PULL
+			and CheckedSuitcaseViews.handoff_progress(sim, p, _now()) <= 0.0
+		):
+			rec["axle_now"] = RollerPull.drawn(
+				self, rec, body, CheckedSuitcaseViews.ROLLER_SCALE, checked_hand
+			)
 
 
 ## The skeleton of `body` reported a pose: its bags going to a hand are put on

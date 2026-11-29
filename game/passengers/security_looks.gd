@@ -157,6 +157,8 @@ static func world_dir(step: Vector2i) -> Vector3:
 ## (setting_off()), and zero otherwise. PassengerViews moves the drawn offset
 ## toward it at walking speed, and sets it exactly while setting off.
 static func target_offset(sim: PassengerSim, p: Passenger) -> Vector3:
+	if p.stage == Passenger.Stage.CHECKIN:
+		return _checkin_offset(sim, p)
 	var lane := lane_of(sim, p)
 	if lane.is_empty():
 		return _basic_scan_offset(sim, p)
@@ -171,6 +173,25 @@ static func target_offset(sim: PassengerSim, p: Passenger) -> Vector3:
 		var walked := _arch_walked_mm(p) / (SETOFF_EASE_M * 1000.0)
 		return world_dir(lane["side"]) * STEP_M * (1.0 - smoothstep(0.0, 1.0, walked))
 	return Vector3.ZERO
+
+
+static func _checkin_offset(sim: PassengerSim, p: Passenger) -> Vector3:
+	if p.is_moving() or p.station <= 0 or not CheckedSuitcaseViews.wants_suitcase(sim, p):
+		return Vector3.ZERO
+	var record := sim.grid.get_object(p.station)
+	if record.is_empty() or StringName(record["def"]) != BeltShaper.DESK:
+		return Vector3.ZERO
+	var ports := BuildCatalog.belt_ports(record["def"], record["anchor"], record["facing"])
+	if ports.is_empty():
+		return Vector3.ZERO
+	var port: Dictionary = ports[0]
+	var along := world_dir(port["side"])
+	var to_belt := sim.grid.cell_to_world(port["cell"]) - sim.world_position(p)
+	to_belt.y = 0.0
+	var lateral := to_belt - along * to_belt.dot(along)
+	if lateral.length_squared() < 0.001:
+		return Vector3.ZERO
+	return lateral.normalized() * 0.28 + along * 0.12
 
 
 ## Whether `p` walks its first pass's arch walk from the unpack cell (ARCH, the
@@ -457,7 +478,7 @@ static func _lost_chair_roller(p: Passenger, index: int) -> bool:
 static func _rolled_up(sim: PassengerSim, p: Passenger, index: int) -> bool:
 	if p.stage not in [Passenger.Stage.STANDING_UP, Passenger.Stage.CAFE_STANDING_UP]:
 		return false
-	if bag_kind(p, index) != Kind.ROLLER:
+	if bag_kind_for(sim, p, index) != Kind.ROLLER:
 		return false
 	return sim.tick - p.stage_tick >= PassengerSim.STAND_UP_TICKS
 
@@ -542,14 +563,19 @@ static func trip_has_checked_bag(sim: PassengerSim, p: Passenger) -> bool:
 		return false
 	if p.is_arriving():
 		return p.has_claimed_bag and not p.arrival_done
-	return CheckedSuitcaseViews.has_connected_bag_room(sim)
+	return CheckedSuitcaseViews.has_connected_bag_room(sim) and Bag.passenger_checks_bag(p.id)
 
 
 static func bag_kind_for(sim: PassengerSim, p: Passenger, index: int) -> Kind:
 	if p == null:
 		return Kind.CASE
-	if p.carry_on <= 1 or not trip_has_checked_bag(sim, p):
+	if not trip_has_checked_bag(sim, p):
 		return bag_kind(p, index)
+	if p.carry_on <= 1:
+		var base := bag_kind(p, index)
+		if base == Kind.ROLLER:
+			return TWO_BAG_KINDS[_mix(p.id * 2 + index + 5) % TWO_BAG_KINDS.size()]
+		return base
 	var first := bag_kind(p, 0)
 	var second := bag_kind(p, 1)
 	if first == Kind.BACKPACK or second == Kind.BACKPACK:

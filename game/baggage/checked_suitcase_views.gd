@@ -5,15 +5,21 @@ extends Node3D
 ## and grid only; pooled independently from character skeletons.
 
 const SCENE := preload("res://assets/interior/baggage_bag.glb")
+const ROLLER_SCENE := preload("res://assets/interior/carry_roller.glb")
 const OFFSET := Vector3(-0.34, 0.275, -0.35)
 const SCALE := 0.85
+const ROLLER_SCALE := 1.0
 const BAG_GRIP_LOCAL := Vector3(0.0, 0.215, 0.240)
 const BAG_SIZE := Vector3(0.392, 0.256, 0.550)
 const HANDOFF_DELAY_TICKS := 6.0
 const HANDOFF_TICKS := 16.0
+const RETRACT_T := 0.38
+const HOLD_END_U := 0.60
+const PLACE_END_U := 0.65
 
 var _nodes := {}
 var _pool: Array[Node3D] = []
+var _roller_pool: Array[Node3D] = []
 var _prev := {}
 var _cur := {}
 
@@ -32,9 +38,13 @@ func sync(sim: PassengerSim, bodies: Dictionary, positions: Dictionary) -> void:
 		if not wants_suitcase(sim, p):
 			release(id)
 			continue
+		var want_roller := not p.is_arriving()
 		var bag_node: Node3D = _nodes.get(id)
+		if bag_node != null and bool(bag_node.get_meta(&"is_roller", false)) != want_roller:
+			release(id)
+			bag_node = null
 		if bag_node == null:
-			bag_node = _take(p.checked_bag_color)
+			bag_node = _take(p.checked_bag_color, want_roller)
 			_nodes[id] = bag_node
 			_prev[id] = positions[id]
 		else:
@@ -43,7 +53,7 @@ func sync(sim: PassengerSim, bodies: Dictionary, positions: Dictionary) -> void:
 				not bag_node.has_meta(&"bag_color")
 				or int(bag_node.get_meta(&"bag_color")) != p.checked_bag_color
 			):
-				Bag.paint_suitcase(bag_node, p.checked_bag_color)
+				_paint_node(bag_node, p.checked_bag_color, want_roller)
 				bag_node.set_meta(&"bag_color", p.checked_bag_color)
 		_cur[id] = positions[id]
 	for id: int in _nodes.keys():
@@ -90,9 +100,12 @@ func place_for_passenger(
 	var hand := int(held.get("checked_hand", -1))
 	if p == null or hand < 0:
 		return
+	if not p.is_arriving():
+		_place_roller(sim, p, bag_node, body, props, held, hand, now)
+		return
 	var pose := handoff_pose(sim, p, now)
 	var u: float = pose["u"]
-	if u >= 0.65 and pose.has("desk_xf"):
+	if u >= PLACE_END_U and pose.has("desk_xf"):
 		bag_node.global_transform = pose["desk_xf"]
 		return
 	var grip := props.grip_of(body, hand)
@@ -102,7 +115,7 @@ func place_for_passenger(
 	if u <= 0.0 or not pose.has("desk_xf"):
 		bag_node.global_transform = carry_xf
 		return
-	var t := u / 0.65
+	var t := u / PLACE_END_U
 	var s := t * t * (3.0 - 2.0 * t)
 	var desk_xf: Transform3D = pose["desk_xf"]
 	var rot := carry_xf.basis.orthonormalized().slerp(desk_xf.basis.orthonormalized(), s).scaled(
@@ -110,6 +123,96 @@ func place_for_passenger(
 	)
 	var at := carry_xf.origin.lerp(desk_xf.origin, s) + Vector3.UP * (0.10 * sin(PI * t))
 	bag_node.global_transform = Transform3D(rot, at)
+
+
+func _place_roller(
+	sim: PassengerSim,
+	p: Passenger,
+	bag_node: Node3D,
+	body: Node3D,
+	props: CarryOnProps,
+	held: Dictionary,
+	hand: int,
+	now: float
+) -> void:
+	var pose := handoff_pose(sim, p, now)
+	var u: float = pose["u"]
+	var desk_roller_xf: Transform3D = pose.get("desk_roller_xf", Transform3D.IDENTITY)
+	if u >= PLACE_END_U and pose.has("desk_roller_xf"):
+		props._set_reach(bag_node, SecurityLooks.Kind.ROLLER, CarryOnProps.REACH_BUILT_M)
+		bag_node.global_transform = desk_roller_xf
+		return
+	var grip := props.grip_of(body, hand)
+	var rec: Dictionary = held.get("checked_bag", {})
+	var body_frame := Transform3D(Basis(Vector3.UP, body.rotation.y), body.global_position)
+	var out := -1.0 if hand == 0 else 1.0
+	var fallback_axle := (
+		body_frame
+		* Vector3(out * RollerPull.TRAIL_SIDE_M, CarryOnProps.ROLLER_AXLE.y, -RollerPull.TRAIL_M)
+	)
+	var rods_base := props._reach_base(props._part(bag_node, "Pull_Reach"))
+	if u <= 0.0 or not pose.has("desk_roller_xf"):
+		var axle: Vector3 = rec.get("axle_now", fallback_axle)
+		if not axle.is_finite():
+			axle = fallback_axle
+		var length := RollerPull.pull_length(grip, axle, ROLLER_SCALE, rods_base.z)
+		props._set_reach(bag_node, SecurityLooks.Kind.ROLLER, length)
+		bag_node.global_transform = RollerPull.pulled(grip, axle, ROLLER_SCALE)
+		return
+	var axle_start: Vector3 = rec.get("handoff_axle", fallback_axle)
+	var axle_stand := body_frame * Vector3(out * 0.34, 0.32, 0.24)
+	var grip_stand := body_frame * Vector3(out * 0.32, 0.77, 0.26)
+	var outward := body_frame.basis * Vector3(out, 0.0, 0.0)
+	var stand_basis := RollerPull.pulled(grip_stand, axle_stand, ROLLER_SCALE, outward).basis
+	var t := clampf(u / PLACE_END_U, 0.0, 1.0)
+	if t <= RETRACT_T:
+		var r := smoothstep(0.0, RETRACT_T, t)
+		var axle_t := CarryLead.swap_axle(
+			body_frame, axle_stand, axle_start, 1.0 - r, hand, RollerPull.SWING_RADIUS_M
+		)
+		var ref_t := Vector3.UP.lerp(outward, r).normalized()
+		var length := RollerPull.pull_length(grip, axle_t, ROLLER_SCALE, rods_base.z)
+		props._set_reach(bag_node, SecurityLooks.Kind.ROLLER, length)
+		var xf := RollerPull.pulled(grip, axle_t, ROLLER_SCALE, ref_t)
+		var basis := (
+			xf
+			. basis
+			. orthonormalized()
+			. slerp(stand_basis.orthonormalized(), pow(r, 3.0))
+			. scaled(Vector3.ONE * ROLLER_SCALE)
+		)
+		var bar_local := Vector3(
+			0.0, CarryOnProps.ROLLER_AXLE.y, CarryHand.bar_z(props, bag_node, length)
+		)
+		bag_node.global_transform = Transform3D(basis, grip - basis * bar_local)
+		return
+	var b := smoothstep(RETRACT_T, 1.0, t)
+	props._set_reach(bag_node, SecurityLooks.Kind.ROLLER, CarryOnProps.REACH_BUILT_M)
+	var bar_local := Vector3(
+		0.0,
+		CarryOnProps.ROLLER_AXLE.y,
+		CarryHand.bar_z(props, bag_node, CarryOnProps.REACH_BUILT_M),
+	)
+	var basis_b := (
+		stand_basis
+		. orthonormalized()
+		. slerp(desk_roller_xf.basis.orthonormalized(), b)
+		. scaled(Vector3.ONE * ROLLER_SCALE)
+	)
+	var at_grip := grip - basis_b * bar_local
+	if u < HOLD_END_U:
+		bag_node.global_transform = Transform3D(basis_b, at_grip)
+		return
+	var settle := smoothstep(HOLD_END_U, PLACE_END_U, u)
+	var final_basis := (
+		basis_b
+		. orthonormalized()
+		. slerp(desk_roller_xf.basis.orthonormalized(), settle)
+		. scaled(Vector3.ONE * ROLLER_SCALE)
+	)
+	bag_node.global_transform = Transform3D(
+		final_basis, at_grip.lerp(desk_roller_xf.origin, settle)
+	)
 
 
 static func held_transform(
@@ -154,19 +257,44 @@ static func handoff_progress(sim: PassengerSim, p: Passenger, now: float) -> flo
 static func handoff_pose(sim: PassengerSim, p: Passenger, now: float) -> Dictionary:
 	var u := handoff_progress(sim, p, now)
 	if u <= 0.0:
-		return {"u": 0.0, "holds": true, "curl": 1.0, "reach": 0.0, "target": Vector3.ZERO}
+		return {"u": 0.0, "holds": true, "curl": 0.0, "reach": 0.0, "target": Vector3.ZERO}
 	var desk_v: Variant = BaggageViews.desk_transform(sim.grid, p.station, 0)
 	if desk_v == null:
-		return {"u": 0.0, "holds": true, "curl": 1.0, "reach": 0.0, "target": Vector3.ZERO}
+		return {"u": 0.0, "holds": true, "curl": 0.0, "reach": 0.0, "target": Vector3.ZERO}
 	var desk_xf: Transform3D = desk_v
+	var desk_roller_xf := Transform3D(desk_xf.basis * Basis(Vector3.UP, PI), desk_xf.origin)
+	var t := clampf(u / PLACE_END_U, 0.0, 1.0)
+	var reach := (
+		smoothstep(0.0, RETRACT_T * 0.75, t)
+		if u <= PLACE_END_U
+		else 1.0 - smoothstep(PLACE_END_U, 0.95, u)
+	)
 	return {
 		"u": u,
-		"holds": u < 0.65,
+		"holds": u < HOLD_END_U,
 		"curl": clampf((0.68 - u) / 0.18, 0.0, 1.0),
-		"reach": sin(PI * clampf(u / 0.90, 0.0, 1.0)),
+		"reach": reach,
 		"target": desk_xf.origin + Vector3(0.0, 0.16, 0.0),
 		"desk_xf": desk_xf,
+		"desk_roller_xf": desk_roller_xf,
 	}
+
+
+static func handoff_target(body: Node3D, hand: int, pose: Dictionary) -> Vector3:
+	var u := float(pose.get("u", 0.0))
+	if body == null or u <= 0.0 or not pose.has("desk_roller_xf"):
+		return pose.get("target", Vector3.ZERO)
+	var desk_roller_xf: Transform3D = pose["desk_roller_xf"]
+	var desk_bar := desk_roller_xf * Vector3(0.0, CarryOnProps.ROLLER_AXLE.y, 0.255)
+	var body_frame := Transform3D(Basis(Vector3.UP, body.rotation.y), body.global_position)
+	var out := -1.0 if hand == 0 else 1.0
+	var grip_pull := body_frame * Vector3(out * 0.34, 0.74, -0.10)
+	var grip_stand := body_frame * Vector3(out * 0.32, 0.77, 0.26)
+	var t := clampf(u / PLACE_END_U, 0.0, 1.0)
+	if t <= RETRACT_T:
+		return grip_pull.lerp(grip_stand, smoothstep(0.0, RETRACT_T, t))
+	var b := smoothstep(RETRACT_T, 1.0, t)
+	return grip_stand.lerp(desk_bar, b) + Vector3.UP * (0.14 * sin(PI * b))
 
 
 func release(id: int) -> void:
@@ -174,7 +302,11 @@ func release(id: int) -> void:
 	if bag_node == null:
 		return
 	bag_node.visible = false
-	_pool.append(bag_node)
+	if bool(bag_node.get_meta(&"is_roller", false)):
+		_reset_roller_reach(bag_node)
+		_roller_pool.append(bag_node)
+	else:
+		_pool.append(bag_node)
 	_nodes.erase(id)
 	_prev.erase(id)
 	_cur.erase(id)
@@ -209,16 +341,37 @@ static func wants_suitcase(sim: PassengerSim, p: Passenger) -> bool:
 		return p.has_claimed_bag and not p.arrival_done
 	if not has_connected_bag_room(sim):
 		return false
+	if not Bag.passenger_checks_bag(p.id):
+		return false
 	if PassengerBags.BEFORE_DROP.has(p.stage):
 		return true
 	return p.stage == Passenger.Stage.MISSED and PassengerBags.BEFORE_DROP.has(p.missed_stage)
 
 
-func _take(color_index: int) -> Node3D:
-	var bag_node: Node3D = _pool.pop_back() if not _pool.is_empty() else SCENE.instantiate()
+func _take(color_index: int, roller := true) -> Node3D:
+	var pool: Array[Node3D] = _roller_pool if roller else _pool
+	var scene: PackedScene = ROLLER_SCENE if roller else SCENE
+	var bag_node: Node3D = pool.pop_back() if not pool.is_empty() else scene.instantiate()
 	if bag_node.get_parent() == null:
 		add_child(bag_node)
-	Bag.paint_suitcase(bag_node, color_index)
+	bag_node.set_meta(&"is_roller", roller)
+	_paint_node(bag_node, color_index, roller)
 	bag_node.set_meta(&"bag_color", color_index)
 	bag_node.visible = true
 	return bag_node
+
+
+func _paint_node(bag_node: Node3D, color_index: int, roller: bool) -> void:
+	if roller:
+		Bag.paint_roller_suitcase(bag_node, color_index)
+	else:
+		Bag.paint_suitcase(bag_node, color_index)
+
+
+static func _reset_roller_reach(bag_node: Node3D) -> void:
+	var reach := bag_node.find_child("Pull_Reach", true, false) as Node3D
+	var top := bag_node.find_child("Pull_Top", true, false) as Node3D
+	if reach != null:
+		reach.scale = Vector3.ONE
+	if top != null and top.has_meta(&"base"):
+		top.position = top.get_meta(&"base")

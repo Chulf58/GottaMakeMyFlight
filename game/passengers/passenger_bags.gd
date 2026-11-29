@@ -37,7 +37,9 @@ static func checked_state(p: Passenger, bag: Bag) -> Checked:
 	if p.is_arriving():
 		return Checked.NONE
 	if bag == null:
-		return Checked.NOT_YET if BEFORE_DROP.has(p.stage) else Checked.NONE
+		if BEFORE_DROP.has(p.stage) and Bag.passenger_checks_bag(p.id):
+			return Checked.NOT_YET
+		return Checked.NONE
 	match bag.state:
 		Bag.State.AT_DESK:
 			return Checked.AT_DESK

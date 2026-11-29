@@ -140,12 +140,18 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 					modes[side] = Arm.STRAP
 					strap[side] = on
 	var checked_hand: int = held.get("checked_hand", -1)
+	var checked_is_roller: bool = checked_hand >= 0 and bool(held.get("checked_is_roller", false))
 	var checked_holds: bool = checked_hand >= 0 and bool(held.get("checked_holds", false))
+	var checked_u: float = float(held.get("checked_u", 0.0))
 	var checked_curl: float = float(held.get("checked_curl", 1.0)) if checked_holds else 0.0
-	if checked_holds:
+	var checked_pulling := checked_is_roller and checked_u <= 0.0
+	if checked_pulling:
+		modes[checked_hand] = Arm.PULL
+	elif checked_holds:
 		modes[checked_hand] = Arm.HAND
-		cases += 1
-		beside += 1
+		if not checked_is_roller:
+			cases += 1
+			beside += 1
 	# The arms keep what was set until it changes (most frames nothing does).
 	var pull_tuck := [0.0, 0.0]
 	for i in homes.size():
@@ -155,6 +161,12 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 		):
 			var side: int = held["hands"][i]
 			pull_tuck[side] = maxf(pull_tuck[side], RollerPull.tuck_weight(held["bags"][i], now))
+	if checked_pulling:
+		var cbag: Dictionary = held.get("checked_bag", {})
+		if not cbag.is_empty():
+			pull_tuck[checked_hand] = maxf(
+				pull_tuck[checked_hand], RollerPull.tuck_weight(cbag, now)
+			)
 	var tuck: float = held.get("tuck_weight", 0.0)
 	var tucked: bool = held.get("tuck", false)
 	var reach_on: Array = held.get("reach_on", [false, false])
@@ -170,6 +182,8 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 		cases,
 		beside,
 		checked_hand,
+		checked_is_roller,
+		checked_pulling,
 		checked_holds,
 		snappedf(checked_curl, 0.02),
 		held["weight"],
