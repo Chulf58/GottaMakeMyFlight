@@ -43,6 +43,8 @@ var _cached_entries: Array[Dictionary] = []
 var _rendered_entries: Array[Dictionary] = []
 var _last_collapsed := false
 var _last_header_count := -1
+var _syncing_size := false
+var _row_titles: Array[Label] = []
 
 
 func _init() -> void:
@@ -87,6 +89,8 @@ func _init() -> void:
 
 func _ready() -> void:
 	LeftColumn.dock_card(self)
+	if not minimum_size_changed.is_connected(_sync_compact_size):
+		minimum_size_changed.connect(_sync_compact_size)
 	if goals != null and not goals.changed.is_connected(_on_goals_changed):
 		goals.changed.connect(_on_goals_changed)
 	_goals_dirty = true
@@ -105,6 +109,7 @@ func _notification(what: int) -> void:
 
 func _process(delta: float) -> void:
 	sync()
+	_sync_compact_size()
 	LeftColumn.follow(self)
 	if build_mode != null and visible:
 		var vp := get_viewport()
@@ -220,10 +225,30 @@ func sync() -> void:
 		_rebuild_rows(_cached_entries)
 		_rows_dirty = false
 
-	reset_size()
+	_sync_compact_size()
+
+
+func _sync_compact_size() -> void:
+	if _syncing_size or not visible or _has_unlaid_autowrap():
+		return
+	var target := get_combined_minimum_size()
+	if not size.is_equal_approx(target):
+		_syncing_size = true
+		reset_size()
+		_syncing_size = false
+
+
+func _has_unlaid_autowrap() -> bool:
+	if not _rows.is_visible_in_tree():
+		return false
+	for title in _row_titles:
+		if is_instance_valid(title) and title.is_visible_in_tree() and title.size.x <= 1.0:
+			return true
+	return false
 
 
 func _rebuild_rows(entries: Array[Dictionary]) -> void:
+	_row_titles.clear()
 	for child in _rows.get_children():
 		_rows.remove_child(child)
 		child.queue_free()
@@ -253,6 +278,7 @@ func _make_row(entry: Dictionary) -> Control:
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(title)
+	_row_titles.append(title)
 
 	var meta := VBoxContainer.new()
 	meta.add_theme_constant_override("separation", 0)
