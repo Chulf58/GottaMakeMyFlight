@@ -167,7 +167,10 @@ func test_works_stay_held_for_a_long_flight_after_its_contract_ends() -> void:
 		var gates: Array[String] = [case[0]]
 		var sim := _open(gates)
 		sim.runway.size = PlaneClasses.MEDIUM
-		assert_bool(sim.accept_contract(TestFlightContracts.terms("L", DEPARTS))).is_true()
+		var small_terms := TestFlightContracts.terms("L", DEPARTS)
+		small_terms["plane_size"] = PlaneClasses.SMALL
+		small_terms["booked_passengers"] = 8
+		assert_bool(sim.accept_contract(small_terms)).is_true()
 		TestFlightTaxiPairs.run_to(sim, FlightTimetable.issue_tick(sim.contract_of("L"), 0, 0))
 		var first := sim.state_start("L-d0", FlightSim.State.SCHEDULED)
 		var departs := sim.state_start("L-d0", FlightSim.State.DEPARTED)

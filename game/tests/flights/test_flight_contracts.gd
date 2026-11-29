@@ -7,8 +7,14 @@ extends GdUnitTestSuite
 ## present timetable), and the minutes it holds its gate (195). The cases below
 ## work out their clock times from these, so a change to the phase lengths moves
 ## them and not the cases.
-var _offset_minutes := _minutes(FlightTimetable.departure_offset())
-var _held_minutes := _minutes(FlightTimetable.reserved_ticks())
+var _offset_minutes := _minutes(
+	FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
+)
+var _held_minutes := _minutes(
+	FlightTimetable.reserved_ticks(
+		TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+	)
+)
 
 var _sim: FlightSim
 var _added: Array[String] = []
@@ -49,7 +55,10 @@ static func terms(id: String, minute: int) -> Dictionary:
 ## 08:13 is 133 game minutes after 06:00: the bootstrap flight pushes back at
 ## tick 2660, so a contract at 08:13 accepted at tick 0 is the same flight.
 func test_a_contract_at_08_13_accepted_at_start_reproduces_the_bootstrap_flight() -> void:
-	assert_bool(_sim.accept_contract(terms("GMF101", bootstrap_minute()))).is_true()
+	var small_terms := terms("GMF101", bootstrap_minute())
+	small_terms["plane_size"] = PlaneClasses.SMALL
+	small_terms["booked_passengers"] = 8
+	assert_bool(_sim.accept_contract(small_terms)).is_true()
 	assert_array(_sim.flight_ids()).is_equal(["GMF101-d0"])
 	var expected := FlightSim.schedule_starts(0)
 	for state in FlightSim.STATE_COUNT:
@@ -73,22 +82,25 @@ func test_the_contract_is_a_read_only_copy_of_the_terms() -> void:
 	assert_array(_sim.contract_ids()).is_equal(["GMF300"])
 
 
-## 08:20 starts its occurrence at tick 60 (08:20 minus 137 minutes is 06:03).
+## 08:30 starts its occurrence at tick 120 (08:30 minus 144 minutes is 06:06).
 func test_acceptance_after_todays_preparation_start_goes_to_tomorrow() -> void:
-	var start := GameCalendar.tick_at(0, 500, 0) - FlightTimetable.departure_offset()
-	assert_int(start).is_equal(60)
+	var start := (
+		GameCalendar.tick_at(0, 510, 0)
+		- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
+	)
+	assert_int(start).is_equal(120)
 	for case in [[start - 1, 0], [start, 0], [start + 1, 1]]:
 		var sim := auto_free(FlightSim.new()) as FlightSim
 		sim.open_airport()
 		sim.on_tick(case[0])
-		assert_bool(sim.accept_contract(terms("GMF400", 500))).is_true()
+		assert_bool(sim.accept_contract(terms("GMF400", 510))).is_true()
 		assert_int(sim.contract_of("GMF400")["first_day"]).is_equal(case[1])
 		# Open, so a first_day of 0 is issued at once and a first_day of 1 is not.
 		assert_int(sim.flight_ids().size()).is_equal(1 - case[1])
 	var late := auto_free(FlightSim.new()) as FlightSim
 	late.open_airport()
 	late.on_tick(start + 1)
-	late.accept_contract(terms("GMF400", 500))
+	late.accept_contract(terms("GMF400", 510))
 	assert_array(late.flight_ids()).is_empty()
 	assert_int(late.state_start("GMF400-d1", FlightSim.State.SCHEDULED)).is_equal(-1)
 
@@ -166,19 +178,25 @@ func test_a_departure_in_the_quiet_night_is_refused() -> void:
 	assert_array(_sim.contract_ids()).is_empty()
 
 
-## The bootstrap flight holds gate C from tick 0 to 3900 (06:00 to 09:15).
+## The bootstrap flight holds gate C from tick 0 to 3980 (06:00 to 09:19).
 func test_a_contract_clashing_with_the_bootstrap_flight_is_refused() -> void:
 	assert_bool(_sim.add_default_flight()).is_true()
-	assert_bool(_sim.accept_contract(terms("GMF101", bootstrap_minute()))).is_false()
-	# 11:27 starts at 09:14, 20 ticks before the bootstrap flight leaves the gate.
-	var clash := 6 * 60 + _held_minutes - 1 + _offset_minutes
-	assert_int(clash).is_equal(11 * 60 + 35)
+	var clash_terms := terms("GMF101", bootstrap_minute())
+	clash_terms["plane_size"] = PlaneClasses.SMALL
+	clash_terms["booked_passengers"] = 8
+	assert_bool(_sim.accept_contract(clash_terms)).is_false()
+	var small_held := _minutes(FlightTimetable.reserved_ticks())
+	var clash := 6 * 60 + small_held - 1 + _offset_minutes
+	assert_int(clash).is_equal(11 * 60 + 42)
 	assert_bool(_sim.accept_contract(terms("GMF800", clash))).is_false()
 	assert_bool(_sim.accept_contract(terms("GMF800", clash + 1))).is_true()
 
 
 func test_a_raw_flight_cannot_take_a_contracts_gate_or_id_namespace() -> void:
-	assert_bool(_sim.accept_contract(terms("GMF101", bootstrap_minute()))).is_true()
+	var small_terms := terms("GMF101", bootstrap_minute())
+	small_terms["plane_size"] = PlaneClasses.SMALL
+	small_terms["booked_passengers"] = 8
+	assert_bool(_sim.accept_contract(small_terms)).is_true()
 	assert_bool(_sim.add_flight("RAW1", FlightSim.schedule_starts(100))).is_false()
 	var free_from := FlightTimetable.reserved_ticks()
 	assert_bool(_sim.add_flight("RAW1", FlightSim.schedule_starts(free_from))).is_true()

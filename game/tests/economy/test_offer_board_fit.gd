@@ -11,13 +11,14 @@ const SEEDS := [1, 42, 2024, 7_654_321]
 ## One gate whose day is full for all plane sizes: 135 minutes apart from 07:00 to 20:30.
 const FULL_DAY := [420, 555, 690, 825, 960, 1095, 1230]
 ## Seed -> the fitted N1, N2 and N3 departures on one gate busy at 10:00 and
-## 16:40 (test_golden_fitted_departures_on_a_busy_gate). Updated for FIT_OFFERS=3
-## (8e0c5b1b) where all 3 offers fit distinct free slots.
+## 16:40 (test_golden_fitted_departures_on_a_busy_gate). Updated for scaled
+## medium/large turnaround windows (MEDIUM_DEBOARDING=240, LARGE_DEBOARDING=400,
+## LARGE_BOARDING=1800; decision 00b0b90b).
 const GOLDEN_BUSY := {
-	1: [795, 1215, 450],
-	42: [1200, 450, 855],
+	1: [795, 1230, 450],
+	42: [855, 1245, 450],
 	2024: [360, 1230, 855],
-	7_654_321: [1200, 465, 735],
+	7_654_321: [855, 465, 1140],
 }
 
 

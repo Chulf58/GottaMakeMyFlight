@@ -240,7 +240,7 @@ func test_plane_view_uncouple_and_reload_continuity_across_tugged_models() -> vo
 			"id": "CTUG",
 			"airline": spec[0],
 			"destination": "Oslo",
-			"departure_minute": 9 * 60,
+			"departure_minute": 10 * 60,
 			"plane_size": spec[1],
 			"booked_passengers": booked,
 			"fee_per_passenger": 20,

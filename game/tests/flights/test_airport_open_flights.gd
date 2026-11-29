@@ -10,9 +10,19 @@ extends GdUnitTestSuite
 ## (14:20) has its first state at 7340 and is issued at 4940.
 
 ## The first states of AM and PM on day 0 and the tick PM is issued.
-var _am_first := GameCalendar.tick_at(0, 500, 0) - FlightTimetable.departure_offset()
-var _pm_first := GameCalendar.tick_at(0, 860, 0) - FlightTimetable.departure_offset()
-var _pm_issue := _pm_first - FlightTimetable.ISSUE_LEAD_TICKS
+var _am_first := (
+	GameCalendar.tick_at(0, 515, 0)
+	- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
+)
+var _pm_first := (
+	GameCalendar.tick_at(0, 860, 0)
+	- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
+)
+var _pm_issue := (
+	GameCalendar.tick_at(0, 860, 0)
+	- FlightTimetable.departure_offset()
+	- FlightTimetable.ISSUE_LEAD_TICKS
+)
 
 var _sim: FlightSim
 var _added: Array[String] = []
@@ -34,7 +44,7 @@ func test_a_new_flight_sim_is_closed() -> void:
 
 
 func test_a_closed_airport_issues_nothing_even_after_accept_contract() -> void:
-	assert_bool(_sim.accept_contract(TestFlightContracts.terms("AM", 500))).is_true()
+	assert_bool(_sim.accept_contract(TestFlightContracts.terms("AM", 515))).is_true()
 	assert_bool(_sim.accept_contract(TestFlightContracts.terms("PM", 860))).is_true()
 	assert_array(_sim.contract_ids()).is_equal(["AM", "PM"])
 	assert_array(_sim.flight_ids()).is_empty()
@@ -68,10 +78,15 @@ func test_opening_records_the_tick_and_a_second_open_is_refused() -> void:
 ## Opened at tick 0, AM's day-0 issue tick (-2260) is gone, so AM starts on
 ## day 1, issued at 28800 + 140 - 2400.
 func test_an_offer_accepted_while_closed_starts_at_its_first_slot_that_leaves_the_lead() -> void:
-	_sim.accept_contract(TestFlightContracts.terms("AM", 500))
+	_sim.accept_contract(TestFlightContracts.terms("AM", 515))
 	assert_bool(_sim.open_airport()).is_true()
 	assert_array(_sim.flight_ids()).is_empty()
-	var issue := GameCalendar.TICKS_PER_DAY + _am_first - FlightTimetable.ISSUE_LEAD_TICKS
+	var issue := (
+		GameCalendar.TICKS_PER_DAY
+		+ GameCalendar.tick_at(0, 515, 0)
+		- FlightTimetable.departure_offset()
+		- FlightTimetable.ISSUE_LEAD_TICKS
+	)
 	_run_to(issue - 1)
 	assert_array(_added).is_empty()
 	_run_to(issue)
@@ -104,14 +119,15 @@ func test_the_slot_on_the_opening_tick_is_kept_and_the_one_before_it_is_not() ->
 ## Accepted on day 0 and opened on day 2: days 0 to 2 were never flown, so
 ## they are not answered as departed, while the days that ran are.
 func test_skipped_days_leave_no_departed_flights_in_history() -> void:
-	_sim.accept_contract(TestFlightContracts.terms("AM", 500))
+	_sim.accept_contract(TestFlightContracts.terms("AM", 515))
 	var day_two := 2 * GameCalendar.TICKS_PER_DAY + 1000
 	_run_to(day_two)
 	_sim.open_airport()
 	var day_three := 3 * GameCalendar.TICKS_PER_DAY
-	_run_to(
-		day_three + _am_first + FlightTimetable.reserved_ticks() + FlightTimetable.PRUNE_AFTER_TICKS
+	var medium_reserved := FlightTimetable.reserved_ticks(
+		TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
 	)
+	_run_to(day_three + _am_first + medium_reserved + FlightTimetable.PRUNE_AFTER_TICKS)
 	assert_array(_added).is_equal(["AM-d3"])
 	assert_array(_sim.flight_ids()).is_empty()
 	for id in ["AM-d0", "AM-d1", "AM-d2"]:
@@ -126,7 +142,7 @@ func test_skipped_days_leave_no_departed_flights_in_history() -> void:
 func test_an_offer_accepted_after_opening_starts_as_before() -> void:
 	_sim.open_airport()
 	_run_to(50)
-	assert_bool(_sim.accept_contract(TestFlightContracts.terms("AM", 500))).is_true()
+	assert_bool(_sim.accept_contract(TestFlightContracts.terms("AM", 515))).is_true()
 	assert_array(_added).is_equal(["AM-d0"])
 	assert_int(_sim.state_start("AM-d0", FlightSim.State.SCHEDULED)).is_equal(_am_first)
 
@@ -149,11 +165,13 @@ func test_the_gate_opens_the_airport_before_the_tick_s_issue() -> void:
 	assert_array(_added).is_equal(["PM-d0"])
 	assert_array(_sim.contract_ids()).is_equal(["PM", FlightSim.DEFAULT_ID])
 	var starter := FlightTimetable.occurrence_id(FlightSim.DEFAULT_ID, 0)
-	var pre_hold := (
-		FlightTimetable.reserved_ticks()
-		- FlightTimetable.reserved_ticks(TaxiTimes.BASE, PlaneClasses.SMALL)
+	var medium_reserved := FlightTimetable.reserved_ticks(
+		TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
 	)
-	var starter_first := _pm_first + FlightTimetable.reserved_ticks() - pre_hold
+	var small_pre_hold := (
+		FlightTimetable.gate_hold_span(FlightSim.schedule_starts(0), PlaneClasses.SMALL)[0]
+	)
+	var starter_first := _pm_first + medium_reserved - small_pre_hold
 	assert_int(starter_first).is_equal(9960)
 	_run_to(starter_first - FlightTimetable.ISSUE_LEAD_TICKS - 1)
 	assert_array(_added).is_equal(["PM-d0"])
@@ -171,9 +189,12 @@ func test_the_gate_opens_the_airport_before_the_tick_s_issue() -> void:
 ## The control: with four of the offers the same opening succeeds and accepts
 ## the starter.
 func test_a_gate_full_all_day_never_opens_without_a_starter() -> void:
+	var medium_reserved := FlightTimetable.reserved_ticks(
+		TaxiTimes.BASE, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+	)
 	@warning_ignore("integer_division")
-	var held := FlightTimetable.reserved_ticks() / GameCalendar.TICKS_PER_MINUTE
-	assert_int(held).is_equal(199)
+	var held := medium_reserved / GameCalendar.TICKS_PER_MINUTE
+	assert_int(held).is_equal(206)
 	var first := FlightContract.FIRST_DEPARTURE_MINUTE
 	var last := FlightContract.LAST_DEPARTURE_MINUTE
 	@warning_ignore("integer_division")
@@ -211,7 +232,7 @@ func test_a_gate_full_all_day_never_opens_without_a_starter() -> void:
 
 ## start_days reads the recorded start as a copy, and refuses a write.
 func test_start_days_is_a_read_only_copy_of_the_recorded_start() -> void:
-	_sim.accept_contract(TestFlightContracts.terms("AM", 500))
+	_sim.accept_contract(TestFlightContracts.terms("AM", 515))
 	assert_dict(_sim.start_days).is_equal({"AM": 0})
 	_sim.open_airport()
 	var days := _sim.start_days
