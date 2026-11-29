@@ -5,13 +5,20 @@ extends CanvasLayer
 ## airline-offers-pick-1-of-3-side-by-side-spin-away-discard). A button in the
 ## centred top row (TopRow's last slot) shows how many offers are open; it opens
 ## a cream sheet with the 3 daily offer cards laid out side by side in a
-## horizontal row (plus any open one-off charters separated above) and a Pass
-## button to decline the day's offers. Accepting 1 daily offer dismisses the
-## other 2 with a spin-away discard animation while charters stay independent.
+## horizontal row (plus any open bonus one-time flights separated above) and a
+## Pass button to decline the day's offers. Accepting 1 daily offer dismisses the
+## other 2 with a spin-away discard animation and then closes the sheet while
+## bonus one-time flights stay independent.
 ##
-## Opening or closing the sheet leaves the sim clock alone. It joins
-## TopRow.SHEET_GROUP so opening another top-row sheet closes it, and closes
-## on Esc, when a build tool is picked, and when a save loads.
+## While the sheet is open the game clock is paused (decision
+## offer-panel-restores-clockholds-auto-pause-while-open, effc9074) by a
+## yielding hold on the clock's shared ClockHolds; closing it releases the hold,
+## and the player's own speed, paused included, applies again unless another
+## hold (build mode, a dialog) still pauses the game. The hold gives way to the
+## player: resuming or picking another speed while it is open runs the game
+## under the sheet. It joins TopRow.SHEET_GROUP so opening another top-row
+## sheet closes it, and closes on Esc, when a build tool is picked, and when a
+## save loads.
 
 signal opened
 
@@ -38,7 +45,7 @@ const EMPTY_TEXT := "No offers right now. New offers arrive at midnight."
 const PICKED_TODAY_TEXT := "Picked today's route — new offers tomorrow."
 const FITS_TEXT := "Fits your gates now"
 const NEEDS_GATE_TEXT := "Needs another gate"
-const CHARTER_BADGE_TEXT := "One-off charter — flies today only"
+const CHARTER_BADGE_TEXT := "Bonus one-time flight — flies today only (does not repeat)"
 const DISCARD_DURATION_S := 0.40
 const DISCARD_ROTATE_RAD := 0.72
 const DISCARD_SCALE := Vector2(0.18, 0.18)
@@ -77,7 +84,7 @@ const FALLBACK_BADGE_COLORS: Array[Color] = [
 
 @export var desk: OfferDesk
 @export var flights: FlightSim
-## Kept for scene/test wiring compatibility; OfferPanel leaves the clock alone.
+## Paused while the sheet is open; null leaves the clock alone.
 @export var clock: SimClock
 ## Its tool changes close the sheet; null leaves the sheet to Esc and the button.
 @export var build_mode: BuildMode
@@ -103,6 +110,7 @@ var _discard_layer: Control
 var _discard_spacer: Control
 var _discard_tween: Tween
 var _animating_discard := false
+var _close_after_discard := false
 var _discard_nodes: Array[Control] = []
 ## The warning as the rating words it now, and as the card on the rail words it
 ## ("" while none is up); the ending line the tooltip adds under the warning.
@@ -132,6 +140,9 @@ var _earnings_labels: Dictionary = {}
 var _trait_rows: Dictionary = {}
 var _peak_chips: Dictionary = {}
 var _noted_tick := -1
+## The sheet's hold on the clock, from open() until it closes, the player
+## resumes or picks another speed, or a load drops it.
+var _hold := ClockHolds.NONE
 
 
 ## The airlines' warning once the rating is low: `low_days` day ends have
@@ -325,8 +336,11 @@ static func route_pitch(offer: Dictionary) -> String:
 	var destination := String(offer.get("destination", ""))
 	var template := ""
 	if FlightContract.is_charter(offer):
-		template = TranslationServer.translate(
-			"Last-minute charter hop to {destination} — light bags, quick turnaround."
+		template = (
+			TranslationServer
+			. translate(
+				"Optional single extra flight to {destination} today — quick turnaround, no daily commitment."
+			)
 		)
 	else:
 		var traits: Dictionary = offer.get(FlightContract.TRAITS_KEY, {})
@@ -428,9 +442,11 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_stop_pulse()
 	_animating_discard = false
+	_close_after_discard = false
 	if _discard_tween != null:
 		_discard_tween.kill()
 		_discard_tween = null
+	_release_clock()
 
 
 func _notification(what: int) -> void:
@@ -443,10 +459,7 @@ func _retranslate() -> void:
 		var title := _sheet.find_child("OfferTitle", true, false) as Label
 		if title != null:
 			title.text = tr("Airline Contracts — Accept to schedule flights")
-	if _intro_label != null:
-		_intro_label.text = tr(
-			"Accept airlines that fit your gates. Each signed contract sends flights every day."
-		)
+	_update_intro_text()
 	if _pass_button != null:
 		_pass_button.text = tr("Pass today's offers")
 	if desk != null and flights != null:
@@ -494,13 +507,25 @@ func sheet() -> Control:
 	return _sheet
 
 
-## Shows the sheet without touching the sim clock. Hidden/refused until the
-## airport opens.
+## Pauses the clock and shows the sheet, at once or, while another exclusive
+## dialog has the turn, when that one closes. Hidden/refused until the airport
+## opens.
 func open() -> void:
 	_sync_open_state()
-	if flights == null or flights.opened_tick < 0 or _sheet.visible:
+	if flights == null or flights.opened_tick < 0 or _sheet.visible or _is_waiting():
 		return
 	TopRow.close_others(self)
+	if clock == null or not is_inside_tree():
+		_show()
+		return
+	_hold = clock.holds.take_turn(self, _show, true)
+
+
+## The sheet's turn: it shows.
+func _show() -> void:
+	if flights == null or flights.opened_tick < 0:
+		_release_clock.call_deferred()
+		return
 	_offers_unseen = false
 	has_been_opened = true
 	_day1_auto_pop_pending = false
@@ -515,6 +540,7 @@ func open() -> void:
 		desk.board.mark_day1_intro_shown()
 	if _intro_banner != null:
 		_intro_banner.visible = show_intro
+	_update_intro_text()
 	_stop_pulse()
 	_sheet.visible = true
 	_refresh_notes()
@@ -529,19 +555,51 @@ func open() -> void:
 		rail.refresh()
 
 
-## Hides the sheet and clears transient refusals.
+## True while the sheet's hold waits for its turn.
+func _is_waiting() -> bool:
+	return not _sheet.visible and is_instance_valid(clock) and clock.holds.has(_hold)
+
+
+## Hides the sheet, or stops it waiting to show, clears transient refusals,
+## and releases its hold.
 func close() -> void:
+	if _is_waiting():
+		_release_clock()
+		return
 	var was_animating := _animating_discard
 	_kill_discard_animation()
 	if was_animating and desk != null and flights != null:
 		_refresh()
 	if not _sheet.visible:
+		_release_clock()
 		return
 	_sheet.visible = false
 	if _intro_banner != null:
 		_intro_banner.visible = false
 	_clear_refusals()
 	_say_idle()
+	_release_clock()
+
+
+## Nothing is restored: with no hold left, the player's own pause applies.
+func _release_clock() -> void:
+	if is_instance_valid(clock):
+		clock.holds.release(_hold)
+	_hold = ClockHolds.NONE
+
+
+func _update_intro_text() -> void:
+	if _intro_label == null:
+		return
+	if desk != null and desk.board != null and not desk.board.open_charters().is_empty():
+		_intro_label.text = tr(
+			# gdlint:ignore = max-line-length
+			"Accept airlines that fit your gates. Daily contracts send flights every day; bonus flights fly today only."
+		)
+	else:
+		_intro_label.text = tr(
+			"Accept airlines that fit your gates. Each signed contract sends flights every day."
+		)
 
 
 func toggle_button() -> Button:
@@ -798,7 +856,7 @@ func _fit_scroll_height() -> void:
 
 
 func _on_toggle() -> void:
-	if _sheet.visible:
+	if _sheet.visible or _is_waiting():
 		close()
 	else:
 		open()
@@ -956,6 +1014,7 @@ func _refresh() -> void:
 		_pass_button.visible = not offers.is_empty()
 		_pass_button.disabled = false
 	_sync_button_and_cues(charters, offers)
+	_update_intro_text()
 	_say_idle()
 	_fit_scroll_height()
 	_fit_scroll_height.call_deferred()
@@ -1236,7 +1295,9 @@ func _add_card(offer: Dictionary, is_charter: bool) -> void:
 		row.add_theme_constant_override("separation", 10)
 		card_box.add_child(row)
 		row.add_child(texts)
-		var badge := _card_label(tr("One-off charter — flies today only"), &"HudGoodText")
+		var badge := _card_label(
+			tr("Bonus one-time flight — flies today only (does not repeat)"), &"HudGoodText"
+		)
 		badge.name = "CharterBadge_%s" % id
 		badge.add_theme_font_size_override(
 			"font_size", BuildMenu.HUD_THEME.get_font_size("font_size", &"HudSmall")
@@ -1350,6 +1411,7 @@ func _card_verdict(id: String, offer: Dictionary, is_charter: bool) -> Container
 	if is_charter:
 		earnings.size_flags_horizontal = Control.SIZE_SHRINK_END
 		earnings.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		earnings.autowrap_mode = TextServer.AUTOWRAP_OFF
 	verdict.add_child(earnings)
 	_earnings_labels[id] = earnings
 	return verdict
@@ -1602,7 +1664,10 @@ func _on_accept(id: String) -> void:
 			named["note"] = note
 			_say(tr("Accepted {airline} to {destination}, {note}").format(named))
 		if should_animate:
+			_close_after_discard = true
 			_run_discard_animation(daily_ids, id)
+		else:
+			close()
 	elif should_animate:
 		_kill_discard_animation()
 		_refresh()
@@ -1619,8 +1684,14 @@ func _on_pass() -> void:
 		_prepare_discard_animation(daily_ids)
 	if desk.board.pass_open_offers():
 		_say(tr("Passed today's offers. New offers arrive at midnight."))
+		var empty_now := (
+			desk.board.open_offers().is_empty() and desk.board.open_charters().is_empty()
+		)
 		if should_animate:
+			_close_after_discard = empty_now
 			_run_discard_animation(daily_ids, "")
+		elif empty_now:
+			close()
 	elif should_animate:
 		_kill_discard_animation()
 		_refresh()
@@ -1725,13 +1796,17 @@ func _run_discard_animation(daily_ids: Array[String], chosen_id: String) -> void
 
 
 func _on_discard_animation_finished() -> void:
+	var should_close := _close_after_discard
 	_kill_discard_animation()
 	if desk != null and flights != null:
 		_refresh()
+	if should_close:
+		close()
 
 
 func _kill_discard_animation() -> void:
 	_animating_discard = false
+	_close_after_discard = false
 	if _discard_tween != null:
 		_discard_tween.kill()
 		_discard_tween = null

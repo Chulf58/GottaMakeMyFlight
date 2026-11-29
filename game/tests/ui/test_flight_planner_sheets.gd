@@ -1,8 +1,9 @@
 class_name TestFlightPlannerSheets
 extends GdUnitTestSuite
-## The planner and the Offers sheet share TopRow.SHEET_GROUP mutual exclusion
-## without acquiring ClockHolds holds (ruling
-## player-owns-clock-and-persistent-build-undo-no-auto-pause-on-trays-offers-planner-direct-delete).
+## The planner and the Offers sheet share TopRow.SHEET_GROUP mutual exclusion:
+## OfferPanel acquires a yielding ClockHolds hold while open (decision
+## offer-panel-restores-clockholds-auto-pause-while-open, effc9074) while
+## FlightPlanner stays unpaused.
 
 var _port: SubViewport
 var _clock: SimClock
@@ -48,11 +49,11 @@ func after_test() -> void:
 	_port.free()
 
 
-func test_opening_the_planner_over_offers_closes_offers_without_pausing() -> void:
+func test_opening_the_planner_over_offers_closes_offers_and_releases_hold() -> void:
 	_offers.open()
 	assert_bool(_offers.is_open()).is_true()
-	assert_int(_clock.holds.count()).is_equal(0)
-	assert_bool(_clock.paused).is_false()
+	assert_int(_clock.holds.count()).is_equal(1)
+	assert_bool(_clock.paused).is_true()
 	_planner.open()
 	print(
 		(
@@ -66,7 +67,7 @@ func test_opening_the_planner_over_offers_closes_offers_without_pausing() -> voi
 	assert_bool(_clock.paused).is_false()
 
 
-func test_opening_offers_over_the_planner_closes_the_planner_without_pausing() -> void:
+func test_opening_offers_over_the_planner_closes_the_planner_and_pauses() -> void:
 	_planner.open()
 	assert_bool(_planner.is_open()).is_true()
 	assert_int(_clock.holds.count()).is_equal(0)
@@ -79,6 +80,9 @@ func test_opening_offers_over_the_planner_closes_the_planner_without_pausing() -
 	)
 	assert_bool(_planner.is_open()).is_false()
 	assert_bool(_offers.is_open()).is_true()
+	assert_int(_clock.holds.count()).is_equal(1)
+	assert_bool(_clock.paused).is_true()
+	_offers.close()
 	assert_int(_clock.holds.count()).is_equal(0)
 	assert_bool(_clock.paused).is_false()
 

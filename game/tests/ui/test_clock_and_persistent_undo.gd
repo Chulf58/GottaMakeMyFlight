@@ -3,9 +3,10 @@ extends GdUnitTestSuite
 ## Regression suite for decision
 ## build-mode-auto-pause-restored-while-offers-planner-stay-unpaused (9e86b858,
 ## partial override citing ea4411e6):
-## - Build trays auto-pause SimClock via a yielding ClockHolds hold and resume
-##   on close; Space can still unpause manually while building.
-## - OfferPanel and FlightPlanner never pause or unpause SimClock.
+## - Build trays and OfferPanel auto-pause SimClock via yielding ClockHolds
+##   holds and resume on close (9e86b858, effc9074); Space can still unpause
+##   manually while open.
+## - FlightPlanner never pauses or unpauses SimClock.
 ## - Ctrl+Z undo persists across tray closes and sim ticks (bounded to 20),
 ##   refuses cleanly on live wallet/grid conflicts, clears on load / RescueGrant,
 ##   and stays blocked while modal dialogs (GameMenu, IntroDialogue) own input.
@@ -162,11 +163,12 @@ func test_build_tray_auto_pauses_space_unpauses_and_offers_planner_stay_unpaused
 
 	_offers.open()
 	assert_bool(_offers.is_open()).is_true()
-	assert_bool(_clock.paused).is_false()
-	assert_int(_clock.holds.count()).is_equal(0)
-	assert_int(_clock.speed).is_equal(3)
+	assert_bool(_clock.paused).is_true()
+	assert_int(_clock.holds.count()).is_equal(1)
 	_offers.close()
 	assert_bool(_clock.paused).is_false()
+	assert_int(_clock.speed).is_equal(3)
+	assert_int(_clock.holds.count()).is_equal(0)
 
 	_planner.open()
 	assert_bool(_planner.is_open()).is_true()
@@ -183,8 +185,11 @@ func test_build_tray_auto_pauses_space_unpauses_and_offers_planner_stay_unpaused
 	assert_int(_clock.holds.count()).is_equal(1)
 	_offers.open()
 	assert_bool(_clock.paused).is_true()
+	assert_int(_clock.holds.count()).is_equal(2)
 	_planner.open()
+	assert_bool(_offers.is_open()).is_false()
 	assert_bool(_clock.paused).is_true()
+	assert_int(_clock.holds.count()).is_equal(1)
 	_planner.close()
 	_menu.press_category(STRUCTURE)
 	assert_bool(_clock.paused).is_true()

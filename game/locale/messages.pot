@@ -6575,7 +6575,7 @@ msgid "One-off charter — cannot move"
 msgstr ""
 
 #: ui/offer_panel.gd
-msgid "One-off charter — flies today only"
+msgid "Bonus one-time flight — flies today only (does not repeat)"
 msgstr ""
 
 #: ui/offer_panel.gd
@@ -6595,11 +6595,11 @@ msgid "Flies once today only; no exit fee or daily commitment."
 msgstr ""
 
 #: ui/alert_sources.gd
-msgid "Charter available"
+msgid "Bonus flight today"
 msgstr ""
 
 #: ui/alert_sources.gd
-msgid "One-off {time} flight to {destination} · click to review"
+msgid "Optional one-time {time} flight to {destination} · click to review"
 msgstr ""
 
 #: ui/alert_stack.gd
@@ -6633,7 +6633,7 @@ msgid "Airlines are ready with new flights — click Offers at the top to review
 msgstr ""
 
 #: ui/offer_panel.gd
-msgid "Last-minute charter hop to {destination} — light bags, quick turnaround."
+msgid "Optional single extra flight to {destination} today — quick turnaround, no daily commitment."
 msgstr ""
 
 #: ui/offer_panel.gd
@@ -8451,6 +8451,10 @@ msgstr ""
 
 #: ui/offer_panel.gd:467
 msgid "Accept airlines that fit your gates. Each signed contract sends flights every day."
+msgstr ""
+
+#: ui/offer_panel.gd
+msgid "Accept airlines that fit your gates. Daily contracts send flights every day; bonus flights fly today only."
 msgstr ""
 
 #: build/build_words.gd
