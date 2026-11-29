@@ -145,6 +145,8 @@ static func _reward_chip(reward: String) -> Dictionary:
 	return {
 		"icon": ICON_COIN,
 		"label": _short_reward_label(reward),
+		"demo": "incident_reward",
+		"hover": _translator.tr("Click to see reward details"),
 		"tint": Color(0.22, 0.58, 0.34, 1.0),
 		"tooltip": reward,
 	}
@@ -154,6 +156,8 @@ static func _failure_chip(failure: String) -> Dictionary:
 	return {
 		"icon": ICON_SERVICES,
 		"label": _short_failure_label(failure),
+		"demo": "incident_risk",
+		"hover": _translator.tr("Click to see risk details"),
 		"tint": Color(0.76, 0.28, 0.24, 1.0),
 		"tooltip": failure,
 	}

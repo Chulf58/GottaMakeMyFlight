@@ -429,12 +429,28 @@ func _family_chips(tiers: Array) -> Array[Dictionary]:
 				{
 					"icon": FAMILY_ICONS.get(family),
 					"label": _family_label(family),
+					"demo": _family_demo(family),
 					"tint": FAMILY_TINTS.get(family, Color(0.24, 0.48, 0.78, 1.0)),
 					"tooltip": words.line(family, pieces),
 				}
 			)
 		)
 	return chips
+
+
+func _family_demo(family: StringName) -> String:
+	match family:
+		UnlockFamilies.FOOD:
+			return "unlock_food"
+		UnlockFamilies.SECURITY:
+			return "unlock_security"
+		UnlockFamilies.BAGGAGE:
+			return "unlock_baggage"
+		UnlockFamilies.COMFORT:
+			return "unlock_comfort"
+		UnlockFamilies.RUNWAY:
+			return "unlock_runway"
+	return "unlock_more"
 
 
 func _family_label(family: StringName) -> String:

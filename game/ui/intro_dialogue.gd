@@ -1,3 +1,4 @@
+# gdlint:disable = max-public-methods
 class_name IntroDialogue
 extends Control
 ## The intro dialogue a new game opens with while the clock is paused: the
@@ -106,7 +107,9 @@ var _body_scroll := ScrollContainer.new()
 var _body := Label.new()
 var _chips_row := HFlowContainer.new()
 var _chip_tip := PanelContainer.new()
+var _chip_tip_vbox := VBoxContainer.new()
 var _chip_tip_label := Label.new()
+var _chip_demo := ChipDemoView.new()
 var _active_chip: Button
 var _fitting := false
 var _footer := Label.new()
@@ -354,6 +357,10 @@ func chip_tip() -> PanelContainer:
 	return _chip_tip
 
 
+func chip_demo_view() -> ChipDemoView:
+	return _chip_demo
+
+
 func chip_texts() -> PackedStringArray:
 	var out := PackedStringArray()
 	for child in _chips_row.get_children():
@@ -505,6 +512,11 @@ func _build_chips_row() -> void:
 func _make_chip(entry: Dictionary) -> Button:
 	var tint: Color = entry.get("tint", Color(0.20, 0.42, 0.64, 1.0))
 	var tip_text := str(entry.get("tip", entry.get("tooltip", "")))
+	var demo_id := str(entry.get("demo", ""))
+	var raw_hover := str(entry.get("hover", ""))
+	var closed_hover := (
+		raw_hover if raw_hover != "" and raw_hover != tip_text else tr("Click to see how")
+	)
 	var pill := Button.new()
 	pill.name = "Chip"
 	pill.theme = BuildMenu.HUD_THEME
@@ -514,7 +526,8 @@ func _make_chip(entry: Dictionary) -> Button:
 	pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	pill.mouse_filter = Control.MOUSE_FILTER_STOP
 	pill.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	pill.tooltip_text = tip_text
+	pill.tooltip_text = closed_hover
+	pill.set_meta(&"closed_tooltip", closed_hover)
 	_apply_chip_styles(pill, tint)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -567,7 +580,7 @@ func _make_chip(entry: Dictionary) -> Button:
 			pill.custom_minimum_size = row.get_combined_minimum_size() + Vector2(20.0, 8.0)
 	row.minimum_size_changed.connect(sync_min)
 	sync_min.call()
-	pill.pressed.connect(_on_chip_pressed.bind(pill, tip_text, tint))
+	pill.pressed.connect(_on_chip_pressed.bind(pill, tip_text, tint, demo_id))
 	return pill
 
 
@@ -613,20 +626,28 @@ func _build_chip_tip() -> void:
 	style.set_corner_radius_all(10)
 	style.content_margin_left = 12.0
 	style.content_margin_right = 12.0
-	style.content_margin_top = 6.0
-	style.content_margin_bottom = 6.0
+	style.content_margin_top = 8.0
+	style.content_margin_bottom = 8.0
 	_chip_tip.add_theme_stylebox_override("panel", style)
+	_chip_tip_vbox.name = "ChipTipBody"
+	_chip_tip_vbox.add_theme_constant_override("separation", 6)
+	_chip_tip_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chip_tip_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chip_tip.add_child(_chip_tip_vbox)
 	_chip_tip_label.name = "ChipTipLabel"
 	_chip_tip_label.theme = BuildMenu.HUD_THEME
 	_chip_tip_label.theme_type_variation = &"HudSmall"
 	_chip_tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_chip_tip_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_chip_tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_chip_tip.add_child(_chip_tip_label)
+	_chip_tip_vbox.add_child(_chip_tip_label)
+	_chip_demo.visible = false
+	_chip_demo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chip_tip_vbox.add_child(_chip_demo)
 	_box.add_child(_chip_tip)
 
 
-func _on_chip_pressed(btn: Button, tip_text: String, tint: Color) -> void:
+func _on_chip_pressed(btn: Button, tip_text: String, tint: Color, demo_id := "") -> void:
 	if _done:
 		return
 	if _active_chip == btn:
@@ -635,26 +656,34 @@ func _on_chip_pressed(btn: Button, tip_text: String, tint: Color) -> void:
 		return
 	if is_instance_valid(_active_chip):
 		_active_chip.set_pressed_no_signal(false)
+		_active_chip.tooltip_text = str(_active_chip.get_meta(&"closed_tooltip", ""))
 	_active_chip = btn
 	btn.set_pressed_no_signal(true)
-	if tip_text != "":
+	btn.tooltip_text = ""
+	if tip_text != "" or demo_id != "":
 		var style := _chip_tip.get_theme_stylebox("panel") as StyleBoxFlat
 		if style != null:
 			style.border_color = Color(tint.r, tint.g, tint.b, 0.85)
 		_chip_tip_label.text = tip_text
+		_chip_tip_label.visible = tip_text != ""
+		_chip_demo.set_topic(demo_id, tint)
+		_chip_demo.visible = true
 		_chip_tip.visible = true
 	else:
 		_chip_tip.visible = false
 		_chip_tip_label.text = ""
+		_chip_demo.visible = false
 	_refit()
 
 
 func _clear_chip_tip() -> void:
 	if is_instance_valid(_active_chip):
 		_active_chip.set_pressed_no_signal(false)
+		_active_chip.tooltip_text = str(_active_chip.get_meta(&"closed_tooltip", ""))
 	_active_chip = null
 	_chip_tip.visible = false
 	_chip_tip_label.text = ""
+	_chip_demo.visible = false
 
 
 func _build_footer() -> void:
@@ -784,6 +813,7 @@ func _intro_chips() -> Array[Dictionary]:
 		{
 			"icon": ICON_CHECKIN,
 			"label": tr("Check-in"),
+			"demo": "checkin",
 			"tint": Color(0.24, 0.56, 0.72, 1.0),
 			"tooltip":
 			tr("Place Check-in Desks from Operations and hire Check-in Agents on the Staff bar."),
@@ -791,6 +821,7 @@ func _intro_chips() -> Array[Dictionary]:
 		{
 			"icon": ICON_SECURITY,
 			"label": tr("Security"),
+			"demo": "security_intro",
 			"tint": Color(0.84, 0.52, 0.22, 1.0),
 			"tooltip":
 			tr("Place a Security Scanner after check-in and hire an Officer to screen passengers."),
@@ -798,6 +829,7 @@ func _intro_chips() -> Array[Dictionary]:
 		{
 			"icon": ICON_STAFF,
 			"label": tr("Staff"),
+			"demo": "staff",
 			"tint": Color(0.22, 0.58, 0.36, 1.0),
 			"tooltip":
 			tr(
@@ -827,38 +859,53 @@ func _fit_box() -> void:
 	_footer.offset_top = -bottom_row_top
 	_footer.offset_bottom = -20.0
 	var content_bottom := bottom_row_top + 10.0
+	var cap := _max_box_height()
+	var chips_h := 0.0
+	var chips_min_h := 0.0
+	if not _chips.is_empty():
+		_chips_row.offset_left = TEXT_LEFT
+		_chips_row.offset_right = -BODY_RIGHT
+		chips_min_h = maxf(
+			30.0,
+			maxf(_flow_height(_chips_row, chip_area_w), _chips_row.get_combined_minimum_size().y)
+		)
+		chips_h = chips_min_h + 12.0
 	var tip_h := 0.0
 	if _chip_tip.visible:
 		_chip_tip.offset_left = TEXT_LEFT
 		_chip_tip.offset_right = -BODY_RIGHT
 		var tip_text_w := maxf(80.0, chip_area_w - 28.0)
-		_chip_tip_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-		_chip_tip_label.custom_minimum_size = Vector2(tip_text_w, 0.0)
-		_chip_tip_label.size = Vector2(tip_text_w, 0.0)
-		_chip_tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var tip_text_h := maxf(
-			_chip_tip_label.get_combined_minimum_size().y,
-			_wrapped_label_height(_chip_tip_label, tip_text_w)
+		var tip_text_h := 0.0
+		if _chip_tip_label.visible:
+			_chip_tip_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+			_chip_tip_label.custom_minimum_size = Vector2(tip_text_w, 0.0)
+			_chip_tip_label.size = Vector2(tip_text_w, 0.0)
+			_chip_tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			tip_text_h = maxf(
+				_chip_tip_label.get_combined_minimum_size().y,
+				_wrapped_label_height(_chip_tip_label, tip_text_w)
+			)
+		var demo_h := 0.0
+		if _chip_demo.visible:
+			var sep := 6.0 if tip_text_h > 0.0 else 0.0
+			var avail := (
+				cap - BODY_TOP - 76.0 - content_bottom - chips_h - (tip_text_h + sep + 24.0)
+			)
+			demo_h = clampf(avail, ChipDemoView.MIN_HEIGHT, ChipDemoView.DEFAULT_HEIGHT)
+			_chip_demo.custom_minimum_size = Vector2(tip_text_w, demo_h)
+		var inner_h := (
+			tip_text_h + ((6.0 if tip_text_h > 0.0 else 0.0) + demo_h if demo_h > 0.0 else 0.0)
 		)
-		var tip_min_h := maxf(28.0, tip_text_h + 16.0)
+		var tip_min_h := maxf(28.0, inner_h + 18.0)
 		_chip_tip.offset_bottom = -content_bottom - 4.0
 		_chip_tip.offset_top = -content_bottom - 4.0 - tip_min_h
 		tip_h = tip_min_h + 8.0
-	var chips_h := 0.0
 	if not _chips.is_empty():
-		_chips_row.offset_left = TEXT_LEFT
-		_chips_row.offset_right = -BODY_RIGHT
-		var min_h := maxf(
-			30.0,
-			maxf(_flow_height(_chips_row, chip_area_w), _chips_row.get_combined_minimum_size().y)
-		)
-		chips_h = min_h + 12.0
 		_chips_row.offset_bottom = -content_bottom - 4.0 - tip_h
-		_chips_row.offset_top = -content_bottom - 4.0 - tip_h - min_h
+		_chips_row.offset_top = -content_bottom - 4.0 - tip_h - chips_min_h
 	_body_scroll.offset_bottom = -(content_bottom + chips_h + tip_h)
 	_body.size.x = chip_area_w
 	var wanted := _body.get_minimum_size().y + BODY_TOP + content_bottom + chips_h + tip_h
-	var cap := _max_box_height()
 	_set_box_height(clampf(wanted, minf(_box_height, cap), cap))
 	_fitting = false
 

@@ -97,18 +97,35 @@ func test_decline_reaches_the_director() -> void:
 
 func test_an_offer_names_its_reward_and_its_failure() -> void:
 	_k.offer()
-	var body := _panel.dialog().body_text()
-	var chips := "\n".join(_panel.dialog().chip_texts())
+	var dlg := _panel.dialog()
+	var body := dlg.body_text()
+	var chips := "\n".join(dlg.chip_texts())
+	var hovers := PackedStringArray()
 	var tips := PackedStringArray()
-	for child in _panel.dialog().chips_row().get_children():
+	var tip_lbl := dlg.chip_tip().find_child("ChipTipLabel", true, false) as Label
+	for child in dlg.chips_row().get_children():
 		var btn := child as Button
-		if btn != null:
-			tips.append(btn.tooltip_text)
+		if btn == null:
+			continue
+		var closed_cue := btn.tooltip_text
+		assert_str(closed_cue).is_not_empty()
+		hovers.append(closed_cue)
+		btn.pressed.emit()
+		assert_bool(dlg.chip_tip().visible).is_true()
+		assert_bool(dlg.chip_demo_view().visible).is_true()
+		assert_str(btn.tooltip_text).is_empty()
+		tips.append(tip_lbl.text)
+		btn.pressed.emit()
+		assert_str(btn.tooltip_text).is_equal(closed_cue)
+	var hovers_text := "\n".join(hovers)
 	var tips_text := "\n".join(tips)
 	print("offer body: %s | chips: %s | tips: %s" % [body, chips, tips_text])
 	assert_str(body).contains("A test crew")
 	assert_str(chips).contains("Reward: Two stars")
 	assert_str(chips).contains("Risk: They leave")
+	assert_str(hovers_text).contains("Click to see reward details")
+	assert_str(hovers_text).contains("Click to see risk details")
+	assert_str(hovers_text).not_contains("Reward: Two stars of goodwill.")
 	assert_str(tips_text).contains("Reward: Two stars of goodwill.")
 	assert_str(tips_text).contains("If it fails: They leave and tell their friends.")
 

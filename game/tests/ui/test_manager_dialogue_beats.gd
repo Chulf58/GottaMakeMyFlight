@@ -477,47 +477,64 @@ func test_clicking_chip_consumes_click_and_toggles_inline_tip_without_advancing(
 	await get_tree().process_frame
 	await get_tree().process_frame
 
+	var expected_chips := BigFirsts.chips_for([BigFirsts.OPENING], "08:13")
 	var chips := _chip_buttons(dialog)
 	assert_int(chips.size()).is_equal(2)
-	for chip in chips:
+	for i in chips.size():
+		var chip := chips[i]
 		assert_int(chip.focus_mode).is_equal(Control.FOCUS_NONE)
 		assert_int(chip.mouse_default_cursor_shape).is_equal(Control.CURSOR_POINTING_HAND)
 		assert_str(chip.tooltip_text).is_not_empty()
+		assert_str(chip.tooltip_text).is_not_equal(str(expected_chips[i]["tooltip"]))
+	var cue0 := chips[0].tooltip_text
+	var cue1 := chips[1].tooltip_text
 	assert_bool(_chip_tip(dialog).visible).is_false()
 
-	# Clicking first chip opens inline tip and does NOT advance or dismiss.
+	# Clicking first chip opens inline tip + demo, suppresses its hover tooltip, and does NOT advance.
 	_click(chips[0].get_global_rect().get_center())
 	await get_tree().process_frame
 	assert_int(dialog.beat_index()).is_equal(0)
 	assert_bool(dialog.is_dismissed()).is_false()
 	assert_bool(_chip_tip(dialog).visible).is_true()
-	assert_str(_chip_tip_text(dialog)).is_equal(chips[0].tooltip_text)
+	assert_str(_chip_tip_text(dialog)).is_equal(str(expected_chips[0]["tooltip"]))
+	assert_str(chips[0].tooltip_text).is_empty()
+	assert_str(chips[1].tooltip_text).is_equal(cue1)
+	assert_bool(dialog.chip_demo_view().visible).is_true()
+	assert_str(dialog.chip_demo_view().topic_id()).is_equal("first_flight")
 	assert_bool(chips[0].button_pressed).is_true()
 	assert_bool(dialog.part_rects()["box"].encloses(_chip_tip(dialog).get_global_rect())).is_true()
 
-	# Clicking second chip switches active chip and tip without advancing.
+	# Clicking second chip switches active chip, restores chip 0 hover cue, and updates demo.
 	_click(chips[1].get_global_rect().get_center())
 	await get_tree().process_frame
 	assert_int(dialog.beat_index()).is_equal(0)
 	assert_bool(dialog.is_dismissed()).is_false()
 	assert_bool(chips[0].button_pressed).is_false()
 	assert_bool(chips[1].button_pressed).is_true()
-	assert_str(_chip_tip_text(dialog)).is_equal(chips[1].tooltip_text)
+	assert_str(chips[0].tooltip_text).is_equal(cue0)
+	assert_str(chips[1].tooltip_text).is_empty()
+	assert_str(_chip_tip_text(dialog)).is_equal(str(expected_chips[1]["tooltip"]))
+	assert_str(dialog.chip_demo_view().topic_id()).is_equal("offers")
 
-	# Clicking active chip again hides the callout without advancing.
+	# Clicking active chip again hides the callout and restores its hover cue without advancing.
 	_click(chips[1].get_global_rect().get_center())
 	await get_tree().process_frame
 	assert_int(dialog.beat_index()).is_equal(0)
 	assert_bool(dialog.is_dismissed()).is_false()
 	assert_bool(chips[1].button_pressed).is_false()
+	assert_str(chips[1].tooltip_text).is_equal(cue1)
 	assert_bool(_chip_tip(dialog).visible).is_false()
+	assert_bool(dialog.chip_demo_view().visible).is_false()
 
-	# Advancing beats clears any open chip tip.
+	# Advancing beats clears any open chip tip and restores its hover cue.
 	_click(chips[0].get_global_rect().get_center())
 	assert_bool(_chip_tip(dialog).visible).is_true()
+	assert_str(chips[0].tooltip_text).is_empty()
 	dialog.continue_button().pressed.emit()
 	assert_int(dialog.beat_index()).is_equal(1)
 	assert_bool(_chip_tip(dialog).visible).is_false()
+	assert_bool(dialog.chip_demo_view().visible).is_false()
+	assert_str(chips[0].tooltip_text).is_equal(cue0)
 
 
 func test_all_big_firsts_and_intro_chips_have_non_empty_tips_and_pointing_hand() -> void:
