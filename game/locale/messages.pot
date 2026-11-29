@@ -6412,6 +6412,10 @@ msgstr ""
 msgid "Custom ({angle}°)"
 msgstr ""
 
+#: ui/game_menu.gd
+msgid "Day/Night cycle"
+msgstr ""
+
 
 #: ui/intro_dialogue.gd
 msgid "Welcome to your new airport! Open Operations on the bottom bar to place a check-in desk, security scanner, and gate desk."
