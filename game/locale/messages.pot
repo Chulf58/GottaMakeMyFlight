@@ -9321,3 +9321,51 @@ msgstr ""
 msgctxt "build status"
 msgid "skipped {count}: {reason}"
 msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Mood"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Toilet"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Fun"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Food: satisfied"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Food: getting hungry"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Food: hungry"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Toilet: fine"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Toilet: getting full"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Toilet: urgent"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Fun: entertained"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Fun: getting bored"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Fun: bored"
+msgstr ""

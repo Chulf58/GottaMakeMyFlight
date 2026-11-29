@@ -21,10 +21,30 @@ extends PanelContainer
 ## the thoughts says the pin shows where the passenger was. The passenger's
 ## name follows the passenger again. A thought with no cell pins nothing.
 
+enum Need { MOOD, FOOD, TOILET, FUN }
+
 ## FollowCard width cap kept here for PassengerHud compatibility.
 const MAX_W := 420.0
 ## Bottom clearance above the centred CategoryBar; kept for test compatibility.
 const BOTTOM := BuildMenu.MARGIN + BuildMenu.BAR_H + BuildMenu.GAP
+
+const NEED_GOOD_MIN := 0.60
+const NEED_AMBER_MIN := 0.35
+const NEED_BAR_HEIGHT := 12.0
+const NEED_BAR_RADIUS := 5
+const NEED_BAR_BORDER := 2
+const NEED_INK := Color(0.1, 0.13, 0.26, 1.0)
+const NEED_TRACK_COLOR := Color(0.87, 0.85, 0.81, 1.0)
+const NEED_GOOD_COLOR := Color(0.35, 0.78, 0.45, 1.0)
+const NEED_AMBER_COLOR := Color(0.95, 0.72, 0.2, 1.0)
+const NEED_URGENT_COLOR := Color(0.92, 0.42, 0.38, 1.0)
+const NEED_ORDER: Array[Need] = [Need.MOOD, Need.FOOD, Need.TOILET, Need.FUN]
+const NEED_NODE_NAMES := {
+	Need.MOOD: ["MoodNeed", "MoodLabel", "MoodBar"],
+	Need.FOOD: ["FoodNeed", "FoodLabel", "FoodBar"],
+	Need.TOILET: ["ToiletNeed", "ToiletLabel", "ToiletBar"],
+	Need.FUN: ["FunNeed", "FunLabel", "FunBar"],
+}
 
 var sim: PassengerSim
 var views: PassengerViews
@@ -50,7 +70,11 @@ var _trip := Label.new()
 var _bags := Label.new()
 var _stage := Label.new()
 var _flight := Label.new()
-var _status := Label.new()
+var _needs_grid := GridContainer.new()
+var _need_cells: Dictionary = {}
+var _need_labels: Dictionary = {}
+var _need_bars: Dictionary = {}
+var _need_fills: Dictionary = {}
 var _now := Label.new()
 var _heading := Label.new()
 var _rows: Array[Button] = []
@@ -90,10 +114,13 @@ func _init() -> void:
 	column.add_child(_name)
 	_trip.name = "PassengerTrip"
 	_bags.name = "PassengerBags"
-	for label in [_vip, _trip, _bags, _stage, _flight, _status, _now]:
+	for label in [_vip, _trip, _bags, _stage, _flight]:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		column.add_child(label)
+	_init_needs_grid(column)
+	_now.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_now.theme_type_variation = &"HudProblemText"
+	column.add_child(_now)
 	_heading.text = tr("Thoughts")
 	_heading.theme_type_variation = &"HudSmall"
 	column.add_child(_heading)
@@ -110,6 +137,62 @@ func _init() -> void:
 	_marked.theme_type_variation = &"HudHint"
 	_marked.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(_marked)
+
+
+func _init_needs_grid(column: Control) -> void:
+	_needs_grid.name = "NeedsGrid"
+	_needs_grid.columns = 2
+	_needs_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_needs_grid.add_theme_constant_override("h_separation", 10)
+	_needs_grid.add_theme_constant_override("v_separation", 4)
+	column.add_child(_needs_grid)
+	var track_style := _make_need_style(NEED_TRACK_COLOR)
+	for need in NEED_ORDER:
+		var names: Array = NEED_NODE_NAMES[need]
+		var cell := VBoxContainer.new()
+		cell.name = names[0]
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.mouse_filter = Control.MOUSE_FILTER_PASS
+		cell.add_theme_constant_override("separation", 1)
+		var lbl := Label.new()
+		lbl.name = names[1]
+		lbl.theme_type_variation = &"HudSmall"
+		lbl.add_theme_font_size_override("font_size", HudLayout.CAPTION)
+		lbl.text = _need_label_text(need)
+		cell.add_child(lbl)
+		var bar := ProgressBar.new()
+		bar.name = names[2]
+		bar.show_percentage = false
+		bar.min_value = 0.0
+		bar.max_value = 1.0
+		bar.step = 0.01
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.custom_minimum_size = Vector2(0.0, NEED_BAR_HEIGHT)
+		bar.mouse_filter = Control.MOUSE_FILTER_PASS
+		var fill := _make_need_style(NEED_GOOD_COLOR)
+		bar.add_theme_stylebox_override("background", track_style)
+		bar.add_theme_stylebox_override("fill", fill)
+		cell.add_child(bar)
+		_needs_grid.add_child(cell)
+		_need_cells[need] = cell
+		_need_labels[need] = lbl
+		_need_bars[need] = bar
+		_need_fills[need] = fill
+
+
+static func _make_need_style(color: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_width_left = NEED_BAR_BORDER
+	style.border_width_top = NEED_BAR_BORDER
+	style.border_width_right = NEED_BAR_BORDER
+	style.border_width_bottom = NEED_BAR_BORDER
+	style.border_color = NEED_INK
+	style.corner_radius_top_left = NEED_BAR_RADIUS
+	style.corner_radius_top_right = NEED_BAR_RADIUS
+	style.corner_radius_bottom_right = NEED_BAR_RADIUS
+	style.corner_radius_bottom_left = NEED_BAR_RADIUS
+	return style
 
 
 func _ready() -> void:
@@ -135,6 +218,8 @@ func _notification(what: int) -> void:
 
 func _retranslate() -> void:
 	_name.tooltip_text = tr("Follow this passenger")
+	for need in NEED_ORDER:
+		(_need_labels[need] as Label).text = _need_label_text(need)
 	for row in _rows:
 		row.tooltip_text = tr("Show where this happened")
 	refresh()
@@ -223,9 +308,7 @@ func refresh() -> void:
 	_bags.text = PassengerBags.line(p, baggage)
 	_stage.text = PassengerHud.stage_text(sim, p)
 	_flight.text = _flight_line(p)
-	_status.text = tr("Mood {mood}   Hunger {hunger}   Toilet {toilet}   Boredom {boredom}").format(
-		{"mood": p.mood, "hunger": p.hunger, "toilet": p.toilet_need, "boredom": p.boredom}
-	)
+	_refresh_needs(p)
 	_now.text = now_line(sim, p)
 	_now.visible = _now.text != ""
 	var entries := PassengerThoughts.entries(p)
@@ -332,8 +415,112 @@ func bags_text() -> String:
 	return _bags.text
 
 
-func status_text() -> String:
-	return _status.text
+func needs_grid() -> GridContainer:
+	return _needs_grid
+
+
+func need_cell(need: Need) -> Control:
+	return _need_cells[need] as Control
+
+
+func need_label(need: Need) -> Label:
+	return _need_labels[need] as Label
+
+
+func need_bar(need: Need) -> ProgressBar:
+	return _need_bars[need] as ProgressBar
+
+
+func need_fill_color(need: Need) -> Color:
+	return (_need_fills[need] as StyleBoxFlat).bg_color
+
+
+## Normalized 0..1 satisfaction value for `need`: 1.0 = happy/satisfied, 0.0 = urgent.
+static func need_fill(need: Need, p: Passenger) -> float:
+	match need:
+		Need.MOOD:
+			return clampf(float(p.mood) / 100.0, 0.0, 1.0)
+		Need.FOOD:
+			return clampf(1.0 - float(p.hunger) / 100.0, 0.0, 1.0)
+		Need.TOILET:
+			return clampf(1.0 - float(p.toilet_need) / 100.0, 0.0, 1.0)
+		Need.FUN:
+			return clampf(1.0 - float(p.boredom) / 100.0, 0.0, 1.0)
+	return 0.0
+
+
+static func need_color(fill: float) -> Color:
+	if fill >= NEED_GOOD_MIN:
+		return NEED_GOOD_COLOR
+	if fill >= NEED_AMBER_MIN:
+		return NEED_AMBER_COLOR
+	return NEED_URGENT_COLOR
+
+
+func _is_need_visible(need: Need) -> bool:
+	if need == Need.FOOD:
+		return sim != null and sim.cafes != null and sim.cafes.hunger_enabled
+	return true
+
+
+func _need_label_text(need: Need) -> String:
+	match need:
+		Need.MOOD:
+			return tr("Mood")
+		Need.FOOD:
+			return tr("Food")
+		Need.TOILET:
+			return tr("Toilet")
+		Need.FUN:
+			return tr("Fun")
+	return ""
+
+
+func _need_tooltip(need: Need, p: Passenger, fill: float) -> String:
+	var tip := ""
+	match need:
+		Need.MOOD:
+			tip = tr("Mood: {mood}%").format({"mood": clampi(p.mood, 0, 100)})
+		Need.FOOD:
+			tip = (
+				tr("Food: satisfied")
+				if fill >= NEED_GOOD_MIN
+				else (tr("Food: getting hungry") if fill >= NEED_AMBER_MIN else tr("Food: hungry"))
+			)
+		Need.TOILET:
+			tip = (
+				tr("Toilet: fine")
+				if fill >= NEED_GOOD_MIN
+				else (
+					tr("Toilet: getting full") if fill >= NEED_AMBER_MIN else tr("Toilet: urgent")
+				)
+			)
+		Need.FUN:
+			tip = (
+				tr("Fun: entertained")
+				if fill >= NEED_GOOD_MIN
+				else (tr("Fun: getting bored") if fill >= NEED_AMBER_MIN else tr("Fun: bored"))
+			)
+	return tip
+
+
+func _refresh_needs(p: Passenger) -> void:
+	for need in NEED_ORDER:
+		var cell := _need_cells[need] as Control
+		var shown := _is_need_visible(need)
+		cell.visible = shown
+		if not shown:
+			continue
+		var lbl := _need_labels[need] as Label
+		lbl.text = _need_label_text(need)
+		var fill := need_fill(need, p)
+		var bar := _need_bars[need] as ProgressBar
+		bar.value = fill
+		var style := _need_fills[need] as StyleBoxFlat
+		style.bg_color = need_color(fill)
+		var tip := _need_tooltip(need, p, fill)
+		bar.tooltip_text = tip
+		cell.tooltip_text = tip
 
 
 func flight_text() -> String:
