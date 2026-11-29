@@ -20,6 +20,8 @@ const NONE := &""
 ## The shop room types a passenger can wish for, in the order the weights
 ## give them. Every one relieves boredom (RoomType.relieves_boredom).
 const CANDIDATES: Array[StringName] = [&"kiosk", &"pharmacy", &"duty_free", &"fashion"]
+## Demo builds cap playable unlocks at Tier 2, where only the kiosk exists.
+const DEMO_CANDIDATES: Array[StringName] = [&"kiosk"]
 ## Weights out of WEIGHT_TOTAL per arrival type (ArrivalTypes.Type order):
 ## no wish first, then CANDIDATES in order. Tuning values: rushed passengers
 ## lean to the kiosk and the pharmacy, relaxed ones to duty free and fashion,
@@ -34,18 +36,24 @@ const WEIGHT_TOTAL := 200
 const SALT := 0x5A0C3E11
 
 
+## Active wish candidates for the current game scope.
+static func candidates() -> Array[StringName]:
+	return DEMO_CANDIDATES if DemoMode.is_demo() else CANDIDATES
+
+
 ## The wish of a passenger of arrival type `type` with id `passenger_id`: one
-## of CANDIDATES, or NONE.
+## of candidates(), or NONE.
 static func pick(type: ArrivalTypes.Type, passenger_id: int) -> StringName:
 	var roll := roll_of(passenger_id)
 	var weights: Array = WEIGHTS[type]
 	roll -= int(weights[0])
 	if roll < 0:
 		return NONE
-	for i in CANDIDATES.size():
+	var active := candidates()
+	for i in active.size():
 		roll -= int(weights[i + 1])
 		if roll < 0:
-			return CANDIDATES[i]
+			return active[i]
 	return NONE
 
 

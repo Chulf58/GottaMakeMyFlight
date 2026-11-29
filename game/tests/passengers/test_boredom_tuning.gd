@@ -17,12 +17,13 @@ extends GdUnitTestSuite
 ## BoredomSim.BORED_AT on the tick boarding opens.
 
 const SEEDS: Array[int] = [11, 22, 33, 55]
-## The band in whole percent of early arrivals bored at boarding: 26% to 33%.
-## Start 0-30, +1 a waiting second, bored from 50 gives 29% (29 of 99) on
-## these seeds, every one relaxed; bored from 40 gives 35%, from 60 25% and
-## from 70 16%. Relaxed early arrivals wait 4 to 83 seconds before boarding.
+## The band in whole percent of early arrivals bored at boarding: 26% to 42%,
+## updated from 26-33% for decision
+## cafe-kiosk-usage-fix-airside-browse-reach-hunger-boredom-and-demo-wishes
+## (36f583d1: START_MIN/MAX 14..36 -> 20..44). Relaxed early arrivals wait 4
+## to 83 seconds before boarding.
 const SHARE_MIN := 26
-const SHARE_MAX := 33
+const SHARE_MAX := 42
 ## As FlightTimetable issues an occurrence well before its first state, the
 ## earliest relaxed arrival (RELAXED_LEAD_TICKS before departure, 1340 ticks
 ## before the first state) is still ahead of the clock.
