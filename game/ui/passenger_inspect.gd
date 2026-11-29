@@ -2,7 +2,8 @@ class_name PassengerInspect
 extends PanelContainer
 ## The inspect card of the followed passenger (HUD 4/7, decision passenger-
 ## inspect-thoughts-recorded-at-sim-outcomes-saved-pin-marks-where), docked
-## bottom-right via BottomDocks. Live status (stage, flight, mood, hunger,
+## bottom-left via BottomDocks (decision inspect-card-docked-bottom-left-
+## amending-8f51e09c). Live status (stage, flight, mood, hunger,
 ## toilet need, boredom, and on their own line whether it runs late and what
 ## holds it up right now, both when both hold) is kept apart from its thoughts
 ## (PassengerThoughts), newest first, one button each, coral for a bad thought
@@ -40,6 +41,8 @@ var built_card := BuiltItemCard.new()
 ## Move and Delete under the item card (BuiltItemActions).
 var actions := BuiltItemActions.new()
 
+var _scroll := ScrollContainer.new()
+var _root := VBoxContainer.new()
 var _passenger_rows := VBoxContainer.new()
 var _name := Button.new()
 var _vip := Label.new()
@@ -55,22 +58,29 @@ var _marked := Label.new()
 ## The passenger the pin belongs to, 0 for none.
 var _marked_id := 0
 var _marked_text := ""
+var _fitting := false
 
 
 func _init() -> void:
 	name = "PassengerInspect"
 	visible = false
 	theme = BuildMenu.HUD_THEME
-	# Docks bottom-right; AlertStack stops GROUP_GAP above visible RIGHT_FLOOR_GROUP cards.
-	add_to_group(BottomDocks.RIGHT_FLOOR_GROUP)
-	var root := VBoxContainer.new()
-	add_child(root)
-	root.add_child(built_card)
+	# Docks bottom-left; LeftColumn cards stop GAP above visible LEFT_FLOOR_GROUP cards.
+	add_to_group(BottomDocks.LEFT_FLOOR_GROUP)
+	_scroll.name = "InspectScroll"
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_child(_scroll)
+	_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_root.minimum_size_changed.connect(_on_root_min_size_changed)
+	_scroll.add_child(_root)
+	_root.add_child(built_card)
 	actions.card = built_card
-	root.add_child(actions)
+	_root.add_child(actions)
 	var column := _passenger_rows
 	column.add_theme_constant_override("separation", 2)
-	root.add_child(column)
+	_root.add_child(column)
 	_name.name = "PassengerName"
 	_name.focus_mode = Control.FOCUS_NONE
 	_name.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -92,6 +102,7 @@ func _init() -> void:
 		row.name = "Thought%d" % i
 		row.focus_mode = Control.FOCUS_NONE
 		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		row.tooltip_text = tr("Show where this happened")
 		row.pressed.connect(press_thought.bind(i))
 		column.add_child(row)
@@ -133,35 +144,61 @@ func _on_staff_toggled(_open: bool) -> void:
 	fit()
 
 
-## Bottom-right, clear of CategoryBar, BuildTray, and DebugCorner/DebugPanel,
-## growing upward via BottomDocks' right-floor coordinator.
+func _on_root_min_size_changed() -> void:
+	if visible and not _fitting:
+		fit()
+
+
+## Bottom-left, clear of CategoryBar, BuildTray, StaffCard, and LeftColumn,
+## growing upward via BottomDocks' left-inspect coordinator and scrolling cleanly
+## below LeftColumn when constrained.
 func fit() -> void:
-	if not is_inside_tree():
+	if _fitting or not is_inside_tree():
 		return
 	var viewport := get_viewport()
 	if viewport == null:
 		return
+	_fitting = true
 	var layer := viewport.get_visible_rect().size
 	var menu := get_node_or_null("../../BuildMenu") as BuildMenu
 	var has_menu := is_instance_valid(menu) and menu.is_node_ready()
 	var bar_w := 0.0 if not has_menu else menu.bar().get_combined_minimum_size().x
 	var tray_open := has_menu and menu.is_tray_open()
 	var stack_top := menu.stack_top() if has_menu else float(BuildMenu.MARGIN + BuildMenu.BAR_H)
-	var width := float(HudLayout.RAIL_W)
-	var bottom := BottomDocks.right_floor_bottom(
+	var width := float(HudLayout.LIST_W)
+	var bottom := BottomDocks.left_inspect_bottom(
 		get_tree(), layer, width, bar_w, tray_open, stack_top, self
 	)
+	var prev_bottom := offset_bottom
 	custom_minimum_size = Vector2(width, 0.0)
-	anchor_left = 1.0
-	anchor_right = 1.0
+	anchor_left = 0.0
+	anchor_right = 0.0
 	anchor_top = 1.0
 	anchor_bottom = 1.0
-	offset_right = -float(HudLayout.MARGIN)
-	offset_left = -float(HudLayout.MARGIN) - width
-	offset_top = -bottom
-	offset_bottom = -bottom
-	grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	grow_horizontal = Control.GROW_DIRECTION_END
 	grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var scroll_changed := _sync_scroll(layer.y - bottom)
+	if scroll_changed or not is_equal_approx(prev_bottom, -bottom):
+		reset_size()
+	var card_h := get_combined_minimum_size().y
+	offset_left = float(HudLayout.MARGIN)
+	offset_right = float(HudLayout.MARGIN) + width
+	offset_bottom = -bottom
+	offset_top = -bottom - card_h
+	_fitting = false
+
+
+func _sync_scroll(floor_y: float) -> bool:
+	var ceiling := LeftColumn.min_bottom(get_tree())
+	var max_h := maxf(0.0, floor_y - ceiling)
+	var panel_style := get_theme_stylebox("panel")
+	var chrome_y := panel_style.get_minimum_size().y if panel_style != null else 0.0
+	var content_h := _root.get_combined_minimum_size().y
+	var wanted := minf(content_h, maxf(0.0, max_h - chrome_y))
+	if is_equal_approx(_scroll.custom_minimum_size.y, wanted):
+		return false
+	_scroll.custom_minimum_size.y = wanted
+	return true
 
 
 ## Shows the selected passenger, or the selected built item (BuiltItemCard), or
@@ -176,9 +213,8 @@ func refresh() -> void:
 	actions.refresh()
 	_passenger_rows.visible = p != null
 	visible = p != null or built_card.visible
-	fit()
-	reset_size()
 	if p == null:
+		fit()
 		return
 	_name.text = PassengerNames.name_of(p.id)
 	_vip.text = _vip_line(p)
@@ -206,6 +242,7 @@ func refresh() -> void:
 		row.theme_type_variation = &"HudButtonGreen" if entry["positive"] else &"HudButtonCoral"
 	_marked.text = _marked_text
 	_marked.visible = _marked_text != ""
+	fit()
 
 
 ## A click on the `index`th thought, newest first: glides the camera to the
