@@ -421,3 +421,34 @@ func test_in_the_corridor_only_the_hard_case_turns_to_the_front() -> void:
 func test_arm_strap_pose_hangs_down_not_raised_across_chest() -> void:
 	assert_float(CarryArmPose.STRAP_HAND_UP_DEGREES).is_less(-45.0)
 	assert_float(CarryArmPose.STRAP_UPPER_DEGREES).is_less(15.0)
+
+
+func test_checked_passengers_never_draw_double_roller_while_unchecked_keep_rollers() -> void:
+	var pw := PassengerTestWorld.reference_world(41)
+	BagRoomKit.connect_reference_desk2(pw.grid)
+	var checked_one_rollers := 0
+	var unchecked_one_rollers := 0
+	var checked_count := 0
+	var unchecked_count := 0
+	for id in range(1, 501):
+		var p := _passenger(id)
+		p.carry_on = 1
+		var checks := Bag.passenger_checks_bag(id)
+		var kind1 := SecurityLooks.bag_kind_for(pw.sim, p, 0)
+		if checks:
+			checked_count += 1
+			if kind1 == SecurityLooks.Kind.ROLLER:
+				checked_one_rollers += 1
+			assert_int(kind1).is_not_equal(SecurityLooks.Kind.ROLLER)
+		else:
+			unchecked_count += 1
+			if kind1 == SecurityLooks.Kind.ROLLER:
+				unchecked_one_rollers += 1
+		p.carry_on = 2
+		assert_int(SecurityLooks.bag_kind_for(pw.sim, p, 0)).is_not_equal(SecurityLooks.Kind.ROLLER)
+		assert_int(SecurityLooks.bag_kind_for(pw.sim, p, 1)).is_not_equal(SecurityLooks.Kind.ROLLER)
+	assert_int(checked_one_rollers).is_equal(0)
+	assert_int(checked_count).is_between(250, 350)
+	assert_int(unchecked_count).is_between(150, 250)
+	assert_int(unchecked_one_rollers).is_greater(25)
+	pw.free_all()

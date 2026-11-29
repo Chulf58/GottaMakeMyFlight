@@ -134,8 +134,15 @@ func test_the_bag_line_for_every_checked_bag_state() -> void:
 func test_a_passenger_without_a_bag_is_still_to_drop_one_off_or_has_none() -> void:
 	var baggage := BaggageSim.new()
 	var before_desk := _passenger(Passenger.Stage.CHECKIN_QUEUE)
+	assert_bool(Bag.passenger_checks_bag(before_desk.id)).is_true()
 	assert_str(PassengerBags.line(before_desk, baggage)).is_equal(
 		"1 carry-on bag and a checked bag still to drop off"
+	)
+	var non_checking := _passenger(Passenger.Stage.CHECKIN_QUEUE)
+	non_checking.id = 1
+	assert_bool(Bag.passenger_checks_bag(non_checking.id)).is_false()
+	assert_str(PassengerBags.line(non_checking, baggage)).is_equal(
+		"1 carry-on bag and no checked bag"
 	)
 	var after_desk := _passenger(Passenger.Stage.SECURITY_QUEUE)
 	assert_str(PassengerBags.line(after_desk, baggage)).is_equal(

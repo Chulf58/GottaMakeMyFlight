@@ -517,6 +517,7 @@ func has_pending_checkins(flight_id: String) -> bool:
 			and not p.is_done()
 			and p.flight_id == flight_id
 			and StageKinds.leg(p.stage) == StageKinds.Leg.CHECKIN
+			and Bag.passenger_checks_bag(p.id)
 		):
 			return true
 	return false

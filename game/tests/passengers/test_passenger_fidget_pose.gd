@@ -1130,14 +1130,22 @@ func test_arm_freedom_uses_bag_kind_for_and_locks_checked_suitcase_hand() -> voi
 	bags.bind(world.clock, world.flights, world.grid, world.sim)
 	var views := _track_views(world)
 
-	var zero_id := world.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+	var zero_id := 0
+	for _try in 20:
+		var cand := world.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+		if Bag.passenger_checks_bag(cand):
+			zero_id = cand
+			break
+	assert_int(zero_id).is_greater(0)
 	var p0 := world.passenger(zero_id)
 	p0.carry_on = 0
 
 	var shoulder_id := 0
 	var coerced_id := 0
-	for _try in 80:
+	for _try in 120:
 		var cand := world.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+		if not Bag.passenger_checks_bag(cand):
+			continue
 		var pc := world.passenger(cand)
 		if shoulder_id == 0:
 			pc.carry_on = 1

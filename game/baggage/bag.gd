@@ -31,6 +31,9 @@ const SUITCASE_COLORS: Array[Color] = [
 	Color8(125, 61, 122),
 ]
 const SUITCASE_COLOR_NAMES: Array[String] = ["crimson", "navy", "teal", "mustard", "sage", "plum"]
+const CHECKED_BAG_SHARE_PERCENT := 60
+const ROLLER_SWATCH_COL := 4
+const ROLLER_SWATCH_ROW := 7
 
 static var _suitcase_materials := {}
 
@@ -83,6 +86,15 @@ static func color_for_passenger(passenger_id: int) -> int:
 	return posmod((h >> 16) ^ h, SUITCASE_COLORS.size())
 
 
+## Deterministic ~60% checked-bag predicate, uncorrelated with color_for_passenger().
+static func passenger_checks_bag(passenger_id: int) -> bool:
+	var x := (passenger_id + 1013904223) & 0xFFFFFFFF
+	x = (((x >> 16) ^ x) * 0x27D4EB2D) & 0xFFFFFFFF
+	x = (((x >> 15) ^ x) * 0x165667B1) & 0xFFFFFFFF
+	x = ((x >> 16) ^ x) & 0xFFFFFFFF
+	return posmod(x, 100) < CHECKED_BAG_SHARE_PERCENT
+
+
 static func suitcase_color(index: int) -> Color:
 	return SUITCASE_COLORS[posmod(index, SUITCASE_COLORS.size())]
 
@@ -105,7 +117,32 @@ static func paint_suitcase(node: Node3D, color_index: int) -> void:
 		mesh_instance.set_surface_override_material(0, mat)
 
 
-static func suitcase_material(mesh_instance: MeshInstance3D, color_index: int) -> Material:
+## Paints carry_roller.glb's shell swatch (col 4, row 7 on TP_Atlas_1A_D) in the
+## passenger's checked-bag color while keeping its dark trim, wheels, and metal rods.
+static func paint_roller_suitcase(node: Node3D, color_index: int) -> void:
+	if node == null:
+		return
+	var mesh_instance: MeshInstance3D = (
+		(
+			node as MeshInstance3D
+			if node is MeshInstance3D
+			else node.find_child("CarryRoller_Body", true, false)
+		)
+		as MeshInstance3D
+	)
+	if mesh_instance == null:
+		return
+	var mat := suitcase_material(mesh_instance, color_index, ROLLER_SWATCH_COL, ROLLER_SWATCH_ROW)
+	if mat != null:
+		mesh_instance.set_surface_override_material(0, mat)
+
+
+static func suitcase_material(
+	mesh_instance: MeshInstance3D,
+	color_index: int,
+	swatch_col := 31,
+	swatch_row := 0,
+) -> Material:
 	var idx := posmod(color_index, SUITCASE_COLORS.size())
 	var base: Material = null
 	if mesh_instance.has_meta(&"_base_bag_mat"):
@@ -117,7 +154,7 @@ static func suitcase_material(mesh_instance: MeshInstance3D, color_index: int) -
 		mesh_instance.set_meta(&"_base_bag_mat", base)
 	if not (base is ShaderMaterial):
 		return base
-	var key := "%s:%d" % [str(base.get_rid()), idx]
+	var key := "%s:%d:%d:%d" % [str(base.get_rid()), idx, swatch_col, swatch_row]
 	if _suitcase_materials.has(key):
 		return _suitcase_materials[key]
 	var shader_base := base as ShaderMaterial
@@ -132,7 +169,10 @@ static func suitcase_material(mesh_instance: MeshInstance3D, color_index: int) -
 				atlas.convert(Image.FORMAT_RGBA8)
 			var cell_w := maxi(1, int(atlas.get_width() / 32.0))
 			var cell_h := maxi(1, int(atlas.get_height() / 16.0))
-			atlas.fill_rect(Rect2i(31 * cell_w, 0, cell_w, cell_h), SUITCASE_COLORS[idx])
+			atlas.fill_rect(
+				Rect2i(swatch_col * cell_w, swatch_row * cell_h, cell_w, cell_h),
+				SUITCASE_COLORS[idx]
+			)
 			atlas.generate_mipmaps()
 			made.set_shader_parameter("albedo_texture", ImageTexture.create_from_image(atlas))
 	_suitcase_materials[key] = made

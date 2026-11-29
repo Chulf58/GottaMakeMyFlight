@@ -23,10 +23,16 @@ func after() -> void:
 
 func _bag_swatch_color(node: Node3D) -> Color:
 	var mesh_instance: MeshInstance3D = null
+	var is_roller := false
 	if node is MeshInstance3D:
 		mesh_instance = node as MeshInstance3D
+		is_roller = mesh_instance.name == "CarryRoller_Body"
 	else:
-		mesh_instance = node.find_child("BaggageBag_Body", true, false) as MeshInstance3D
+		mesh_instance = node.find_child("CarryRoller_Body", true, false) as MeshInstance3D
+		if mesh_instance != null:
+			is_roller = true
+		else:
+			mesh_instance = node.find_child("BaggageBag_Body", true, false) as MeshInstance3D
 	assert_object(mesh_instance).is_not_null()
 	var mat := mesh_instance.get_active_material(0) as ShaderMaterial
 	assert_object(mat).is_not_null()
@@ -35,7 +41,18 @@ func _bag_swatch_color(node: Node3D) -> Color:
 	var img: Image = tex.get_image()
 	assert_object(img).is_not_null()
 	var cell_w := maxi(1, int(img.get_width() / 32.0))
-	return img.get_pixel(31 * cell_w + 1, 1)
+	var cell_h := maxi(1, int(img.get_height() / 16.0))
+	var col := Bag.ROLLER_SWATCH_COL if is_roller else 31
+	var row := Bag.ROLLER_SWATCH_ROW if is_roller else 0
+	return img.get_pixel(col * cell_w + 1, row * cell_h + 1)
+
+
+func _spawn_with_check(sim: PassengerSim, flight: String, checks: bool) -> int:
+	for _try in 40:
+		if Bag.passenger_checks_bag(sim._next_id) == checks:
+			return sim.spawn_now(flight, 0)
+		sim._next_id += 1
+	return 0
 
 
 func test_passenger_checked_suitcase_color_handoff_to_belt_and_views() -> void:
@@ -43,7 +60,7 @@ func test_passenger_checked_suitcase_color_handoff_to_belt_and_views() -> void:
 	BagRoomKit.connect_reference_desk2(pw.grid)
 	var bags: BaggageSim = auto_free(BaggageSim.new())
 	bags.bind(pw.clock, pw.flights, pw.grid, pw.sim)
-	var pviews := PassengerTestWorld.views()
+	var pviews := auto_free(PassengerTestWorld.views()) as PassengerViews
 	pviews.clock = pw.clock
 	pviews.sim = pw.sim
 	add_child(pviews)
@@ -54,18 +71,28 @@ func test_passenger_checked_suitcase_color_handoff_to_belt_and_views() -> void:
 
 	var seen_colors := {}
 	var checked_colors := {}
+	var checking_pids: Array[int] = []
+	var non_checking_pids: Array[int] = []
 	var pids: Array[int] = []
 	for i in 12:
-		pids.append(pw.sim.spawn_now(PassengerTestWorld.FLIGHT, 0))
+		var pid := pw.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+		pids.append(pid)
+		if Bag.passenger_checks_bag(pid):
+			checking_pids.append(pid)
+		else:
+			non_checking_pids.append(pid)
+	assert_int(checking_pids.size()).is_between(4, 10)
+	assert_int(non_checking_pids.size()).is_between(2, 8)
 	pw.step()
 
-	for pid in pids:
+	for pid in checking_pids:
 		var p := pw.passenger(pid)
 		assert_object(p).is_not_null()
 		seen_colors[p.checked_bag_color] = true
 		var p_bag: Node3D = pviews.checked_bag_node_for(pid)
 		assert_object(p_bag).is_not_null()
 		assert_bool(p_bag.visible).is_true()
+		assert_object(p_bag.find_child("CarryRoller_Body", true, false)).is_not_null()
 		(
 			assert_bool(
 				_bag_swatch_color(p_bag).is_equal_approx(Bag.suitcase_color(p.checked_bag_color))
@@ -73,13 +100,16 @@ func test_passenger_checked_suitcase_color_handoff_to_belt_and_views() -> void:
 			. is_true()
 		)
 		checked_colors[pid] = p.checked_bag_color
+	for pid in non_checking_pids:
+		assert_object(pviews.checked_bag_node_for(pid)).is_null()
 	assert_int(seen_colors.size()).is_greater(1)
 
 	var handed_off := {}
 	var belt_views_verified := {}
-	for _step in 500:
+	for _step in 650:
 		pw.step()
 		for bag in bags.bags():
+			assert_bool(Bag.passenger_checks_bag(bag.passenger)).is_true()
 			if not handed_off.has(bag.passenger):
 				handed_off[bag.passenger] = bag
 				var expected_color: int = checked_colors[bag.passenger]
@@ -96,11 +126,10 @@ func test_passenger_checked_suitcase_color_handoff_to_belt_and_views() -> void:
 						. is_true()
 					)
 					belt_views_verified[bag.id] = true
-		if belt_views_verified.size() >= 3 and handed_off.size() >= 6:
+		if belt_views_verified.size() >= 3 and handed_off.size() >= checking_pids.size() - 1:
 			break
-	assert_int(handed_off.size()).is_greater_equal(6)
+	assert_int(handed_off.size()).is_greater_equal(4)
 	assert_int(belt_views_verified.size()).is_greater_equal(2)
-	pviews.free()
 	pw.free_all()
 
 
@@ -126,25 +155,29 @@ func test_missed_unchecked_passenger_keeps_suitcase_until_retired() -> void:
 	assert_int(desk_id).is_greater(0)
 
 	var pw := PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(20, 30), 3)
-	var pviews := PassengerTestWorld.views()
+	var pviews := auto_free(PassengerTestWorld.views()) as PassengerViews
 	pviews.clock = pw.clock
 	pviews.sim = pw.sim
 	add_child(pviews)
 
-	var pid := pw.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+	var no_pid := _spawn_with_check(pw.sim, PassengerTestWorld.FLIGHT, false)
+	var pid := _spawn_with_check(pw.sim, PassengerTestWorld.FLIGHT, true)
+	assert_int(no_pid).is_greater(0)
+	assert_int(pid).is_greater(0)
 	pw.step()
+	assert_object(pviews.checked_bag_node_for(no_pid)).is_null()
 	assert_object(pviews.checked_bag_node_for(pid)).is_not_null()
 	pw.run_to(35)
 	var p := pw.passenger(pid)
 	assert_object(p).is_not_null()
 	assert_int(p.stage).is_equal(Passenger.Stage.MISSED)
 	assert_object(pviews.checked_bag_node_for(pid)).is_not_null()
+	assert_object(pviews.checked_bag_node_for(no_pid)).is_null()
 	pw.run_to(30 + PassengerViews.MISSED_LINGER_TICKS + 2)
 	assert_object(pw.passenger(pid)).is_null()
 	assert_object(pviews.checked_bag_node_for(pid)).is_null()
 	var bags_view := pviews.get("_checked_bags") as CheckedSuitcaseViews
 	assert_int(bags_view.active_count()).is_equal(0)
-	pviews.free()
 	pw.free_all()
 
 
@@ -453,12 +486,13 @@ func test_boundary_straddling_cart_is_rejected_by_both_room_rules_and_sim() -> v
 
 func test_checked_suitcase_views_no_room_already_checked_and_pool_reuse() -> void:
 	var pw := PassengerTestWorld.reference_world(9)
-	var pviews := PassengerTestWorld.views()
+	var pviews := auto_free(PassengerTestWorld.views()) as PassengerViews
 	pviews.clock = pw.clock
 	pviews.sim = pw.sim
 	add_child(pviews)
 
-	var p1 := pw.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+	var p1 := _spawn_with_check(pw.sim, PassengerTestWorld.FLIGHT, true)
+	assert_int(p1).is_greater(0)
 	pw.step()
 	assert_object(pviews.checked_bag_node_for(p1)).is_null()
 
@@ -478,7 +512,8 @@ func test_checked_suitcase_views_no_room_already_checked_and_pool_reuse() -> voi
 	assert_object(pviews.checked_bag_node_for(p1)).is_null()
 	assert_bool(node_a.visible).is_false()
 
-	var p2 := pw.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+	var p2 := _spawn_with_check(pw.sim, PassengerTestWorld.FLIGHT, true)
+	assert_int(p2).is_greater(0)
 	pw.step()
 	var node_b := pviews.checked_bag_node_for(p2)
 	assert_object(node_b).is_same(node_a)
@@ -491,7 +526,6 @@ func test_checked_suitcase_views_no_room_already_checked_and_pool_reuse() -> voi
 		)
 		. is_true()
 	)
-	pviews.free()
 	pw.free_all()
 
 
@@ -529,18 +563,19 @@ func test_suitcase_material_regenerates_lower_mipmap_levels() -> void:
 
 
 ## _prev[id] advances to _cur[id] every tick so paused rendering (alpha = 0)
-## holds the suitcase beside the passenger instead of snapping to curb spawn.
+## holds the pulled checked roller behind the passenger instead of snapping to curb spawn.
 func test_checked_suitcase_prev_advances_across_ticks_so_pause_does_not_glitch() -> void:
 	var pw := PassengerTestWorld.reference_world(11)
 	BagRoomKit.connect_reference_desk2(pw.grid)
 	var bags: BaggageSim = auto_free(BaggageSim.new())
 	bags.bind(pw.clock, pw.flights, pw.grid, pw.sim)
-	var pviews := PassengerTestWorld.views()
+	var pviews := auto_free(PassengerTestWorld.views()) as PassengerViews
 	pviews.clock = pw.clock
 	pviews.sim = pw.sim
 	add_child(pviews)
 
-	var pid := pw.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+	var pid := _spawn_with_check(pw.sim, PassengerTestWorld.FLIGHT, true)
+	assert_int(pid).is_greater(0)
 	pw.step()
 	pviews.draw()
 	await get_tree().process_frame
@@ -571,26 +606,27 @@ func test_checked_suitcase_prev_advances_across_ticks_so_pause_does_not_glitch()
 	bags_view.draw(bodies, turns, 0.0, pw.sim, props, float(pw.clock.tick))
 	var ch := int((props._held.get(pid, {}) as Dictionary).get("checked_hand", -1))
 	assert_int(ch).is_greater_equal(0)
-	var delta_xz := Vector2(
-		bag_node.global_position.x - pnode.global_position.x,
-		bag_node.global_position.z - pnode.global_position.z
+	var axle := bag_node.global_transform * CarryOnProps.ROLLER_AXLE
+	assert_float(absf(axle.y - (pnode.global_position.y + CarryOnProps.ROLLER_AXLE.y))).is_less(
+		0.015
 	)
-	assert_float(delta_xz.length()).is_less(0.65)
-	assert_float(bag_node.global_position.distance_to(props.grip_of(pnode, ch))).is_less(0.38)
+	var top := bag_node.find_child("Pull_Top", true, false) as Node3D
+	assert_object(top).is_not_null()
+	var bar := top.global_transform * Vector3(0.0, 0.0, CarryOnProps.ROLLER_GRIP_PAST_TOP_M)
+	assert_float(bar.distance_to(props.grip_of(pnode, ch))).is_less_equal(0.03)
 	assert_float(bag_node.global_position.distance_to(spawn_bag)).is_greater(1.5)
-	pviews.free()
 	pw.free_all()
 
 
-## Checked suitcases assign one dedicated hand cleanly without overlapping
-## carry-ons (2-bag checked passengers always keep a backpack), smoothly hand off
-## onto the check-in desk belt during CHECKIN, and release into TO_SECURITY.
+## Checked rollers assign one dedicated hand cleanly without overlapping
+## carry-ons (no double-roller even on 1-bag guests), smoothly retract/lift onto
+## the check-in desk belt during CHECKIN, and release into TO_SECURITY.
 func test_checked_suitcase_held_in_free_hand_without_overlap_and_handed_to_desk() -> void:
 	var pw := PassengerTestWorld.reference_world(19)
 	BagRoomKit.connect_reference_desk2(pw.grid)
 	var bags: BaggageSim = auto_free(BaggageSim.new())
 	bags.bind(pw.clock, pw.flights, pw.grid, pw.sim)
-	var pviews := PassengerTestWorld.views()
+	var pviews := auto_free(PassengerTestWorld.views()) as PassengerViews
 	pviews.clock = pw.clock
 	pviews.sim = pw.sim
 	add_child(pviews)
@@ -598,7 +634,8 @@ func test_checked_suitcase_held_in_free_hand_without_overlap_and_handed_to_desk(
 
 	var pids: Array[int] = []
 	for i in 12:
-		var id := pw.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+		var id := _spawn_with_check(pw.sim, PassengerTestWorld.FLIGHT, true)
+		assert_int(id).is_greater(0)
 		pw.passenger(id).carry_on = i % 3
 		pids.append(id)
 	pw.step()
@@ -614,6 +651,7 @@ func test_checked_suitcase_held_in_free_hand_without_overlap_and_handed_to_desk(
 		for i in hands.size():
 			var bag: Dictionary = held["bags"][i]
 			kinds.append(bag["kind"])
+			assert_int(int(bag["kind"])).is_not_equal(SecurityLooks.Kind.ROLLER)
 			var c: int = bag["carry"]
 			if c == SecurityLooks.Carry.HAND or c == SecurityLooks.Carry.PULL:
 				assert_int(int(hands[i])).is_not_equal(ch)
@@ -625,7 +663,7 @@ func test_checked_suitcase_held_in_free_hand_without_overlap_and_handed_to_desk(
 
 	var desk_verified := false
 	var target_id := pids[0]
-	for _t in 400:
+	for _t in 600:
 		pw.step()
 		for pid in pids:
 			var p := pw.passenger(pid)
@@ -638,6 +676,11 @@ func test_checked_suitcase_held_in_free_hand_without_overlap_and_handed_to_desk(
 					var desk_xf: Transform3D = BaggageViews.desk_transform(pw.grid, p.station, 0)
 					assert_object(bnode).is_not_null()
 					assert_float(bnode.global_position.distance_to(desk_xf.origin)).is_less(0.02)
+					var reach := bnode.find_child("Pull_Reach", true, false) as Node3D
+					assert_object(reach).is_not_null()
+					assert_float(reach.scale.z * CarryOnProps.REACH_BUILT_M).is_equal_approx(
+						CarryOnProps.REACH_BUILT_M, 0.002
+					)
 					desk_verified = true
 		if desk_verified and pw.passenger(target_id).stage == Passenger.Stage.TO_SECURITY:
 			break
@@ -648,7 +691,6 @@ func test_checked_suitcase_held_in_free_hand_without_overlap_and_handed_to_desk(
 		assert_int(int((props._held.get(target_id, {}) as Dictionary).get("checked_hand", -1)))
 		. is_equal(-1)
 	)
-	pviews.free()
 	pw.free_all()
 
 
@@ -661,32 +703,96 @@ func test_bag_room_cache_invalidates_on_from_snapshot_and_roller_keeps_free_hand
 	BagRoomKit.connect_reference_desk2(pw.grid)
 	var bags: BaggageSim = auto_free(BaggageSim.new())
 	bags.bind(pw.clock, pw.flights, pw.grid, pw.sim)
-	var pviews := PassengerTestWorld.views()
+	var pviews := auto_free(PassengerTestWorld.views()) as PassengerViews
 	pviews.clock = pw.clock
 	pviews.sim = pw.sim
 	add_child(pviews)
 
-	var roller_id := 0
-	for _try in 40:
-		var cand := pw.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
-		var pc := pw.passenger(cand)
-		if SecurityLooks.bag_kind(pc, 0) == SecurityLooks.Kind.ROLLER:
-			pc.carry_on = 1
-			roller_id = cand
+	var remapped_id := 0
+	var cabin_roller_id := 0
+	var probe_p := Passenger.new()
+	probe_p.carry_on = 1
+	for _try in 80:
+		var cand_id := pw.sim._next_id
+		probe_p.id = cand_id
+		if SecurityLooks.bag_kind(probe_p, 0) == SecurityLooks.Kind.ROLLER:
+			var checks := Bag.passenger_checks_bag(cand_id)
+			if checks and remapped_id == 0:
+				remapped_id = pw.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+				pw.passenger(remapped_id).carry_on = 1
+			elif not checks and cabin_roller_id == 0:
+				cabin_roller_id = pw.sim.spawn_now(PassengerTestWorld.FLIGHT, 0)
+				pw.passenger(cabin_roller_id).carry_on = 1
+			else:
+				pw.sim._next_id += 1
+		else:
+			pw.sim._next_id += 1
+		if remapped_id > 0 and cabin_roller_id > 0:
 			break
-	assert_int(roller_id).is_greater(0)
+	assert_int(remapped_id).is_greater(0)
+	assert_int(cabin_roller_id).is_greater(0)
 
 	var props := pviews.carry_on_props()
-	for _t in 25:
+	for _t in 10:
 		pw.step()
 		pviews.draw()
-		var ch := SecurityLooks.checked_hand(pw.sim, pw.passenger(roller_id))
-		assert_int(ch).is_equal(0)
-		var held := props._held.get(roller_id, {}) as Dictionary
-		assert_int(int((held.get("hands", []) as Array)[0])).is_equal(1)
+		var p_chk := pw.passenger(remapped_id)
+		assert_int(SecurityLooks.bag_kind_for(pw.sim, p_chk, 0)).is_not_equal(
+			SecurityLooks.Kind.ROLLER
+		)
+		var ch := SecurityLooks.checked_hand(pw.sim, p_chk)
+		assert_bool(ch == 0 or ch == 1).is_true()
+
+		var p_no := pw.passenger(cabin_roller_id)
+		assert_int(SecurityLooks.checked_hand(pw.sim, p_no)).is_equal(-1)
+		assert_int(SecurityLooks.bag_kind_for(pw.sim, p_no, 0)).is_equal(SecurityLooks.Kind.ROLLER)
+		var held_no := props._held.get(cabin_roller_id, {}) as Dictionary
+		assert_int(int((held_no.get("kinds", []) as Array)[0])).is_equal(SecurityLooks.Kind.ROLLER)
 
 	assert_bool(CheckedSuitcaseViews.has_connected_bag_room(pw.sim)).is_true()
 	assert_bool(pw.grid.from_snapshot(snap_disconnected)).is_true()
 	assert_bool(CheckedSuitcaseViews.has_connected_bag_room(pw.sim)).is_false()
-	pviews.free()
+	pw.free_all()
+
+
+func test_bag_share_deterministic_and_uncorrelated_with_color() -> void:
+	for start in [1, 501, 1001]:
+		var checked := 0
+		for id in range(start, start + 500):
+			var c := Bag.passenger_checks_bag(id)
+			assert_bool(c).is_equal(Bag.passenger_checks_bag(id))
+			if c:
+				checked += 1
+		assert_int(checked).is_between(250, 340)
+
+	var true_colors := [0, 0, 0, 0, 0, 0]
+	var false_colors := [0, 0, 0, 0, 0, 0]
+	for id in range(1, 3001):
+		var col := Bag.color_for_passenger(id)
+		if Bag.passenger_checks_bag(id):
+			true_colors[col] += 1
+		else:
+			false_colors[col] += 1
+	for count in true_colors:
+		assert_int(count).is_greater(220)
+	for count in false_colors:
+		assert_int(count).is_greater(140)
+
+
+func test_on_checked_in_skips_non_checking_but_direct_check_in_works() -> void:
+	var pw := PassengerTestWorld.reference_world(31)
+	BagRoomKit.connect_reference_desk2(pw.grid)
+	var bags: BaggageSim = auto_free(BaggageSim.new())
+	bags.bind(pw.clock, pw.flights, pw.grid, pw.sim)
+	var desk_id: int = pw.sim.layout.desks[1]
+
+	var no_pid := _spawn_with_check(pw.sim, PassengerTestWorld.FLIGHT, false)
+	assert_int(no_pid).is_greater(0)
+	pw.sim.checked_in.emit(no_pid, desk_id)
+	assert_object(bags.bag_of_passenger(no_pid)).is_null()
+	assert_int(bags.bags().size()).is_equal(0)
+
+	var direct_bag := bags.check_in(no_pid, PassengerTestWorld.FLIGHT, desk_id, 2)
+	assert_object(direct_bag).is_not_null()
+	assert_int(direct_bag.color).is_equal(2)
 	pw.free_all()

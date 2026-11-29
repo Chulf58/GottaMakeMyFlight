@@ -58,11 +58,18 @@ func test_check_in_hands_over_one_bag_at_the_serving_desk() -> void:
 		assert_array(desks).contains([event[1]])
 		assert_int(event[2]).is_equal(Passenger.Stage.TO_SECURITY)
 		assert_int(event[3]).is_equal(0)
-	assert_int(_bags.bag_ids().size()).is_equal(ids.size())
-	for i in _events.size():
+	var checked_events := _events.filter(
+		func(event: Array) -> bool: return Bag.passenger_checks_bag(int(event[0]))
+	)
+	assert_int(checked_events.size()).is_greater(0)
+	assert_int(_bags.bag_ids().size()).is_equal(checked_events.size())
+	for pid in ids:
+		if not Bag.passenger_checks_bag(pid):
+			assert_object(_bags.bag_of_passenger(pid)).is_null()
+	for i in checked_events.size():
 		var bag := _bags.get_bag(i + 1)
-		assert_int(bag.passenger).is_equal(_events[i][0])
-		assert_int(bag.desk).is_equal(_events[i][1])
+		assert_int(bag.passenger).is_equal(checked_events[i][0])
+		assert_int(bag.desk).is_equal(checked_events[i][1])
 		assert_str(bag.flight).is_equal(PassengerTestWorld.FLIGHT)
 		assert_int(bag.created_tick).is_less_equal(_world.clock.tick)
 	# No more hand-overs than passengers, however long they walk on.

@@ -119,6 +119,14 @@ func _build_shared_inbound_outbound_world(
 	}
 
 
+func _schedule_checking_passenger(
+	pw: PassengerTestWorld, at_tick: int, fid: String, variant: int
+) -> void:
+	while not Bag.passenger_checks_bag(pw.sim._next_id):
+		pw.sim._next_id += 1
+	PassengerLifecycle.add_spawn(pw.sim, at_tick, fid, variant)
+
+
 func test_incremental_trickle_waits_for_all_passengers_then_delivers_once() -> void:
 	var ctx := _wire_passenger_bag_world()
 	var pw: PassengerTestWorld = ctx["pw"]
@@ -131,10 +139,11 @@ func test_incremental_trickle_waits_for_all_passengers_then_delivers_once() -> v
 		func(sid: int, f: String, cid: int) -> void: dispatched.append([sid, f, cid])
 	)
 
-	# Schedule 3 passengers staggered across time: t=1, t=220, t=440.
-	PassengerLifecycle.add_spawn(pw.sim, 1, fid, 0)
-	PassengerLifecycle.add_spawn(pw.sim, 220, fid, 1)
-	PassengerLifecycle.add_spawn(pw.sim, 440, fid, 0)
+	# Schedule 3 checking passengers staggered across time: t=1, t=220, t=440.
+	# Uses checking IDs so all 3 produce checked bags under the 60% bag share rule.
+	_schedule_checking_passenger(pw, 1, fid, 0)
+	_schedule_checking_passenger(pw, 220, fid, 1)
+	_schedule_checking_passenger(pw, 440, fid, 0)
 	assert_bool(pw.sim.has_pending_checkins(fid)).is_true()
 
 	var shuttle: BaggageShuttle = null
@@ -189,8 +198,8 @@ func test_no_show_passenger_cutoff_dispatches_staged_bags_and_loads_before_doors
 	var bags: BaggageSim = ctx["bags"]
 	var fid := PassengerTestWorld.FLIGHT
 	var doors := pw.flights.doors_close_tick(fid)
-	# p1 spawns immediately and checks in; p2 is scheduled past doors_close (no-show).
-	PassengerLifecycle.add_spawn(pw.sim, 1, fid, 0)
+	# p1 checks in immediately (checking ID); p2 is scheduled past doors_close (no-show).
+	_schedule_checking_passenger(pw, 1, fid, 0)
 	PassengerLifecycle.add_spawn(pw.sim, doors + 100, fid, 1)
 
 	var cutoff := doors - BaggageSim.LOAD_LEAD_TICKS
@@ -509,3 +518,37 @@ func test_wait_bags_out_snapshot_round_trip_and_validation() -> void:
 	assert_int(ctrl.sim.loaded_total).is_equal(2)
 	assert_int(twin.sim.loaded_total).is_equal(2)
 	assert_int(twin2.sim.loaded_total).is_equal(2)
+
+
+func test_has_pending_checkins_ignores_non_checking_passengers_so_cart_dispatches() -> void:
+	var ctx := _wire_passenger_bag_world()
+	var pw: PassengerTestWorld = ctx["pw"]
+	var bags: BaggageSim = ctx["bags"]
+	var fid := PassengerTestWorld.FLIGHT
+	var doors := pw.flights.doors_close_tick(fid)
+
+	# First spawn a non-checking passenger (id=1) who has not finished check-in yet,
+	# plus one checking passenger (id=2).
+	var non_chk_id := pw.sim.spawn_now(fid, 0)
+	assert_bool(Bag.passenger_checks_bag(non_chk_id)).is_false()
+	var chk_id := pw.sim.spawn_now(fid, 1)
+	assert_bool(Bag.passenger_checks_bag(chk_id)).is_true()
+	# Keep non-checking passenger stuck in CHECKIN_QUEUE to prove cart does not wait.
+	pw.passenger(non_chk_id).stage = Passenger.Stage.CHECKIN_QUEUE
+	pw.passenger(non_chk_id).clear_path()
+
+	var departed_tick := -1
+	for _i in 600:
+		pw.step()
+		if (
+			not bags.shuttles().is_empty()
+			and bags.shuttles()[0].phase == BaggageShuttle.Phase.OUTBOUND
+		):
+			departed_tick = pw.clock.tick
+			break
+
+	assert_bool(pw.sim.has_pending_checkins(fid)).is_false()
+	assert_int(departed_tick).is_greater(0)
+	assert_int(departed_tick).is_less(doors - BaggageSim.LOAD_LEAD_TICKS)
+	assert_int(bags.bags().size()).is_equal(1)
+	pw.free_all()
