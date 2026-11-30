@@ -39,7 +39,7 @@ func test_locked_the_card_says_what_the_tier_asks_for_and_the_button_is_off() ->
 	_card.open()
 	print(_card.card_text())
 	assert_str(_card.card_text()).contains("Small runway, 384 m")
-	assert_str(_card.card_text()).contains("Next: Medium runway, 576 m, $9000, works take 1 hour")
+	assert_str(_card.card_text()).contains("Next: Medium runway, 576 m, $9000, works take 1 day")
 	assert_str(_card.problem_text()).is_equal(BuildUnlocks.requirement_text(2))
 	assert_bool(_card.upgrade_button().disabled).is_true()
 	assert_str(_card.schedule_text()).is_empty()
@@ -55,13 +55,16 @@ func test_unlocked_and_funded_the_button_buys_and_the_card_shows_the_works() -> 
 	assert_int(_finances.wallet.balance).is_equal(30000 - 9000)
 	assert_bool(_sim.runway.works.scheduled()).is_true()
 	var works := _sim.runway.works
-	assert_str(_card.schedule_text()).is_equal(
-		(
-			"Works on the medium runway start %s and end %s"
-			% [
-				"at " + GameCalendar.clock_text(works.start, 0),
-				"at " + GameCalendar.clock_text(works.finish, 0)
-			]
+	(
+		assert_str(_card.schedule_text())
+		. is_equal(
+			(
+				"Works on the medium runway start %s and end %s"
+				% [
+					"at " + GameCalendar.clock_text(works.start, 0),
+					"tomorrow at " + GameCalendar.clock_text(works.finish, 0),
+				]
+			)
 		)
 	)
 	# One upgrade at a time: the button and the next-step line are gone.
@@ -84,4 +87,25 @@ func test_the_card_follows_the_size_when_the_works_end() -> void:
 	_sim.on_tick(_sim.runway.works.finish)
 	assert_str(_card.card_text()).contains("Medium runway, 576 m")
 	assert_str(_card.schedule_text()).is_empty()
-	assert_str(_card.card_text()).contains("Next: Large runway, 768 m, $40000, works take 2 hours")
+	assert_str(_card.card_text()).contains("Next: Large runway, 768 m, $40000, works take 2 days")
+
+
+func test_next_line_and_large_schedule_format_days_cleanly() -> void:
+	assert_str(RunwayCard.next_line(PlaneClasses.MEDIUM)).is_equal(
+		"Next: Medium runway, 576 m, $9000, works take 1 day"
+	)
+	assert_str(RunwayCard.next_line(PlaneClasses.LARGE)).is_equal(
+		"Next: Large runway, 768 m, $40000, works take 2 days"
+	)
+	_tier(3)
+	_finances.wallet.credit(30000, Wallet.Category.OPENING)
+	_sim.runway.size = PlaneClasses.MEDIUM
+	_card.open()
+	_card.upgrade_button().pressed.emit()
+	var works := _sim.runway.works
+	assert_str(_card.schedule_text()).is_equal(
+		(
+			"Works on the large runway start at %s and end on Day 3 at %s"
+			% [GameCalendar.clock_text(works.start, 0), GameCalendar.clock_text(works.finish, 0)]
+		)
+	)

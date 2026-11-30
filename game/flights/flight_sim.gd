@@ -1022,7 +1022,7 @@ func contract_end_day(contract_id: String) -> int:
 func on_tick(new_tick: int) -> void:
 	var from := tick
 	tick = new_tick
-	if runway.settle(tick, _works_flown_until()):
+	if runway.settle(tick):
 		_changed()
 	if opened_tick < 0 and gate != null:
 		gate.try_open()
@@ -1060,36 +1060,25 @@ func check_planning_changed() -> void:
 
 
 ## The tick the runway works that build a `target` runway would start if booked
-## now: the first stretch of the timetable clear of every booking for the whole
-## works (FlightPlans.works_start), or the current tick while the airport is
-## closed, when nothing flies. -1 for a size nothing builds and when the next
-## days have no such stretch. Read-only.
+## now: the current tick (works run alongside daily flights without blocking the
+## runway), or -1 for a size nothing builds. Read-only.
 func works_start(target: String) -> int:
-	var ticks := RunwayWorks.ticks(target)
-	if ticks == 0:
+	if RunwayWorks.ticks(target) == 0:
 		return -1
-	if opened_tick < 0:
-		return tick
-	return _plans.works_start(_world(), tick, ticks)
+	return tick
 
 
-## Books the runway works that build the next size: they start at works_start()
-## and, once booked, are a fixed booking in every plan, so offers that would
-## use the runway meanwhile are refused (RunwayWorks). While the airport is
-## closed the size applies at once and nothing is booked. False (with an error)
-## when the runway has no next size, works are already booked, or the
-## timetable has no stretch for them.
+## Starts the runway works that build the next size right away at the current
+## tick (non-blocking: daily flights keep operating normally while works run).
+## While the airport is closed the size applies at once and nothing is booked.
+## False (with an error) when the runway has no next size or works are already
+## running.
 func start_works(target: String) -> bool:
 	var problem := ""
 	if target == "" or RunwayWorks.next_size(runway.size) != target:
 		problem = "the runway is %s and the works build %s" % [runway.size, target]
 	elif runway.works.scheduled():
 		problem = RunwayWorks.BOOKED_TEXT
-	elif runway.works.start != RunwayWorks.NO_TICK:
-		problem = RunwayWorks.HELD_TEXT
-	var start := works_start(target) if problem == "" else -1
-	if problem == "" and start < 0:
-		problem = RunwayWorks.NO_GAP_TEXT
 	if problem != "":
 		push_error("FlightSim.start_works: %s" % problem)
 		return false
@@ -1098,7 +1087,7 @@ func start_works(target: String) -> bool:
 		runway.works_done.emit(target)
 		check_planning_changed()
 		return true
-	runway.works.begin(target, start)
+	runway.works.begin(target, tick)
 	_changed()
 	check_planning_changed()
 	return true
@@ -2507,22 +2496,6 @@ func _insert_landed(record: Dictionary) -> void:
 	while at > 0 and FlightTimetable.flight_before(record, _landed[at - 1]):
 		at -= 1
 	_landed.insert(at, record)
-
-
-## The tick until which a live flight that may have met the runway works flies:
-## the latest DEPARTED of the live flights whose first state comes before the
-## works end; RunwayWorks.NO_TICK with no works or no such flight.
-## Runway.settle() holds the works' booking until then as well. Issued flights
-## keep their starts, so ending or moving a contract never shortens it.
-func _works_flown_until() -> int:
-	var until := RunwayWorks.NO_TICK
-	if runway.works.start == RunwayWorks.NO_TICK:
-		return until
-	for flight in _flights:
-		var starts: Array = flight["starts"]
-		if starts[0] < runway.works.finish:
-			until = maxi(until, starts[State.DEPARTED])
-	return until
 
 
 func _advance(flight: Dictionary) -> void:

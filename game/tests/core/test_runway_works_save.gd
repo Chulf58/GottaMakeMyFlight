@@ -62,8 +62,15 @@ func test_a_new_game_can_upgrade_and_the_drawn_runway_follows_the_works() -> voi
 	assert_str(RunwayWorks.buy(_flights, _unlocks, _finances.wallet)).is_empty()
 	var works := _flights.runway.works
 	assert_bool(works.scheduled()).is_true()
+	assert_int(works.finish - works.start).is_equal(GameCalendar.TICKS_PER_DAY)
 	assert_str(_view.shown_size()).is_equal(PlaneClasses.SMALL)
+	var works_view := _main.get_node("ApronStand/TaxiwayWorks") as TaxiwayWorksView
+	works_view.refresh()
+	assert_bool(works_view.runway_works_running()).is_true()
+	assert_bool(works_view.layouts.has(TaxiwayWorksView.RUNWAY)).is_true()
+	assert_object(works_view.get_node_or_null("WorksRunway")).is_not_null()
 	_flights.on_tick(works.finish)
+	works_view.refresh()
 	print(
 		(
 			"drawn after the works: %s, %d pieces"
@@ -75,6 +82,9 @@ func test_a_new_game_can_upgrade_and_the_drawn_runway_follows_the_works() -> voi
 	assert_int(_view.get_child(0).get_child_count()).is_equal(
 		Runway.pieces(PlaneClasses.MEDIUM).size()
 	)
+	assert_bool(works_view.runway_works_running()).is_false()
+	assert_bool(works_view.layouts.has(TaxiwayWorksView.RUNWAY)).is_false()
+	assert_object(works_view.get_node_or_null("WorksRunway")).is_null()
 
 
 func test_a_save_made_mid_works_keeps_them_and_the_drawn_runway_follows_a_load() -> void:
@@ -112,13 +122,16 @@ func test_a_save_made_mid_works_keeps_them_and_the_drawn_runway_follows_a_load()
 func test_a_save_whose_works_are_already_over_is_refused() -> void:
 	var runway := Runway.new(PlaneClasses.SMALL)
 	runway.works.begin(PlaneClasses.MEDIUM, 3000)
-	var data := {"clock": {"tick": "4199"}, "offers": {"offers": []}}
+	var finish := runway.works.finish
+	var data := {"clock": {"tick": str(finish - 1)}, "offers": {"offers": []}}
 	var staged := {"runway": runway}
 	assert_str(_save._runway_problem(data, staged)).is_empty()
-	data["clock"]["tick"] = "4200"
+	data["clock"]["tick"] = str(finish)
 	var problem := _save._runway_problem(data, staged)
 	print("works over: '%s'" % problem)
-	assert_str(problem).is_equal("runway: the works end at tick 4200, the clock is on tick 4200")
+	assert_str(problem).is_equal(
+		"runway: the works end at tick %d, the clock is on tick %d" % [finish, finish]
+	)
 
 
 func test_a_version_1_runway_part_without_works_is_refused_unchanged() -> void:

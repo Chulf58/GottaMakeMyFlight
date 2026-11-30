@@ -88,9 +88,9 @@ func test_a_runway_size_change_rewrites_the_cards_while_the_sheet_is_open() -> v
 	assert_int(_planning_changes).is_equal(1)
 
 
-## Works booked from 03:00 on day 1 hold the runway till 05:00, when the 07:00 flight
-## lands, so its card stops saying it fits.
-func test_runway_works_rewrite_the_cards_while_the_sheet_is_open() -> void:
+## Non-blocking runway works do not close the runway or falsely block offers,
+## and once they finish the larger runway refreshes the cards.
+func test_runway_works_do_not_block_offers_and_finish_refreshes_cards() -> void:
 	_sim.runway.size = PlaneClasses.MEDIUM
 	_sim.tick = GameCalendar.tick_at(1, 3 * 60, 0)
 	_open([420, 720, 1200])
@@ -104,8 +104,8 @@ func test_runway_works_rewrite_the_cards_while_the_sheet_is_open() -> void:
 			% [_sim.runway.works.start, _sim.runway.works.finish, _panel.fit_text("O0N1")]
 		)
 	)
-	assert_str(_panel.fit_text("O0N1")).is_not_equal(OfferPanel.FITS_TEXT)
-	assert_int(_planning_changes - changes_before).is_equal(1)
+	assert_str(_panel.fit_text("O0N1")).is_equal(OfferPanel.FITS_TEXT)
+	assert_int(_planning_changes - changes_before).is_equal(0)
 
 
 ## With nothing changed, frames go by and nothing is said or rewritten.

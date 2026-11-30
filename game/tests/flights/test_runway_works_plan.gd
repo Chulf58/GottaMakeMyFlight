@@ -51,52 +51,55 @@ func test_with_nothing_booked_the_works_start_at_once() -> void:
 	assert_int(_sim.works_start(PlaneClasses.MEDIUM)).is_equal(_sim.tick)
 
 
-## The runway is busy with the morning arrival, so the works start where its
-## runway booking ends, and the whole stretch is clear of every booking.
-func test_the_gap_is_verified_long_enough() -> void:
+## Works start at the current tick even when daily flights already occupy the
+## runway, and take 1 day (Medium) or 2 days (Large) without booking it.
+func test_works_start_immediately_even_when_daily_flights_are_booked() -> void:
 	assert_bool(_sim.accept_contract(_terms("A", EARLY_MINUTE))).is_true()
 	var busy := _runway_bookings(0)
 	assert_array(busy).is_not_empty()
-	var busy_from := float(busy[0]["from"])
-	for booking in busy:
-		busy_from = minf(busy_from, booking["from"])
-	assert_bool(busy_from < 1200.0).override_failure_message("arrival at %f" % busy_from).is_true()
-	var start := _sim.works_start(PlaneClasses.MEDIUM)
-	print("works start %d, first runway booking from %.1f" % [start, busy_from])
-	assert_int(start).is_greater(0)
-	var works := GroundPlanner.works_booking(start, 1200.0)
-	for booking in busy:
-		assert_bool(GroundPlanner.clash(booking, works)).is_false()
-	# Control: starting one tick earlier would meet a booking.
-	var early := GroundPlanner.works_booking(start - 1.0, 1200.0)
-	var meets := false
-	for booking in busy:
-		meets = meets or GroundPlanner.clash(booking, early)
-	assert_bool(meets).is_true()
-	# A large upgrade needs twice the stretch.
-	var large := _sim.works_start(PlaneClasses.LARGE)
-	var large_works := GroundPlanner.works_booking(large, 2400.0)
-	for booking in busy:
-		assert_bool(GroundPlanner.clash(booking, large_works)).is_false()
+	assert_int(_sim.works_start(PlaneClasses.MEDIUM)).is_equal(_sim.tick)
+	assert_int(_sim.works_start(PlaneClasses.LARGE)).is_equal(_sim.tick)
+	assert_bool(_sim.start_works(PlaneClasses.MEDIUM)).is_true()
+	assert_int(_sim.runway.works.start).is_equal(_sim.tick)
+	assert_int(_sim.runway.works.finish).is_equal(_sim.tick + GameCalendar.TICKS_PER_DAY)
+	assert_array(_sim.runway.works.fixed_bookings()).is_empty()
 
 
-## Protected: an offer whose arrival lands in the booked works is refused with
-## the taxi-busy text, where the same offer is taken without them.
-func test_clashing_offers_are_refused_during_the_works() -> void:
+## Non-blocking works do not close the runway: offers during construction are
+## still accepted and daily flights land and depart normally over the 1-day
+## (Medium) and 2-day (Large) windows.
+func test_offers_and_flights_keep_operating_during_works() -> void:
 	assert_bool(_sim.accept_contract(_terms("A", EARLY_MINUTE))).is_true()
 	assert_bool(_sim.start_works(PlaneClasses.MEDIUM)).is_true()
-	var works := _sim.runway.works
-	var middle := (works.start + works.finish) / 2
-	var minute := GameCalendar.minute_of_day(middle + FlightTimetable.departure_offset(), 0)
-	var clash := _terms("B", minute)
-	var problem := _sim.accept_problem(clash)
-	print("offer arriving mid-works (%d): '%s'" % [middle, problem])
-	assert_str(problem).is_equal(FlightSim.TAXI_BUSY_TEXT)
-	assert_array(_sim.contract_ids()).is_equal(["A"])
-	# Control: without the works the same offer is taken.
-	var other := _open_sim()
-	assert_bool(other.accept_contract(_terms("A", EARLY_MINUTE))).is_true()
-	assert_str(other.accept_problem(clash)).is_empty()
+	var offer_b := _terms("B", EARLY_MINUTE + 120)
+	assert_str(_sim.accept_problem(offer_b)).is_empty()
+	assert_bool(_sim.accept_contract(offer_b)).is_true()
+	assert_array(_sim.contract_ids()).is_equal(["A", "B"])
+	var finish_med := _sim.runway.works.finish
+	var prune_a := FlightTimetable.prune_tick(
+		FlightTimetable.starts_for(_sim.contract_of("A"), 0, 0)
+	)
+	var prune_b := FlightTimetable.prune_tick(
+		FlightTimetable.starts_for(_sim.contract_of("B"), 0, 0)
+	)
+	assert_int(prune_b).is_less(finish_med)
+	_sim.on_tick(FlightTimetable.issue_tick(_sim.contract_of("A"), 0, 0))
+	_sim.on_tick(FlightTimetable.issue_tick(_sim.contract_of("B"), 0, 0))
+	assert_array(_sim.flight_ids()).is_equal(["A-d0", "B-d0"])
+	_sim.on_tick(prune_a)
+	_sim.on_tick(prune_b)
+	assert_int(_sim.to_snapshot()["landed"].size()).is_equal(2)
+	assert_bool(_sim.runway.works.scheduled()).is_true()
+	assert_str(_sim.runway.size).is_equal(PlaneClasses.SMALL)
+	_sim.on_tick(finish_med)
+	assert_str(_sim.runway.size).is_equal(PlaneClasses.MEDIUM)
+	assert_bool(_sim.start_works(PlaneClasses.LARGE)).is_true()
+	var finish_large := _sim.runway.works.finish
+	assert_int(finish_large - finish_med).is_equal(GameCalendar.TICKS_PER_DAY * 2)
+	_sim.on_tick(FlightTimetable.issue_tick(_sim.contract_of("A"), 1, 0))
+	assert_bool(_sim.flight_ids().has("A-d1")).is_true()
+	_sim.on_tick(finish_large)
+	assert_str(_sim.runway.size).is_equal(PlaneClasses.LARGE)
 
 
 func test_booking_the_works_changes_no_plane_already_planned() -> void:
@@ -177,22 +180,15 @@ func test_a_fractional_gap_too_short_once_rounded_up_is_not_used() -> void:
 		assert_bool(GroundPlanner.clash(booking, works)).is_false()
 
 
-## The booking is held for HOLD_TICKS after the works end, and a second upgrade
-## in that time would overwrite it: it is refused, with the held booking kept.
-func test_an_upgrade_during_the_hold_of_the_last_works_is_refused() -> void:
+## Once the works end they clear immediately, so the next upgrade can start
+## right away on that tick.
+func test_a_second_upgrade_starts_right_after_the_first_finishes() -> void:
 	assert_bool(_sim.start_works(PlaneClasses.MEDIUM)).is_true()
 	var finish := _sim.runway.works.finish
-	var start := _sim.runway.works.start
 	_sim.on_tick(finish)
 	assert_str(_sim.runway.size).is_equal(PlaneClasses.MEDIUM)
 	assert_bool(_sim.runway.works.scheduled()).is_false()
-	assert_int(_sim.runway.works.start).is_equal(start)
-	var refuse := func() -> void: assert_bool(_sim.start_works(PlaneClasses.LARGE)).is_false()
-	assert_error(refuse).is_push_error("FlightSim.start_works: %s" % RunwayWorks.HELD_TEXT)
-	assert_int(_sim.runway.works.start).is_equal(start)
-	assert_int(_sim.runway.works.finish).is_equal(finish)
-	assert_str(_sim.runway.size).is_equal(PlaneClasses.MEDIUM)
-	# Control: once the hold ends the upgrade is booked.
-	_sim.on_tick(finish + RunwayWorks.HOLD_TICKS)
 	assert_int(_sim.runway.works.start).is_equal(RunwayWorks.NO_TICK)
 	assert_bool(_sim.start_works(PlaneClasses.LARGE)).is_true()
+	assert_int(_sim.runway.works.start).is_equal(finish)
+	assert_int(_sim.runway.works.finish).is_equal(finish + GameCalendar.TICKS_PER_DAY * 2)
