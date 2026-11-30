@@ -1,6 +1,6 @@
 ---
 name: playtest
-description: The SOP for playtesting the game like a human tester through the Godot MCP and the dev-only PlaytestHook: take the one windowed slot, launch, drive the UI, read state and the event log, take screenshots, then report bugs and friction notes. Two charters, a smoke run after each game-facing merge and an exploratory run per milestone. Use when asked to playtest, smoke-test a merge, or run a milestone session.
+description: The SOP for playtesting the game like a human tester through the Godot MCP and the dev-only PlaytestHook: take the one windowed slot, launch, drive the UI, read state and the event log, take screenshots, then report bugs and friction notes. Three charters: a smoke run after each game-facing merge, an exploratory run per milestone, and a Full E2E & Polish run. Use when asked to playtest, smoke-test a merge, run a milestone session, or run a full E2E polish pass.
 ---
 
 # PLAYTEST SOP: DRIVE THE REAL GAME, READ ITS STATE, REPORT WHAT A PLAYER WOULD HIT
@@ -121,7 +121,7 @@ Aim: what the merge changed, and the path every player takes. Budget: about 55 t
 
 1. Read the merge's diff summary and name 2 to 4 things it touched (a HUD element, a build tool, a flight stage).
 2. Launch, prove the hook, pause.
-3. Check the HUD at start: every label shows text, nothing overlaps, the build menu matches the tool keys.
+3. Check the HUD at start: every label shows text, nothing overlaps, the build menu matches the tool keys. When the merge touches `build_menu*`, run the card-by-card Build Menu audit (Full E2E and polish charter step 2).
 4. Finish the terminal with real input (a divider wall, a desk, a scanner, seats inside the shell) and read each `build_edit` event. A new game starts with the starter shell: floor, outer walls, roof, one entrance and one exit on cells 10-21 by 2-17, and no desks, scanners or seats, so the airport is closed until a desk and a scanner are built and staffed. Entrances and exits you add follow the plain terminal-edge rule: a door sits on the outside edge of the floor, and a placement elsewhere is refused with `DOOR_NOT_ON_EDGE`. **Shortcut:** open the Debug panel (`DebugToggle`) and click its `Starter terminal` button, which fills the shell with the reference interior (divider wall, two desks, two scanners, four seat rows) for free; the status line says `Starter terminal filled`, and a second press says why it did nothing. Use it when the charter is not about building, and say in the report that the interior came from the shortcut. Hire one staff member per desk and scanner (the staff panel's Hire buttons, or `hire_staff` as in section 3), because a new game has none. Then unpause to 3x, run the flight to `DEPARTED`.
 5. Exercise each changed thing once with real input and once at an edge (a refused placement, a second click, Esc mid-drag).
 6. Pass if: no `error` events, no open anomaly that is not explained by the build (one desk will always back up a queue), every screenshot opened and clean, and the changed things behave as the diff says. Report pass or fail in one line plus any bug.
@@ -136,11 +136,34 @@ Aim: find what nobody asked about. Budget: about 60 tool calls. Take a mission, 
 4. After each stretch of play, read the snapshot's `errors`, `anomalies`, `stuck` and the tail of the log, and compare the HUD numbers with the hook's (made, missed, in terminal). A mismatch is a bug.
 5. End by running the flight to its end and reading what the player is shown.
 
+### Full E2E and polish charter (demo days 1-5 and full-game tiers 3-4)
+
+Aim: verify end-to-end systems, build menu accuracy, visit rates, frame stability, and cozy airport feel across both Demo (Days 1-5) and Full Game (Tiers 3-4 via Sandbox or a progressed save). Use `PlaytestHook` visit-counter and performance fields in `snapshot()` once present; if any metric is not yet exposed on `PlaytestHook`, fall back to a read-only `run_script` query against `PassengerSim`, room/venue nodes, or `_frame_ms` and `Time.get_ticks_usec()`.
+
+1. **Title, demo cut-line, and save/load.** Check the title screen controls (`NewAirport`, `Continue`, Demo/Sandbox mode). Play or step through Demo Days 1-5 to verify the Day-5 end card, Tier-3 card teasers, and the +1 land plot cap. Run a save/load round-trip and confirm buildings, rooms, staff, flights, wallet, and passengers restore without script errors or view drift.
+2. **Card-by-card build menu audit.** Open every domain tab (`Building`, `Operations`, `Facilities`, `Food & Drink`, `Shops`, `Decor`, `Landside & Parking`), `Templates`, `Remove`, `Staff`, and every room's Contextual Room-Items tray. Check every card for correct tab placement, zero unintended duplicates across tabs or trays, label text, non-placeholder thumbnail, price and daily upkeep, hover tooltip (description, footprint size, Click/Drag hint, needs, live lock text), lock/teaser state, and placement ghost.
+3. **End-to-end Tier 1-4 systems.** Build or load a full-tier airport and exercise every loop.
+   - **Departures.** Test check-in, basic scanner and full 4-part security lane (with search table and confiscation bin), gate desk, and bus gate / remote stand.
+   - **Outbound baggage.** Test belt line, bag room (bay door, belt end, bag cart), and ramp loading.
+   - **Arrivals.** Test deboarding, airside exit, baggage claim carousel, and exit via parked car, bus, taxi, car pickup, or sidewalk.
+   - **Operations and progression.** Test runway upgrades, airline offers and flight planner, goals / 1-5-star certification / awards, incidents via `force_incidents()`, day/night cycle, `MoodOverlay`, and staff shifts, breaks, cleaners, and ramp agents.
+4. **Quantitative visit-funnel audit.** Run at least one full multi-flight day with staffed rooms across all unlocked venues. Record Actual vs Expected visit counts and rates against code baselines, and flag any 0-visit or starved venue.
+   - **Toilet.** Expect ~19% at spawn plus 1/3 s re-roll while in terminal.
+   - **Hunger (Grab-and-go, Cafe, Bar, Restaurant).** Expect ~7% at spawn plus 1/9 s re-roll plus 15% gate-browse trigger.
+   - **Wishes.** Expect the 200-pt weighted table across Kiosk, Pharmacy, Duty Free, and Fashion.
+   - **Exchange and ATM.** Expect spare-time only while waiting before boarding.
+   - **Lounge, Shower, Nap pod, and Play area.** Expect long-dwell triggers when eligible.
+   - **Security.** Expect ~12% liquids confiscation and ~8% alarm secondary search.
+   - **Baggage.** Check outbound bags loaded vs missed and arrival bags claimed.
+   - **Arrivals landside split.** Expect ~30% parked car vs curb pickups (bus, taxi, car, sidewalk).
+5. **Performance and 1x/2x/3x camera-pan stutter check.** Measure 30 s windows at 1x idle, 3x idle, and 3x active `WASD` + `QE` camera pan with 20-50+ passengers in the terminal (check 2x if 3x shows contention). Read frame-time stats from `PlaytestHook` when available, or sample frame deltas in `run_script`. Flag avg > 33 ms, p95 > 40 ms, or spikes > 50 ms.
+6. **Cozy real-airport sense and visual plate critique.** Capture zoomed plates of every major zone (landside curb and parking, entrance and check-in, security, gate and remote stand, bag room and apron, arrivals and baggage claim, shops/food/facilities, and night lighting). Open every PNG and check for clipping, floating, or z-fighting glitches, and whether flow, props, shadows, signage, and character behavior fit the rest of the game and make intuitive real-airport sense while staying cozy.
+
 ## 6. Reporting
 
 Write the report in your final message. Do not write files into the repo.
 
-### Bug report (one per bug, ranked by severity: crash or data loss, wrong game result, wrong UI text or state, cosmetic)
+### Bugs (one per bug, ranked by severity: crash or data loss, wrong game result, wrong UI text or state, cosmetic)
 
 ```
 Title: <what is wrong, in a line a developer can search for>
@@ -157,6 +180,33 @@ Snapshot / log excerpt: <the trimmed snapshot fields or the event lines, with fi
 
 Reproduce it a second time before you report it when the session budget allows; say "seen once" if not. Never report a hook or MCP tool limitation as a game bug; put those under "tool notes".
 
+### Visual, clipping, and glitch notes
+
+List every visual defect by zone, opened plate path under `tools/blender/out/playtest/...`, and what clips, floats, z-fights, or detaches.
+
+### Build menu audit
+
+Record tabs, `Templates`, `Remove`, `Staff`, and contextual room trays checked; list any duplicate cards, wrong tab/tray placement, missing or broken thumbnails, wrong price/upkeep, tooltip mismatches, lock/teaser issues, or ghost bugs.
+
+### Visit-funnel table (Actual vs Expected)
+
+For Full E2E runs (or whenever multi-flight service flow is tested), include a table comparing each venue or event against its baseline:
+
+| Venue / Event | Expected Baseline | Actual Count / Rate | Status / Notes |
+| --- | --- | --- | --- |
+| Toilet | ~19% start + 1/3 s | ... | ... |
+| Hunger (Grab-and-go / Cafe / Bar / Restaurant) | ~7% start + 1/9 s + 15% gate browse | ... | ... |
+| Wishes (Kiosk / Pharmacy / Duty Free / Fashion) | 200-pt weighted table | ... | ... |
+| Exchange / ATM | Spare-time only | ... | ... |
+| Lounge / Shower / Nap pod / Play area | Long-dwell triggers | ... | ... |
+| Security (Liquids / Alarm) | ~12% liquids / ~8% alarm | ... | ... |
+| Baggage (Loaded / Claimed) | Outbound loaded, arrival claimed | ... | ... |
+| Arrivals landside (Parked car vs curb) | ~30% parked car / curb split | ... | ... |
+
+### Performance notes
+
+Report terminal pax/staff/flight load and measured avg, p95, and max frame times (ms) for 1x idle, 3x idle, and 3x active `WASD` + `QE` pan (plus 2x if checked), flagging avg > 33 ms, p95 > 40 ms, or spikes > 50 ms.
+
 ### Friction note (a player would be confused, slowed or annoyed; nothing is broken)
 
 ```
@@ -168,8 +218,12 @@ Suggestion: <optional, one line>
 
 Write friction notes for the user in plain words. Keep them out of the bug list.
 
+### Cozy real-airport and gameplay-loop improvement ideas
+
+List concrete polish, prop, signage, flow, pacing, or performance suggestions grounded in the opened plates and observed simulation behavior.
+
 ### Close
 
 1. `stop_project`, then delete the lock file. Both also after a failure.
-2. The final message gives: the charter and commit, the evidence folder, the hook's log path, bugs, friction notes, tool notes (surprises in the MCP or the hook), and what you did not cover.
+2. The final message gives: the charter and commit, the evidence folder, the hook's log path, bugs, visual/clipping/glitch notes, build menu audit, visit-funnel table, performance notes, friction notes, cozy real-airport and gameplay-loop ideas, tool notes (surprises in the MCP or the hook), and what you did not cover.
 3. The conductor boards the bugs and sends the friction notes to the user. The playtest agent holds no board or store grant.
