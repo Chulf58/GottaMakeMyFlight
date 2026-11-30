@@ -19,7 +19,7 @@ extends Node3D
 ## between the two with the clock's alpha, as PassengerViews does.
 ##
 ## StaffSim walks a member onto its station's staff spot (StaffSpots: behind
-## a desk's counter, beside a scanner's airside half) and puts it on duty
+## a desk's counter, at a scanner's secured exit) and puts it on duty
 ## there, so a member is always drawn where it stands: walking onto the spot
 ## and off it again is an ordinary walk, with no jump. On duty it faces its
 ## station's front, the passenger side; a security lane's officer faces its
@@ -80,6 +80,12 @@ const PICK_RADIUS_PX := 40.0
 const BODY_RADIUS_M := 0.35
 const BODY_HEIGHT_M := 1.7
 const BODY_PICK_RANGE_M := 1000.0
+const SCANNER_SIDESTEP_OPEN_M := 0.60
+const SCANNER_SIDESTEP_TIGHT_M := 0.42
+const SCANNER_SIDESTEP_OUT_MPS := 1.4
+const SCANNER_SIDESTEP_IN_MPS := 1.0
+const SCANNER_TURN_DEG_PER_TICK := 24.0
+const SCANNER_PASS_CLEAR_M := 0.95
 
 ## Cached tinted meshes/materials by StaffMember.Role without altering .glb rigs.
 static var _uniform_meshes: Dictionary = {}
@@ -124,6 +130,8 @@ var _cheer_until: Dictionary = {}
 var _rush_state: Dictionary = {}
 var _served_once: Dictionary = {}
 var _last_pose_key: Dictionary = {}
+## Member id -> {"station", "offset", "yaw", "side_sign"} for basic scanner step-aside.
+var _scanner_sidestep: Dictionary = {}
 var _last_sync_tick := -1.0
 var _suppress_next_dirty := false
 ## Something changed between ticks: the next sync snaps instead of interpolating.
@@ -361,6 +369,198 @@ func _on_duty_yaw(m: StaffMember, member_pos: Vector3) -> float:
 	return post_yaw(m.station, m.slot)
 
 
+func _is_basic_scanner_duty(m: StaffMember) -> bool:
+	if m.state != StaffMember.State.ON_DUTY or m.role != StaffMember.Role.SECURITY:
+		return false
+	if m.station == 0 or staff == null or staff.sim == null:
+		return false
+	if not staff.sim.layout.security_lanes.lane(m.station).is_empty():
+		return false
+	var obj := staff.sim.grid.get_object(m.station)
+	return StringName(obj.get("def", &"")) == &"security_scanner"
+
+
+func _step_basic_scanner_post(m: StaffMember, snap: bool, fresh: bool) -> Dictionary:
+	var grid := staff.sim.grid
+	var obj := grid.get_object(m.station)
+	var facing: int = obj["facing"]
+	var spot := staff.spot_of(m.station, m.slot)
+	var beside := StaffSpots.beside_of(&"security_scanner", obj["anchor"], facing)
+	var base_pos := grid.cell_to_world(spot)
+	var idle_yaw := post_yaw(m.station, m.slot)
+	var prev_st: Dictionary = _scanner_sidestep.get(m.id, {})
+	var settled := (
+		snap or fresh or prev_st.is_empty() or int(prev_st.get("station", 0)) != m.station
+	)
+
+	var rec := staff.sim.security.record_of(m.station)
+	var admitted: Array = rec.get("admitted", [])
+	var check_pax: Passenger = null
+	var scan_exit_pax: Passenger = null
+	for pid in admitted:
+		var q := staff.sim.get_passenger(int(pid))
+		if q == null:
+			continue
+		if (
+			q.security_phase == SecurityRuntime.Phase.BODY_CHECK
+			or q.security_phase == SecurityRuntime.Phase.REPACK
+		):
+			check_pax = q
+			break
+		if (
+			q.security_phase == SecurityRuntime.Phase.SCAN
+			and not SecurityRuntime.incident_open(q)
+			and q.security_work <= SecurityLooks.BASIC_EXIT_WALK_TICKS
+		):
+			scan_exit_pax = q
+
+	var target_off := Vector3.ZERO
+	var target_yaw := idle_yaw
+	var chosen_sign := 0
+	var watch_pax: Passenger = null
+	if check_pax != null:
+		watch_pax = check_pax
+	else:
+		var passing := _passing_scanner_passenger(grid, spot, beside, scan_exit_pax, base_pos)
+		if passing != null:
+			watch_pax = passing
+			var prev_sign := int(prev_st.get("side_sign", 0))
+			var side_info := _choose_scanner_sidestep(grid, m, spot, facing, prev_sign)
+			var side_step: Vector2i = side_info["step"]
+			target_off = Vector3(side_step.x, 0.0, side_step.y) * float(side_info["dist"])
+			chosen_sign = int(side_info["sign"])
+
+	var prev_off := Vector3.ZERO if settled else (prev_st.get("offset", Vector3.ZERO) as Vector3)
+	var step_mps := (
+		SCANNER_SIDESTEP_OUT_MPS
+		if target_off.length_squared() > prev_off.length_squared()
+		else SCANNER_SIDESTEP_IN_MPS
+	)
+	var cur_off := (
+		target_off
+		if settled
+		else prev_off.move_toward(target_off, step_mps / float(SimClock.TICK_RATE))
+	)
+	var cur_pos := base_pos + cur_off
+	if watch_pax != null:
+		var pax_pos := (
+			staff.sim.world_position(watch_pax) + SecurityLooks.target_offset(staff.sim, watch_pax)
+		)
+		var dx := pax_pos.x - cur_pos.x
+		var dz := pax_pos.z - cur_pos.z
+		if dx * dx + dz * dz > 0.0001:
+			target_yaw = atan2(dx, dz)
+
+	var cur_yaw := target_yaw
+	if not settled:
+		var prev_yaw := float(prev_st.get("yaw", idle_yaw))
+		var max_turn := deg_to_rad(SCANNER_TURN_DEG_PER_TICK)
+		var diff := angle_difference(prev_yaw, target_yaw)
+		cur_yaw = wrapf(prev_yaw + clampf(diff, -max_turn, max_turn), -PI, PI)
+
+	var step_len := 0.0 if settled else cur_off.distance_to(prev_off)
+	_scanner_sidestep[m.id] = {
+		"station": m.station,
+		"offset": cur_off,
+		"yaw": cur_yaw,
+		"side_sign": chosen_sign,
+	}
+	return {"pos": cur_pos, "yaw": cur_yaw, "moving": step_len > 0.002, "step_len": step_len}
+
+
+func _passing_scanner_passenger(
+	grid: BuildGrid,
+	spot: Vector2i,
+	beside: Vector2i,
+	scan_exit_pax: Passenger,
+	base_pos: Vector3,
+) -> Passenger:
+	if scan_exit_pax != null:
+		var scan_pos := (
+			staff.sim.world_position(scan_exit_pax)
+			+ SecurityLooks.target_offset(staff.sim, scan_exit_pax)
+		)
+		var scan_cell := grid.world_to_cell(scan_pos)
+		if scan_cell == beside or scan_cell == spot or scan_exit_pax.security_work <= 12:
+			return scan_exit_pax
+	for pid in staff.sim.passenger_ids():
+		var p := staff.sim.get_passenger(pid)
+		if p == null or not p.cleared or p.is_done():
+			continue
+		var p_world := staff.sim.world_position(p)
+		var p_cell := grid.world_to_cell(p_world)
+		if p.at == spot or p.at == beside or p_cell == spot or p_cell == beside:
+			return p
+		if not p.path.is_empty() and p.path[0] == spot:
+			var rel := p_world - base_pos
+			rel.y = 0.0
+			if rel.length() < SCANNER_PASS_CLEAR_M:
+				return p
+	return null
+
+
+func _choose_scanner_sidestep(
+	grid: BuildGrid, m: StaffMember, spot: Vector2i, facing: int, prev_sign: int
+) -> Dictionary:
+	var best := {}
+	var order := [1, -1] if prev_sign != -1 else [-1, 1]
+	for sign_val in order:
+		var step := BuildObjectDef.rotate_offset(Vector2i(sign_val, 0), facing)
+		var edge := BuildGrid.SIDE_STEP.find(step)
+		var wall_blocked := edge >= 0 and grid.wall_kind(spot, edge) != BuildGrid.WallKind.NONE
+		var side_cell := spot + step
+		var floor_ok := (
+			grid.in_bounds(side_cell) and grid.floor_at(side_cell) != BuildGrid.FLOOR_NONE
+		)
+		var obj_blocked := not floor_ok or grid.object_at(side_cell) != 0
+		var tier := 0
+		var dist := SCANNER_SIDESTEP_TIGHT_M
+		if not wall_blocked and not obj_blocked:
+			if not _cell_has_other_staff_post(grid, m.station, side_cell):
+				tier = 3
+				dist = SCANNER_SIDESTEP_OPEN_M
+			elif not _has_active_staff_near(side_cell, m.id):
+				tier = 2
+				dist = SCANNER_SIDESTEP_OPEN_M
+			else:
+				tier = 1
+		elif not wall_blocked:
+			tier = 1
+		var cand := {"sign": sign_val, "step": step, "dist": dist, "tier": tier}
+		if best.is_empty() or tier > int(best["tier"]):
+			best = cand
+	return best
+
+
+func _cell_has_other_staff_post(grid: BuildGrid, station: int, cell: Vector2i) -> bool:
+	for other_id in grid.object_ids():
+		if other_id != station and StaffSpots.spot_of(grid, other_id) == cell:
+			return true
+	var lanes := staff.sim.layout.security_lanes
+	for arch in lanes.complete_arches():
+		var lane := lanes.lane(arch)
+		if lane["primary_spot"] == cell or lane["helper_spot"] == cell:
+			return true
+	for other_id in staff.member_ids():
+		var om := staff.get_member(other_id)
+		if om == null or om.station == station or om.in_pool():
+			continue
+		if om.state == StaffMember.State.ON_DUTY and staff.spot_of(om.station, om.slot) == cell:
+			return true
+	return false
+
+
+func _has_active_staff_near(cell: Vector2i, own_id: int) -> bool:
+	for other_id in staff.member_ids():
+		if other_id == own_id:
+			continue
+		var om := staff.get_member(other_id)
+		if om != null and not om.in_pool() and om.state == StaffMember.State.ON_DUTY:
+			if staff.spot_of(om.station, om.slot) == cell:
+				return true
+	return false
+
+
 ## The yaw a cleaner emptying the bin on `bin` from `spot` is drawn with:
 ## side-on to the can, a quarter turn from facing it, toward the side whose
 ## next cell is walkable (the clip bends forward over about 0.65 m), the
@@ -389,6 +589,7 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 		_rush_state.clear()
 		_served_once.clear()
 		_last_pose_key.clear()
+		_scanner_sidestep.clear()
 	if ramp_snap:
 		_ramp_idle_slots.clear()
 		_ramp_state.clear()
@@ -480,7 +681,20 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 			_nodes[id] = node
 		var on_break := m.state == StaffMember.State.ON_BREAK
 		var bv: Dictionary = _break_views.get(id, {}) if on_break else {}
-		var now := (bv["pos"] as Vector3) if on_break and bv.has("pos") else staff.world_position(m)
+		var scanner_pose := {}
+		if not on_break and _is_basic_scanner_duty(m):
+			scanner_pose = _step_basic_scanner_post(m, snap, fresh)
+		else:
+			_scanner_sidestep.erase(id)
+		var now := (
+			(bv["pos"] as Vector3)
+			if on_break and bv.has("pos")
+			else (
+				(scanner_pose["pos"] as Vector3)
+				if not scanner_pose.is_empty()
+				else staff.world_position(m)
+			)
+		)
 		var lift := 0.0 if on_break else belt_lift_for(_grid(), m)
 		if snap or fresh:
 			_prev[id] = now
@@ -499,6 +713,25 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 				_prev_yaw[id] = _cur_yaw[id]
 			_cur_yaw[id] = break_yaw
 			_play_break_clip(node, bv, snap)
+		elif not scanner_pose.is_empty():
+			var sec_yaw := float(scanner_pose["yaw"])
+			if snap or fresh or not _cur_yaw.has(id):
+				_prev_yaw[id] = sec_yaw
+				node.rotation.y = sec_yaw
+			else:
+				_prev_yaw[id] = _cur_yaw[id]
+			_cur_yaw[id] = sec_yaw
+			var sec_clip := "walk" if bool(scanner_pose["moving"]) else "idle"
+			var sec_base := (
+				clampf(
+					(float(scanner_pose["step_len"]) * SimClock.TICK_RATE) / CLIP_WALK_MPS[m.role],
+					0.5,
+					1.5,
+				)
+				if bool(scanner_pose["moving"])
+				else 1.0
+			)
+			_play_clip(node, sec_clip, sec_base)
 		else:
 			_prev_yaw.erase(id)
 			_cur_yaw.erase(id)
@@ -525,6 +758,7 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 			and not m.is_moving()
 			and not cleaner_busy
 			and not inside
+			and not bool(scanner_pose.get("moving", false))
 		)
 		var extra := {
 			"tick_now": tick_now,
@@ -863,6 +1097,7 @@ func _release(id: int) -> void:
 	_rush_state.erase(id)
 	_served_once.erase(id)
 	_last_pose_key.erase(id)
+	_scanner_sidestep.erase(id)
 	if selected_id == id:
 		selected_id = 0
 

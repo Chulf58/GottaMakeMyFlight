@@ -1,7 +1,7 @@
 class_name TestStaffSpotPlacement
 extends GdUnitTestSuite
-## Placing a station needs a free staff spot behind a desk or beside a
-## scanner, and nothing may be placed on a spot (decision
+## Placing a station needs a free staff spot behind a desk or at a
+## scanner's secured exit, and nothing may be placed on a spot (decision
 ## staff-spot-design-a-derived-staff-spot-behind-each-desk-and, point 2).
 
 const DESK := &"checkin_desk"
@@ -41,7 +41,7 @@ func test_the_spot_is_behind_the_desk_and_beside_the_scanner_at_every_facing() -
 			Vector2i(5, 5) + BuildObjectDef.rotate_offset(Vector2i(0, -1), facing)
 		)
 		assert_that(scanner).is_equal(
-			Vector2i(5, 5) + BuildObjectDef.rotate_offset(Vector2i(1, 0), facing)
+			Vector2i(5, 5) + BuildObjectDef.rotate_offset(Vector2i(0, -1), facing)
 		)
 	assert_that(StaffSpots.cell_of(SEATS, Vector2i(5, 5), 0)).is_equal(BuildObjectDef.NO_CELL)
 	var id := _place(DESK, Vector2i(3, 3)).object_id
@@ -80,9 +80,9 @@ func test_a_desk_whose_spot_is_another_station_interaction_cell_is_refused() -> 
 
 func test_a_station_whose_spot_is_another_station_spot_is_refused() -> void:
 	var desk := _place(DESK, Vector2i(3, 3)).object_id
-	# A scanner at (2, 2) facing 0 would stand its officer on (3, 2) as well.
-	assert_that(StaffSpots.cell_of(SCANNER, Vector2i(2, 2), 0)).is_equal(Vector2i(3, 2))
-	_expect_spot_refusal(_place(SCANNER, Vector2i(2, 2)), desk)
+	# A scanner at (2, 2) facing 1 (west) would stand its officer on (3, 2) as well.
+	assert_that(StaffSpots.cell_of(SCANNER, Vector2i(2, 2), 1)).is_equal(Vector2i(3, 2))
+	_expect_spot_refusal(_place(SCANNER, Vector2i(2, 2), 1), desk)
 
 
 func test_a_desk_walled_off_from_its_spot_is_refused() -> void:
@@ -118,10 +118,27 @@ func test_back_to_back_desks_are_refused() -> void:
 	_expect_spot_refusal(_place(DESK, Vector2i(4, 2), 2), desk)
 
 
-func test_same_facing_scanners_side_by_side_need_a_gap_column() -> void:
+func test_same_facing_scanners_side_by_side_are_allowed_with_distinct_spots() -> void:
 	var first := _place(SCANNER, Vector2i(3, 3)).object_id
-	assert_that(StaffSpots.spot_of(_grid, first)).is_equal(Vector2i(4, 3))
-	_expect_spot_refusal(_place(SCANNER, Vector2i(4, 3)), first)
-	var spaced := _place(SCANNER, Vector2i(5, 3))
-	print("scanner with a gap column: ok=%s" % spaced.ok)
-	assert_bool(spaced.ok).is_true()
+	assert_that(StaffSpots.spot_of(_grid, first)).is_equal(Vector2i(3, 2))
+	var second := _place(SCANNER, Vector2i(4, 3))
+	print("side-by-side scanner: ok=%s" % second.ok)
+	assert_bool(second.ok).is_true()
+	assert_that(StaffSpots.spot_of(_grid, second.object_id)).is_equal(Vector2i(4, 2))
+	_expect_spot_refusal(_place(SEATS, Vector2i(2, 2)), first)
+
+
+func test_divider_wall_along_scanner_midpoint_does_not_block_spot() -> void:
+	var scanner := _place(SCANNER, Vector2i(3, 3)).object_id
+	for x in [2, 4]:
+		(
+			assert_bool(_grid.apply(BuildEdit.place_wall(Vector2i(x, 4), BuildGrid.Side.NORTH)).ok)
+			. is_true()
+		)
+	assert_bool(_grid.apply(BuildEdit.place_wall(Vector2i(3, 3), BuildGrid.Side.WEST)).ok).is_true()
+	assert_bool(_grid.apply(BuildEdit.place_wall(Vector2i(3, 3), BuildGrid.Side.EAST)).ok).is_true()
+	assert_that(StaffSpots.spot_of(_grid, scanner)).is_equal(Vector2i(3, 2))
+	assert_bool(StaffSpots.blocked(_grid, scanner)).is_false()
+	assert_array(_grid.passage_cells(scanner)).is_equal(
+		[Vector2i(3, 5), Vector2i(3, 4), Vector2i(3, 3), Vector2i(3, 2)]
+	)

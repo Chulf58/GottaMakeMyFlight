@@ -108,7 +108,7 @@ func test_an_agent_walks_onto_the_spot_behind_the_counter_with_no_jump() -> void
 	assert_float(node.rotation.y).is_equal_approx(atan2(front.x, front.z), 0.0001)
 
 
-func test_a_scanner_officer_stands_beside_the_arch_facing_the_lane() -> void:
+func test_a_scanner_officer_stands_at_the_exit_facing_through_the_arch() -> void:
 	var m := _w.staff.get_member(_w.staff.hire(SECURITY))
 	assert_int(_until_on_duty(m)).is_greater(0)
 	var scanner := m.station
@@ -228,3 +228,230 @@ func test_desk_spots_turn_with_the_desk_in_all_four_facings() -> void:
 		assert_float(Vector3(sin(yaw), 0.0, cos(yaw)).distance_to(front)).is_less(0.0001)
 		views.free()
 		world.free_all()
+
+
+func test_scanner_spots_face_through_the_arch_in_all_four_facings() -> void:
+	for facing in 4:
+		var grid := PassengerTestWorld.floored(Vector2i(12, 12))
+		PassengerTestWorld.place(grid, &"entrance_door", Vector2i(0, 11), 3)
+		var scanner := PassengerTestWorld.place(grid, &"security_scanner", Vector2i(5, 5), facing)
+		var world := PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(30, 40))
+		world.auto_staff = false
+		var views := _make_views(world)
+		assert_int(StaffTestKit.staff_all(world.staff)).is_equal(1)
+		views.sync(true)
+		var id: int = world.staff.staff_at(scanner)
+		var front_2d := TerminalLayout.front_of(facing)
+		var front := Vector3(front_2d.x, 0.0, front_2d.y)
+		var expected := grid.cell_to_world(Vector2i(5, 5) - front_2d)
+		var drawn := views.tick_position(id, true)
+		assert_float(drawn.distance_to(expected)).is_less(0.0001)
+		var yaw := views.node_for(id).rotation.y
+		assert_float(Vector3(sin(yaw), 0.0, cos(yaw)).distance_to(front)).is_less(0.0001)
+		views.free()
+		world.free_all()
+
+
+func _spawn_scanner_pax(
+	world: PassengerTestWorld, scanner: int, carry_on: int, liquids: bool, alarm: bool
+) -> Passenger:
+	var pid := world.sim.spawn_now(PassengerTestWorld.FLIGHT)
+	var p := world.passenger(pid)
+	ToiletTestLayout.calm(p)
+	p.cafe_cooldown = 1000000
+	p.carry_on = carry_on
+	p.liquids = liquids
+	p.alarm = alarm
+	p.stage = Passenger.Stage.TO_SECURITY
+	p.at = world.grid.interaction_cell(scanner)
+	p.clear_path()
+	return p
+
+
+func test_basic_scanner_officer_steps_aside_for_cleared_passenger_and_returns() -> void:
+	var sec := SecurityTestWorld.make(false, 11)
+	sec.world.auto_staff = false
+	var officer_id := StaffTestKit.seat(sec.world.staff, sec.station, StaffMember.Slot.PRIMARY)
+	var views := _make_views(sec.world)
+	views.sync(true)
+	var spot_world := sec.world.grid.cell_to_world(StaffSpots.spot_of(sec.world.grid, sec.station))
+	var idle_yaw := views.post_yaw(sec.station)
+
+	var p := _spawn_scanner_pax(sec.world, sec.station, 0, false, false)
+	var max_lat := 0.0
+	var turned := false
+	for _t in 260:
+		sec.world.step()
+		views.draw()
+		var pos := views.tick_position(officer_id, true)
+		var lat := absf(pos.x - spot_world.x)
+		max_lat = maxf(max_lat, lat)
+		if (
+			lat > 0.25
+			and absf(angle_difference(views.node_for(officer_id).rotation.y, idle_yaw)) > 0.1
+		):
+			turned = true
+		if sec.cleared.has(p.id) and p.at.y <= 1:
+			break
+
+	assert_bool(sec.cleared.has(p.id)).is_true()
+	assert_float(max_lat).is_greater(0.55)
+	assert_float(max_lat).is_less(0.65)
+	assert_bool(turned).is_true()
+
+	# Once cleared and well past the exit, the officer glides back to center and faces south.
+	for _t in 40:
+		sec.world.step()
+		views.draw()
+	var returned := views.node_for(officer_id)
+	assert_float(returned.position.distance_to(spot_world)).is_less(0.001)
+	assert_float(absf(angle_difference(returned.rotation.y, idle_yaw))).is_less(0.001)
+	views.free()
+	sec.world.free_all()
+
+
+func test_basic_scanner_officer_sidestep_respects_walls_and_adjacent_officer() -> void:
+	# Case 1: wall on east edge of (5, 4) -> steps west (-x) ~0.60 m.
+	var sec := SecurityTestWorld.make(false, 13)
+	sec.world.auto_staff = false
+	var spot := StaffSpots.spot_of(sec.world.grid, sec.station)
+	assert_bool(sec.world.grid.apply(BuildEdit.place_wall(spot, BuildGrid.Side.EAST)).ok).is_true()
+	var officer_id := StaffTestKit.seat(sec.world.staff, sec.station, StaffMember.Slot.PRIMARY)
+	var views := _make_views(sec.world)
+	views.sync(true)
+	var spot_world := sec.world.grid.cell_to_world(spot)
+	_spawn_scanner_pax(sec.world, sec.station, 0, false, false)
+	var min_dx := 0.0
+	for _t in 140:
+		sec.world.step()
+		views.draw()
+		min_dx = minf(min_dx, views.tick_position(officer_id, true).x - spot_world.x)
+	assert_float(min_dx).is_less(-0.55)
+	assert_float(min_dx).is_greater(-0.65)
+	views.free()
+	sec.world.free_all()
+
+	# Case 2: walls on both east and west edges -> stays inside cell (~0.42 m fallback).
+	var walled := SecurityTestWorld.make(false, 15)
+	walled.world.auto_staff = false
+	var w_spot := StaffSpots.spot_of(walled.world.grid, walled.station)
+	(
+		assert_bool(walled.world.grid.apply(BuildEdit.place_wall(w_spot, BuildGrid.Side.EAST)).ok)
+		. is_true()
+	)
+	(
+		assert_bool(walled.world.grid.apply(BuildEdit.place_wall(w_spot, BuildGrid.Side.WEST)).ok)
+		. is_true()
+	)
+	var w_officer := StaffTestKit.seat(walled.world.staff, walled.station, StaffMember.Slot.PRIMARY)
+	var w_views := _make_views(walled.world)
+	w_views.sync(true)
+	var w_spot_world := walled.world.grid.cell_to_world(w_spot)
+	_spawn_scanner_pax(walled.world, walled.station, 0, false, false)
+	var w_max_lat := 0.0
+	for _t in 140:
+		walled.world.step()
+		w_views.draw()
+		w_max_lat = maxf(w_max_lat, absf(w_views.tick_position(w_officer, true).x - w_spot_world.x))
+	assert_float(w_max_lat).is_greater(0.38)
+	assert_float(w_max_lat).is_less(0.45)
+	w_views.free()
+	walled.world.free_all()
+
+	# Case 3: side-by-side basic scanners step outward away from each other.
+	var grid := PassengerTestWorld.floored(Vector2i(12, 14))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(5, 13), 2)
+	PassengerTestWorld.place(grid, &"exit_door", Vector2i(5, 0), 0)
+	var west_scanner := PassengerTestWorld.place(grid, &"security_scanner", Vector2i(4, 5), 0)
+	var east_scanner := PassengerTestWorld.place(grid, &"security_scanner", Vector2i(5, 5), 0)
+	var pair_world := PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(3000, 6000), 17)
+	pair_world.auto_staff = false
+	var west_id := StaffTestKit.seat(pair_world.staff, west_scanner, StaffMember.Slot.PRIMARY)
+	var east_id := StaffTestKit.seat(pair_world.staff, east_scanner, StaffMember.Slot.PRIMARY)
+	var pair_views := _make_views(pair_world)
+	pair_views.sync(true)
+	var west_spot := grid.cell_to_world(StaffSpots.spot_of(grid, west_scanner))
+	var east_spot := grid.cell_to_world(StaffSpots.spot_of(grid, east_scanner))
+	_spawn_scanner_pax(pair_world, west_scanner, 0, false, false)
+	pair_world.step()
+	_spawn_scanner_pax(pair_world, east_scanner, 0, false, false)
+	var west_dx := 0.0
+	var east_dx := 0.0
+	for _t in 140:
+		pair_world.step()
+		pair_views.draw()
+		west_dx = minf(west_dx, pair_views.tick_position(west_id, true).x - west_spot.x)
+		east_dx = maxf(east_dx, pair_views.tick_position(east_id, true).x - east_spot.x)
+	assert_float(west_dx).is_less(-0.55)
+	assert_float(east_dx).is_greater(0.55)
+	pair_views.free()
+	pair_world.free_all()
+
+
+func test_scanner_officer_stays_centered_for_checks_and_resets_on_snap() -> void:
+	var sec := SecurityTestWorld.make(false, 19)
+	sec.world.auto_staff = false
+	var officer_id := StaffTestKit.seat(sec.world.staff, sec.station, StaffMember.Slot.PRIMARY)
+	var views := _make_views(sec.world)
+	views.sync(true)
+	var spot_world := sec.world.grid.cell_to_world(StaffSpots.spot_of(sec.world.grid, sec.station))
+	var idle_yaw := views.post_yaw(sec.station)
+
+	var p := _spawn_scanner_pax(sec.world, sec.station, 1, true, true)
+	var body_ticks := 0
+	var repack_ticks := 0
+	var body_drift := 0.0
+	var repack_drift := 0.0
+	var min_sep := INF
+	for _t in 260:
+		sec.world.step()
+		views.draw()
+		if p.security_phase == SecurityRuntime.Phase.BODY_CHECK:
+			body_ticks += 1
+			var pos := views.tick_position(officer_id, true)
+			body_drift = maxf(body_drift, pos.distance_to(spot_world))
+			var pax_pos := (
+				sec.world.sim.world_position(p) + SecurityLooks.target_offset(sec.world.sim, p)
+			)
+			min_sep = minf(min_sep, pos.distance_to(pax_pos))
+			(
+				assert_float(
+					absf(angle_difference(views.node_for(officer_id).rotation.y, idle_yaw))
+				)
+				. is_less(0.02)
+			)
+		elif p.security_phase == SecurityRuntime.Phase.REPACK:
+			repack_ticks += 1
+			var pos := views.tick_position(officer_id, true)
+			repack_drift = maxf(repack_drift, pos.distance_to(spot_world))
+			var pax_pos := (
+				sec.world.sim.world_position(p) + SecurityLooks.target_offset(sec.world.sim, p)
+			)
+			min_sep = minf(min_sep, pos.distance_to(pax_pos))
+		if sec.cleared.has(p.id):
+			break
+
+	assert_int(body_ticks).is_greater(10)
+	assert_int(repack_ticks).is_greater(10)
+	assert_float(body_drift).is_less(0.001)
+	assert_float(repack_drift).is_less(0.001)
+	assert_float(min_sep).is_greater(0.95)
+
+	# Cleared passenger triggers sidestep; sync(true) resets sidestep state cleanly.
+	var stepped := false
+	for _t in 20:
+		sec.world.step()
+		views.draw()
+		if views.tick_position(officer_id, true).distance_to(spot_world) > 0.2:
+			stepped = true
+			break
+	assert_bool(stepped).is_true()
+	p.stage = Passenger.Stage.MADE
+	views.sync(true)
+	views.draw()
+	assert_float(views.node_for(officer_id).position.distance_to(spot_world)).is_less(0.001)
+	assert_float(absf(angle_difference(views.node_for(officer_id).rotation.y, idle_yaw))).is_less(
+		0.001
+	)
+	views.free()
+	sec.world.free_all()

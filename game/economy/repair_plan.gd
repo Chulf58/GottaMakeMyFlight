@@ -731,8 +731,15 @@ func _new_choices(leg: int, sources: Array) -> Array:
 			if spot != BuildObjectDef.NO_CELL:
 				if not _free_for_piece([spot] as Array[Vector2i], {}, false):
 					continue
-				# Staff must walk to the spot, so floor joins it to the walk.
-				link = _spot_link(spot, footprint, walk)
+				# A walk-through scanner's spot sits at its secured exit, so staff
+				# reach it straight through the passage from the walk (StaffSpots.reach()).
+				if def.walk_through and spot == next:
+					if not _passage_open(cell, facing, def.size.y + 1):
+						continue
+					link = [spot] as Array[Vector2i]
+				else:
+					# Staff must walk to the spot, so floor joins it to the walk.
+					link = _spot_link(spot, footprint, walk)
 				if link.is_empty():
 					continue
 				for each in link:
@@ -788,6 +795,18 @@ func _spot_link(spot: Vector2i, footprint: Dictionary, walk: Dictionary) -> Arra
 				return path
 			queue.append(next)
 	return [] as Array[Vector2i]
+
+
+func _passage_open(entry: Vector2i, facing: int, steps: int) -> bool:
+	var back := BuildObjectDef.rotate_offset(Vector2i(0, -1), facing)
+	var side := BuildGrid.SIDE_STEP.find(back)
+	var cur := entry
+	for _i in steps:
+		var wall := _grid.wall_kind(cur, side)
+		if wall != BuildGrid.WallKind.NONE and wall != BuildGrid.WallKind.DOOR:
+			return false
+		cur += back
+	return true
 
 
 ## New exits: where one may stand, reached through its service cell.
