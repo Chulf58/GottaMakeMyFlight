@@ -99,6 +99,7 @@ Adapted from Dome Farmer for this Godot 4.7.2 project in `game/` using Toon Seri
 - Pass `--audio-driver Dummy` on every non-player Godot run.
 - Windowed runs need `--display-driver windows --rendering-driver vulkan`.
 - **One windowed Godot run at a time, project-wide** (including Godot MCP); concurrent runs corrupt the import cache. Batch subjects and hold the slot.
+- **Never launch windowed or background Godot runs during a user playtest** (probes, plate renders, gdUnit4 suites, or automated playtests); queue Godot work and run only read-only analysis until the user says playtesting is done (ruled 2026-11-30).
 - Run `--import` after adding/moving `.gd` files or re-exporting assets into `game/`, before testing or rendering.
 - Commit the `.uid` file generated next to every new `.gd` after import (ruled 2026-10-28).
 - After merging into `main` with added/moved `.gd` files, run headless `--import` on `main` before any playtest, probe, or MCP launch (ruled 2026-10-27).
