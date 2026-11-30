@@ -118,6 +118,7 @@ var _wish_masked := {}
 ## parented in _ready(), so a views node that never enters the tree leaves no
 ## orphan behind.
 var _late_marks: MultiMeshInstance3D
+var _contact_shadows: MultiMeshInstance3D
 ## Free nodes per body (PassengerLooks.BODIES).
 var _pool: Array[Array] = []
 ## Passenger id -> node.
@@ -241,6 +242,8 @@ func _ready() -> void:
 	add_child(_badge_root)
 	_late_marks = _make_late_marks()
 	add_child(_late_marks)
+	_contact_shadows = ContactShadow.make_batch("ContactShadows")
+	add_child(_contact_shadows)
 	if clock != null:
 		clock.ticked.connect(_on_ticked)
 	if save_game != null:
@@ -377,6 +380,7 @@ func sync() -> void:
 	if _checked_bags != null:
 		_checked_bags.sync(sim, _nodes, _cur)
 	_markers.sync()
+	_sync_contact_shadows(false)
 
 
 ## Moves each tick position in `steers` (passenger id -> the door steer it was
@@ -564,6 +568,14 @@ func draw() -> void:
 	_sync_security_views(alpha)
 	if _checked_bags != null:
 		_checked_bags.draw(_nodes, _turns, alpha, sim, _props, now)
+	_sync_contact_shadows(true)
+
+
+func _sync_contact_shadows(build_batch: bool) -> void:
+	var grid: BuildGrid = sim.grid if sim != null else null
+	ContactShadow.sync_passengers(
+		grid, _nodes, _cur, _props, _checked_bags, ghosts, _contact_shadows, build_batch
+	)
 
 
 func _sync_fidget_frames(now: float) -> void:

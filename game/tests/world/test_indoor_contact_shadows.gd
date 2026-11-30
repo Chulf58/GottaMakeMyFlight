@@ -1,0 +1,273 @@
+class_name TestIndoorContactShadows
+extends GdUnitTestSuite
+## Verifies indoor Sun shadow suppression (SHADOW_CASTING_SETTING_OFF) and
+## contact-shadow batching across BuildView, PassengerViews, StaffCharacters,
+## and BaggageViews while keeping outdoor entities casting crisp Sun shadows.
+
+var _world: PassengerTestWorld
+
+
+func before() -> void:
+	PassengerTestWorld.tracker = self
+
+
+func after() -> void:
+	PassengerTestWorld.tracker = null
+
+
+func after_test() -> void:
+	if _world != null:
+		_world.free_all()
+		_world = null
+
+
+static func _enclosed_room_grid() -> BuildGrid:
+	var grid := BuildGrid.new(Vector2i(14, 10))
+	for y in range(2, 7):
+		for x in range(2, 8):
+			grid.apply(BuildEdit.paint_floor(Vector2i(x, y), BuildGrid.FLOOR_TILE, 1))
+	EnclosureKit.close_floor(grid)
+	# Outdoor paving strip outside the enclosed room.
+	for y in range(3, 6):
+		for x in range(9, 13):
+			grid.apply(BuildEdit.paint_floor(Vector2i(x, y), BuildGrid.FLOOR_TILE, 1))
+	return grid
+
+
+static func _all_mesh_cast_modes(root: Node3D) -> Array[int]:
+	var modes: Array[int] = []
+	for child in root.find_children("*", "MeshInstance3D", true, false):
+		modes.append((child as MeshInstance3D).cast_shadow)
+	return modes
+
+
+func test_build_view_toggles_furniture_shadows_and_contact_blobs_on_enclosure_change() -> void:
+	var grid := _enclosed_room_grid()
+	var door_id := grid.apply(BuildEdit.place_object(&"entrance_door", Vector2i(4, 6), 2)).object_id
+	var desk_id := grid.apply(BuildEdit.place_object(&"checkin_desk", Vector2i(3, 3), 0)).object_id
+	var chain_id := (
+		grid.apply(BuildEdit.place_object(&"metal_pole_chain", Vector2i(6, 3), 0)).object_id
+	)
+	var out_bench_id := (
+		grid.apply(BuildEdit.place_object(&"bench_1a", Vector2i(10, 3), 0)).object_id
+	)
+	assert_int(out_bench_id).is_greater(0)
+
+	var view := auto_free(BuildView.new()) as BuildView
+	add_child(view)
+	view.refresh(grid)
+
+	# Door casts no shadow and adds no contact blob.
+	for mode in _all_mesh_cast_modes(view.object_node(door_id)):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	# Indoor desk + chain posts disable Sun shadow and receive 1 + 2 = 3 contact blobs.
+	for id: int in [desk_id, chain_id]:
+		var modes := _all_mesh_cast_modes(view.object_node(id))
+		assert_int(modes.size()).is_greater(0)
+		for mode in modes:
+			assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	# Outdoor bench keeps Sun shadow casting ON and gets no contact blob.
+	for mode in _all_mesh_cast_modes(view.object_node(out_bench_id)):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	assert_int(ContactShadow.batch_count(view)).is_equal(3)
+
+	# Opening a wall turns the whole room outdoor: indoor furniture restores Sun shadows.
+	assert_bool(grid.apply(BuildEdit.remove_wall(Vector2i(7, 4), BuildGrid.Side.EAST)).ok).is_true()
+	view.refresh(grid)
+	for mode in _all_mesh_cast_modes(view.object_node(desk_id)):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	assert_int(ContactShadow.batch_count(view)).is_equal(0)
+
+	# Closing the wall again suppresses Sun shadows and restores the 3 contact blobs.
+	assert_bool(grid.apply(BuildEdit.place_wall(Vector2i(7, 4), BuildGrid.Side.EAST)).ok).is_true()
+	view.refresh(grid)
+	for mode in _all_mesh_cast_modes(view.object_node(desk_id)):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	assert_int(ContactShadow.batch_count(view)).is_equal(3)
+
+
+func test_passenger_views_toggle_shadows_and_contact_blobs_on_crossing() -> void:
+	var grid := _enclosed_room_grid()
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(4, 6), 2)
+	PassengerTestWorld.place(grid, &"checkin_desk", Vector2i(3, 3), 0)
+	_world = PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(30, 40))
+	var views := auto_free(PassengerViews.new()) as PassengerViews
+	views.clock = _world.clock
+	views.sim = _world.sim
+	add_child(views)
+
+	var pid := _world.sim.spawn_now(PassengerTestWorld.FLIGHT)
+	_world.step()
+	var p := _world.passenger(pid)
+	var node := views.node_for(pid)
+	assert_object(node).is_not_null()
+
+	# Place passenger outdoors at (10, 4) -> Sun shadow ON, no contact blob.
+	p.stage = Passenger.Stage.TO_CHECKIN
+	p.at = Vector2i(10, 4)
+	p.clear_path()
+	views.snap()
+	for mode in _all_mesh_cast_modes(node):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	assert_int(ContactShadow.batch_count(views)).is_equal(0)
+
+	# Move passenger indoors to (4, 4) -> Sun shadow OFF, 1 circular contact blob.
+	p.at = Vector2i(4, 4)
+	views.snap()
+	for mode in _all_mesh_cast_modes(node):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	assert_int(ContactShadow.batch_count(views)).is_equal(1)
+
+	# Seated passenger indoors keeps Sun shadow OFF and suppresses extra contact blob.
+	node.set_meta(&"seated", true)
+	views.draw()
+	assert_int(ContactShadow.batch_count(views)).is_equal(0)
+
+	# Standing again indoors restores the contact blob, then walking outdoors restores Sun shadow.
+	node.set_meta(&"seated", false)
+	views.draw()
+	assert_int(ContactShadow.batch_count(views)).is_equal(1)
+	p.at = Vector2i(11, 4)
+	views.snap()
+	for mode in _all_mesh_cast_modes(node):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	assert_int(ContactShadow.batch_count(views)).is_equal(0)
+
+
+func test_staff_characters_toggle_sun_shadows_and_hide_blob_when_elevated_on_belt() -> void:
+	var grid := _enclosed_room_grid()
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(4, 6), 2)
+	var desk_id := PassengerTestWorld.place(grid, &"checkin_desk", Vector2i(3, 3), 0)
+	var belt_cell := Vector2i(4, 2)
+	grid.apply(BuildEdit.place_object(&"baggage_belt", belt_cell, 0))
+	_world = PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(30, 40))
+	_world.auto_staff = false
+
+	var chars := auto_free(StaffCharacters.new()) as StaffCharacters
+	chars.clock = _world.clock
+	chars.staff = _world.staff
+	add_child(chars)
+
+	var sid := _world.staff.hire(StaffMember.Role.CHECKIN)
+	var m := _world.staff.get_member(sid)
+	m.station = desk_id
+	m.at = _world.staff.spot_of(desk_id)
+	m.clear_path()
+	m.state = StaffMember.State.ON_DUTY
+	_world.staff.rederive()
+	chars.sync(true)
+	chars.draw()
+
+	var node := chars.node_for(sid)
+	assert_object(node).is_not_null()
+	for mode in _all_mesh_cast_modes(node):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	assert_int(ContactShadow.batch_count(chars)).is_equal(1)
+
+	# Stepping onto a baggage belt elevates the staff member -> contact blob hides (no float).
+	m.at = belt_cell
+	chars.sync(true)
+	chars.draw()
+	assert_int(ContactShadow.batch_count(chars)).is_equal(0)
+
+	# Moving outdoors restores Sun shadow casting and keeps contact blob hidden.
+	m.state = StaffMember.State.WALKING_OUT
+	m.at = Vector2i(10, 4)
+	chars.sync(true)
+	chars.draw()
+	for mode in _all_mesh_cast_modes(node):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	assert_int(ContactShadow.batch_count(chars)).is_equal(0)
+
+
+func test_baggage_views_disable_sun_shadows_indoors_and_keep_apron_cart_shadows() -> void:
+	var bag_world := BagTestWorld.make(self, 600)
+	var desk := bag_world.line()
+	# Enclose the check-in desk and belt inside walls so the belt is indoor.
+	EnclosureKit.close_floor(bag_world.grid)
+	var views := auto_free(BaggageViews.new()) as BaggageViews
+	views.clock = bag_world.clock
+	views.sim = bag_world.sim
+	add_child(views)
+
+	var bag := bag_world.sim.check_in(1, BagTestWorld.FLIGHT, desk)
+	bag_world.step()
+	views.draw()
+	var bag_node := views.node_for(bag.id)
+	assert_object(bag_node).is_not_null()
+	for mode in _all_mesh_cast_modes(bag_node):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	# Elevated belt bags get no floating floor contact shadow.
+	assert_int(ContactShadow.batch_count(views)).is_equal(0)
+
+	# Remove walls to expose the bag outdoors -> Sun shadow casting returns.
+	(
+		assert_bool(
+			bag_world.grid.apply(BuildEdit.remove_wall(Vector2i(1, 0), BuildGrid.Side.NORTH)).ok
+		)
+		. is_true()
+	)
+	(
+		assert_bool(
+			bag_world.grid.apply(BuildEdit.remove_wall(Vector2i(1, 1), BuildGrid.Side.NORTH)).ok
+		)
+		. is_true()
+	)
+	views.draw()
+	for mode in _all_mesh_cast_modes(bag_node):
+		assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+
+
+func test_shuttle_cart_toggles_sun_shadow_and_contact_blob_across_bay_door() -> void:
+	var bag_world := BagTestWorld.make(self, 600)
+	var desk := bag_world.line()
+	var cart_id := bag_world.cart()
+	EnclosureKit.close_floor(bag_world.grid)
+
+	var mode := auto_free(BuildMode.new()) as BuildMode
+	mode.starter_shell = false
+	add_child(mode)
+	mode.set_process(false)
+	var build_view := mode.get_node("BuildView") as BuildView
+	build_view.refresh(bag_world.grid)
+	bag_world.sim.build_mode = mode
+
+	var views := auto_free(BaggageViews.new()) as BaggageViews
+	views.clock = bag_world.clock
+	views.sim = bag_world.sim
+	add_child(views)
+
+	var parked_before := ContactShadow.batch_count(build_view)
+	var bag := bag_world.sim.check_in(1, BagTestWorld.FLIGHT, desk)
+	bag_world.run_to(bag.cutoff_tick)
+	assert_int(bag_world.sim.shuttles().size()).is_equal(1)
+	views.draw()
+	# Parked cart hides so BuildView drops its contact shadow; indoor shuttle gets one.
+	assert_bool(build_view.object_node(cart_id).visible).is_false()
+	build_view._process(0.016)
+	assert_int(ContactShadow.batch_count(build_view)).is_less(parked_before)
+
+	var shuttle_node: Node3D = null
+	for child in views.get_children():
+		if child is Node3D and (child as Node3D).visible and child.name != "ContactShadows":
+			if child.find_child("Cart_Bags_Mesh", true, false) != null:
+				shuttle_node = child
+				break
+	assert_object(shuttle_node).is_not_null()
+	for mode_val in _all_mesh_cast_modes(shuttle_node):
+		assert_int(mode_val).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	assert_int(ContactShadow.batch_count(views)).is_equal(1)
+
+	# Advance until the shuttle exits through the bay door onto the outdoor apron.
+	var saw_outdoor := false
+	for _i in 200:
+		bag_world.step()
+		views.draw()
+		var cell := bag_world.grid.world_to_cell(shuttle_node.position)
+		if not bag_world.grid.is_indoor(cell):
+			saw_outdoor = true
+			for mode_val in _all_mesh_cast_modes(shuttle_node):
+				assert_int(mode_val).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+			assert_int(ContactShadow.batch_count(views)).is_equal(0)
+			break
+	assert_bool(saw_outdoor).is_true()

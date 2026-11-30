@@ -73,9 +73,12 @@ var _arch_nodes: Dictionary = {}
 var _drawn_grid_id := 0
 var _floor_version := -1
 var _wall_version := -1
+var _enclosure_version := -1
 var _wall_kind_source := Callable()
 var _interior_lights_root := Node3D.new()
 var _interior_lights: Array[OmniLight3D] = []
+var _contact_shadows: MultiMeshInstance3D
+var _cart_vis: Dictionary = {}
 var _glass_night_mat: StandardMaterial3D
 var _floor_night_mat: ShaderMaterial
 var _night_glow := 0.0
@@ -194,16 +197,21 @@ func _ready() -> void:
 	_area.mesh = PlaneMesh.new()
 	_area.material_override = _solid(AREA_COLOR)
 	add_child(_area)
+	_contact_shadows = ContactShadow.make_batch("ContactShadows")
+	add_child(_contact_shadows)
 	_interior_lights_root.name = "InteriorLights"
 	add_child(_interior_lights_root)
 	if _grid != null:
 		_rebuild_interior_lights()
+		_rebuild_contact_shadows()
 
 
 func _process(_delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera != null:
 		update_cutaway(camera.global_basis.z)
+	if not _cart_vis.is_empty() and _cart_visibility_changed():
+		_rebuild_contact_shadows()
 
 
 ## Points the cutaway at a camera whose direction toward the eye is
@@ -273,6 +281,8 @@ func _sync_bin_props(sim: PassengerSim) -> void:
 				if prop != null:
 					prop.name = "ContrabandProp"
 					mount.add_child(prop)
+		if ContactShadow.is_node_indoor(bin_node):
+			ContactShadow.set_indoor_shadow(bin_node, true, true)
 
 
 func _sync_arch_beacons(sim: PassengerSim, alpha: float) -> void:
@@ -282,6 +292,8 @@ func _sync_arch_beacons(sim: PassengerSim, alpha: float) -> void:
 		var lamp := arch_node.find_child("Arch_Lamp", true, false) as MeshInstance3D
 		if lamp == null:
 			lamp = _make_arch_lamp(arch_node)
+			if ContactShadow.is_node_indoor(arch_node):
+				ContactShadow.set_indoor_shadow(arch_node, true, true)
 		var mat := (
 			(lamp.get_meta("beacon_mat") as StandardMaterial3D)
 			if lamp.has_meta("beacon_mat")
@@ -394,8 +406,10 @@ func refresh(grid: BuildGrid) -> void:
 	var new_grid := grid.grid_id() != _drawn_grid_id
 	var floor_ver := grid.floor_version()
 	var wall_ver := grid.wall_version()
+	var enc_ver := grid.enclosure_version()
 	var floor_dirty := new_grid or floor_ver != _floor_version
 	var wall_dirty := new_grid or wall_ver != _wall_version or wall_kind_source != _wall_kind_source
+	var enc_dirty := new_grid or enc_ver != _enclosure_version
 	_grid = grid
 	_drawn_grid_id = grid.grid_id()
 	if new_grid:
@@ -405,6 +419,7 @@ func refresh(grid: BuildGrid) -> void:
 		_stall_nodes.clear()
 		_bin_nodes.clear()
 		_arch_nodes.clear()
+		_cart_vis.clear()
 	if new_grid or floor_dirty:
 		(_area.mesh as PlaneMesh).size = Vector2(grid.size)
 		_area.position = grid.origin + Vector3(grid.size.x / 2.0, AREA_Y, grid.size.y / 2.0)
@@ -423,11 +438,16 @@ func refresh(grid: BuildGrid) -> void:
 			_wall_kinds[edge] = wall_kind_source.call(Vector2i(edge.x, edge.y), edge.z)
 		_wall_version = wall_ver
 		_wall_kind_source = wall_kind_source
-	var doors_changed := _sync_objects()
+	var sync_flags := _sync_objects(enc_dirty)
+	var doors_changed := bool(sync_flags[0])
+	var objects_changed := bool(sync_flags[1])
 	_sync_all_arch_badges()
+	_enclosure_version = enc_ver
 	if floor_dirty or wall_dirty or doors_changed:
 		_draw_walls()
 		_rebuild_interior_lights()
+	if enc_dirty or objects_changed:
+		_rebuild_contact_shadows()
 
 
 func set_night_glow(strength: float) -> void:
@@ -454,7 +474,12 @@ func _sync_all_arch_badges() -> void:
 		return
 	var lanes := _grid.recognised_lanes()
 	for arch_id: int in _arch_nodes:
-		_sync_arch_badge(_arch_nodes[arch_id], lanes.is_fast_track(arch_id))
+		var arch_node: Node3D = _arch_nodes[arch_id]
+		var had_badge := arch_node.get_node_or_null("FastTrackBadge") != null
+		_sync_arch_badge(arch_node, lanes.is_fast_track(arch_id))
+		var has_badge := arch_node.get_node_or_null("FastTrackBadge") != null
+		if has_badge and not had_badge and ContactShadow.is_node_indoor(arch_node):
+			ContactShadow.set_indoor_shadow(arch_node, true, true)
 
 
 func _draw_floors() -> void:
@@ -543,8 +568,9 @@ func _place(placed: Dictionary, piece: String, at: Transform3D) -> void:
 	placed[piece].append(at)
 
 
-func _sync_objects() -> bool:
+func _sync_objects(enc_dirty: bool) -> Array[bool]:
 	var doors_changed := false
+	var objects_changed := false
 	var live := _grid.object_ids()
 	for object_id in _object_nodes.keys():
 		var node: Node3D = _object_nodes[object_id]
@@ -556,30 +582,86 @@ func _sync_objects() -> bool:
 			_stall_nodes.erase(object_id)
 			_bin_nodes.erase(object_id)
 			_arch_nodes.erase(object_id)
+			_cart_vis.erase(object_id)
+			objects_changed = true
+		elif enc_dirty:
+			var existing_rec: Dictionary = node.get_meta("record")
+			var existing_id := StringName(existing_rec["def"])
+			if not BuildCatalog.is_any_door(existing_id):
+				var edef := BuildCatalog.get_def(existing_id)
+				ContactShadow.set_indoor_shadow(node, _is_record_indoor(existing_rec, edef))
 	for object_id in live:
 		if _object_nodes.has(object_id):
 			continue
 		var record := _grid.get_object(object_id)
-		if BuildCatalog.is_any_door(record["def"]):
+		var def_id := StringName(record["def"])
+		if BuildCatalog.is_any_door(def_id):
 			doors_changed = true
-		var def := BuildCatalog.get_def(record["def"])
+		var def := BuildCatalog.get_def(def_id)
 		var created := make_object_node(def, null)
 		created.set_meta("record", record)
 		created.transform = object_transform(
 			_grid, def.footprint(record["anchor"], record["facing"]), record["facing"]
 		)
-		if BuildCatalog.is_any_door(record["def"]):
+		if BuildCatalog.is_any_door(def_id):
 			_disable_door_shadows_and_bind_glass(created)
-		if record["def"] == &"toilet_stall":
+		else:
+			ContactShadow.set_indoor_shadow(created, _is_record_indoor(record, def))
+		if def_id == &"toilet_stall":
 			StallDoors.apply(created, 0.0)
 			_stall_nodes[object_id] = created
-		elif record["def"] == SecurityLanes.CONFISCATION_BIN:
+		elif def_id == SecurityLanes.CONFISCATION_BIN:
 			_bin_nodes[object_id] = created
-		elif record["def"] == SecurityLanes.ARCH:
+		elif def_id == SecurityLanes.ARCH:
 			_arch_nodes[object_id] = created
+		elif def_id == BaggageSim.CART_DEF:
+			_cart_vis[object_id] = created.visible
 		add_child(created)
 		_object_nodes[object_id] = created
-	return doors_changed
+		objects_changed = true
+	return [doors_changed, objects_changed]
+
+
+func _is_record_indoor(record: Dictionary, def: BuildObjectDef) -> bool:
+	if _grid == null or def == null:
+		return false
+	for cell in def.footprint(record["anchor"], record["facing"]):
+		if _grid.is_indoor(cell):
+			return true
+	return false
+
+
+func _cart_visibility_changed() -> bool:
+	var changed := false
+	for cart_id: int in _cart_vis.keys():
+		var node: Node3D = _object_nodes.get(cart_id)
+		if node == null or not is_instance_valid(node):
+			_cart_vis.erase(cart_id)
+			changed = true
+			continue
+		if bool(_cart_vis[cart_id]) != node.visible:
+			_cart_vis[cart_id] = node.visible
+			changed = true
+	return changed
+
+
+func _rebuild_contact_shadows() -> void:
+	if _contact_shadows == null or _grid == null:
+		return
+	var entries: Array[Dictionary] = []
+	var floor_y := _grid.origin.y + ContactShadow.CONTACT_Y
+	for object_id in _object_nodes:
+		var node: Node3D = _object_nodes[object_id]
+		if not is_instance_valid(node) or not node.visible:
+			continue
+		var record: Dictionary = node.get_meta("record")
+		var def_id := StringName(record["def"])
+		var def := BuildCatalog.get_def(def_id)
+		if not _is_record_indoor(record, def):
+			continue
+		var yaw := -float(record["facing"]) * PI / 2.0
+		ContactShadow.append_furniture_entries(entries, def_id, node.transform.origin, yaw, floor_y)
+	ContactShadow.apply_batch(_contact_shadows, entries)
 
 
 ## Sets the instances of each named piece from `placed` (piece -> transforms
