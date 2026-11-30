@@ -11,6 +11,7 @@ const UI_SCALE := 1.25
 var _port: SubViewport
 var _mode: BuildMode
 var _menu: BuildMenu
+var _saved_root: Dictionary = {}
 
 
 func before() -> void:
@@ -30,6 +31,17 @@ func before() -> void:
 
 func after() -> void:
 	_port.free()
+
+
+func after_test() -> void:
+	if _saved_root.is_empty():
+		return
+	var root := get_tree().root
+	root.size = _saved_root["size"]
+	root.content_scale_mode = _saved_root["mode"]
+	root.content_scale_aspect = _saved_root["aspect"]
+	root.content_scale_factor = _saved_root["scale"]
+	_saved_root.clear()
 
 
 func _tray_tools() -> Array:
@@ -216,20 +228,22 @@ func test_an_item_with_no_info_has_no_hover_card() -> void:
 
 func test_ultrawide_canvas_items_stretch_places_tooltip_in_bottom_right() -> void:
 	var root := get_tree().root
-	var saved_size := root.size
-	var saved_mode := root.content_scale_mode
-	var saved_aspect := root.content_scale_aspect
-	var saved_scale := root.content_scale_factor
+	_saved_root = {
+		"size": root.size,
+		"mode": root.content_scale_mode,
+		"aspect": root.content_scale_aspect,
+		"scale": root.content_scale_factor,
+	}
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	root.content_scale_factor = UI_SCALE
 	root.size = Vector2i(3426, 1353)
 
-	var mode := BuildMode.new()
+	var mode: BuildMode = auto_free(BuildMode.new())
 	mode.grid_size = Vector2i(20, 20)
 	root.add_child(mode)
 	mode.set_process(false)
-	var menu := BuildMenu.new()
+	var menu: BuildMenu = auto_free(BuildMenu.new())
 	menu.build_mode = mode
 	root.add_child(menu)
 	mode.set_tool(BuildMode.Tool.NONE)
@@ -238,7 +252,7 @@ func test_ultrawide_canvas_items_stretch_places_tooltip_in_bottom_right() -> voi
 	await await_idle_frame()
 
 	var card := menu.card(BuildMode.Tool.DESK) as ItemCardButton
-	var popup := PopupPanel.new()
+	var popup: PopupPanel = auto_free(PopupPanel.new())
 	root.add_child(popup)
 	popup.add_child(card._make_custom_tooltip(card.tooltip_text))
 	await await_idle_frame()
@@ -261,11 +275,3 @@ func test_ultrawide_canvas_items_stretch_places_tooltip_in_bottom_right() -> voi
 	assert_float(popup_r.end.x).is_equal_approx(layout.x - float(HudLayout.MARGIN), 1.5)
 	assert_float(popup_r.end.y).is_equal_approx(layout.y - float(HudLayout.MARGIN), 1.5)
 	assert_bool(Rect2(Vector2.ZERO, layout).encloses(popup_r)).is_true()
-
-	popup.free()
-	menu.free()
-	mode.free()
-	root.size = saved_size
-	root.content_scale_mode = saved_mode
-	root.content_scale_aspect = saved_aspect
-	root.content_scale_factor = saved_scale

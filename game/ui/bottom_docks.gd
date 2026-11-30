@@ -10,6 +10,8 @@ extends RefCounted
 
 ## Maximum dock width reserved beside the centred CategoryBar (DebugCorner bottom-right).
 const DOCK_W := 112.0
+## Minimum readable scroll height reserved for AlertHistoryScroll when open.
+const TRAY_MIN_SCROLL_H := 120.0
 ## Controls that grow up from the bottom-left corner (FollowCard): LeftColumn
 ## cards stop a GAP above them.
 const LEFT_FLOOR_GROUP := &"left_column_floor"
@@ -46,9 +48,9 @@ static func top(layer: Vector2, bar_width: float) -> float:
 	return layer.y - left_floor_bottom(layer.x, bar_width, HudLayout.LIST_W)
 
 
-## How far up from the bottom edge bottom-left corner cards (PassengerInspect,
-## FollowCard) start: at HudLayout.MARGIN when horizontally clear of CategoryBar,
-## or a GAP above CategoryBar when viewport width brings the bar within GROUP_GAP.
+## How far up from the bottom edge bottom-left corner cards (FollowCard) start:
+## at HudLayout.MARGIN when horizontally clear of CategoryBar, or a GAP above
+## CategoryBar when viewport width brings the bar within GROUP_GAP.
 static func left_floor_bottom(
 	layer_width: float, bar_width: float, left_width: float = -1.0
 ) -> float:
@@ -109,24 +111,6 @@ static func right_stop_y(
 	return stop
 
 
-## Bottom offset from viewport bottom for a left-anchored inspect card
-## (`card_width` wide at MARGIN from left edge): sits at MARGIN when clear of
-## CategoryBar, BuildTray/StatusCard/StaffCard, and any other LEFT_FLOOR_GROUP
-## control, lifting GAP above whichever sits under its x-band.
-static func left_inspect_bottom(
-	tree: SceneTree,
-	layer: Vector2,
-	card_width: float,
-	bar_width: float,
-	tray_open: bool,
-	stack_top: float,
-	ignore: Control = null
-) -> float:
-	return _corner_floor_bottom(
-		tree, layer, card_width, bar_width, tray_open, stack_top, false, ignore
-	)
-
-
 ## Bottom offset from viewport bottom for a right-anchored inspect card
 ## (`card_width` wide at MARGIN from right edge): sits at MARGIN when clear of
 ## CategoryBar, BuildTray/StatusCard/StaffCard, and any other RIGHT_FLOOR_GROUP
@@ -141,38 +125,31 @@ static func right_floor_bottom(
 	stack_top: float,
 	ignore: Control = null
 ) -> float:
-	return _corner_floor_bottom(
-		tree, layer, card_width, bar_width, tray_open, stack_top, true, ignore
+	var band_start := layer.x - float(HudLayout.MARGIN) - card_width
+	var band_end := layer.x - float(HudLayout.MARGIN)
+	return _band_floor_bottom(
+		tree, layer, band_start, band_end, bar_width, tray_open, stack_top, ignore
 	)
 
 
-static func _corner_floor_bottom(
+static func _band_floor_bottom(
 	tree: SceneTree,
 	layer: Vector2,
-	card_width: float,
+	band_start: float,
+	band_end: float,
 	bar_width: float,
 	tray_open: bool,
 	stack_top: float,
-	is_right: bool,
 	ignore: Control = null
 ) -> float:
 	var bottom_y := float(HudLayout.MARGIN)
-	var band_start := (
-		layer.x - float(HudLayout.MARGIN) - card_width if is_right else float(HudLayout.MARGIN)
-	)
-	var band_end := (
-		layer.x - float(HudLayout.MARGIN) if is_right else float(HudLayout.MARGIN) + card_width
-	)
-	if bar_width > 0.0 and _centred_intrudes(layer.x, bar_width, band_start, band_end, is_right):
+	if bar_width > 0.0 and _centred_intrudes_band(layer.x, bar_width, band_start, band_end):
 		bottom_y = maxf(bottom_y, float(BuildMenu.MARGIN + BuildMenu.BAR_H + HudLayout.GAP))
-	if (
-		tray_open
-		and _centred_intrudes(layer.x, float(HudLayout.TRAY_W), band_start, band_end, is_right)
-	):
+	if tray_open and _centred_intrudes_band(layer.x, float(HudLayout.TRAY_W), band_start, band_end):
 		bottom_y = maxf(bottom_y, stack_top + float(HudLayout.GAP))
 	elif (
 		stack_top > float(BuildMenu.MARGIN + BuildMenu.BAR_H)
-		and _centred_intrudes(layer.x, float(BuildMenu.COLUMN_W), band_start, band_end, is_right)
+		and _centred_intrudes_band(layer.x, float(BuildMenu.COLUMN_W), band_start, band_end)
 	):
 		bottom_y = maxf(bottom_y, stack_top + float(HudLayout.GAP))
 	for node in tree.get_nodes_in_group(BOTTOM_STACK_GROUP) if tree != null else []:
@@ -180,10 +157,9 @@ static func _corner_floor_bottom(
 		if stack_card == null or not stack_card.is_visible_in_tree():
 			continue
 		var stack_rect := stack_card.get_global_rect()
-		if stack_rect.has_area() and _rect_intrudes(stack_rect, band_start, band_end, is_right):
+		if stack_rect.has_area() and _rect_intrudes(stack_rect, band_start, band_end):
 			bottom_y = maxf(bottom_y, layer.y - stack_rect.position.y + float(HudLayout.GAP))
-	var group := RIGHT_FLOOR_GROUP if is_right else LEFT_FLOOR_GROUP
-	for node in tree.get_nodes_in_group(group) if tree != null else []:
+	for node in tree.get_nodes_in_group(RIGHT_FLOOR_GROUP) if tree != null else []:
 		var other := node as Control
 		if other == null or other == ignore or not other.is_visible_in_tree():
 			continue
@@ -193,24 +169,30 @@ static func _corner_floor_bottom(
 	return bottom_y
 
 
-static func _centred_intrudes(
-	layer_x: float, strip_w: float, band_start: float, band_end: float, is_right: bool
+static func _centred_intrudes_band(
+	layer_x: float, strip_w: float, band_start: float, band_end: float
 ) -> bool:
-	if is_right:
-		return (layer_x + strip_w) / 2.0 + float(HudLayout.GROUP_GAP) > band_start
-	return band_end + float(HudLayout.GROUP_GAP) > (layer_x - strip_w) / 2.0
+	var half := strip_w / 2.0
+	var center := layer_x / 2.0
+	return (
+		center + half + float(HudLayout.GROUP_GAP) > band_start
+		and band_end + float(HudLayout.GROUP_GAP) > center - half
+	)
 
 
-static func _rect_intrudes(rect: Rect2, band_start: float, band_end: float, is_right: bool) -> bool:
-	if is_right:
-		return rect.end.x + float(HudLayout.GROUP_GAP) > band_start and rect.position.x < band_end
-	return band_end + float(HudLayout.GROUP_GAP) > rect.position.x and rect.end.x > band_start
+static func _rect_intrudes(rect: Rect2, band_start: float, band_end: float) -> bool:
+	return (
+		rect.end.x + float(HudLayout.GROUP_GAP) > band_start
+		and band_end + float(HudLayout.GROUP_GAP) > rect.position.x
+	)
 
 
 ## Top-left viewport position for a lower-right corner card of `card_size`:
 ## right-aligned at HudLayout.MARGIN from the right edge and bottom-aligned via
 ## right_floor_bottom() (clearing CategoryBar, BuildTray, StaffCard, and visible
-## RIGHT_FLOOR_GROUP cards such as DebugCorner/PassengerInspect/StaffInspect),
+## RIGHT_FLOOR_GROUP cards such as DebugCorner/PassengerInspect/StaffInspect).
+## When stacking vertically cannot fit below the top-right rail ceiling, docks
+## immediately left of the right rail at the bottom floor clearing BuildMenu,
 ## clamped inside `layer`.
 static func right_corner_position(
 	tree: SceneTree,
@@ -229,8 +211,31 @@ static func right_corner_position(
 	var x := clampf(layer.x - float(HudLayout.MARGIN) - card_size.x, min_x, max_x)
 	var max_y := maxf(layer.y - card_size.y, 0.0)
 	var min_y := minf(float(HudLayout.MARGIN), max_y)
-	var y := clampf(layer.y - bottom_y - card_size.y, min_y, max_y)
-	return Vector2(x, y)
+	var raw_y := layer.y - bottom_y - card_size.y
+	if raw_y >= _right_tooltip_ceiling(tree):
+		return Vector2(x, clampf(raw_y, min_y, max_y))
+	var left_x := clampf(
+		layer.x - float(HudLayout.MARGIN + HudLayout.RAIL_W + HudLayout.GROUP_GAP) - card_size.x,
+		min_x,
+		max_x
+	)
+	var left_bottom := _band_floor_bottom(
+		tree, layer, left_x, left_x + card_size.x, bar_width, tray_open, stack_top, ignore
+	)
+	var left_y := clampf(layer.y - left_bottom - card_size.y, min_y, max_y)
+	return Vector2(left_x, left_y)
+
+
+static func _right_tooltip_ceiling(tree: SceneTree) -> float:
+	var ceiling := right_ceiling(tree)
+	if tree == null:
+		return ceiling
+	var stack := tree.get_first_node_in_group(AlertStack.GROUP) as AlertStack
+	if stack != null and stack.is_inside_tree() and stack.is_visible_in_tree():
+		var room := stack.room_rect()
+		if room.has_area():
+			ceiling = maxf(ceiling, room.end.y + float(HudLayout.GAP))
+	return ceiling
 
 
 ## Reads bar_w, tray_open, and stack_top from `menu` in `layer` coordinates.
@@ -280,11 +285,14 @@ static func right_ceiling(tree: SceneTree) -> float:
 	if stack.is_tray_open():
 		var tray := stack.get_node_or_null("AlertHistory") as Control
 		var scroll := stack.find_child("AlertHistoryScroll", true, false) as Control
+		var lines := stack.find_child("AlertHistoryLines", true, false) as Control
 		var tray_h := 0.0
 		if tray != null:
 			var scroll_h := scroll.custom_minimum_size.y if scroll != null else 0.0
 			tray_h = maxf(0.0, tray.get_combined_minimum_size().y - scroll_h)
-		y += 2.0 * sep + tray_h
+		var content_h := lines.get_combined_minimum_size().y if lines != null else 0.0
+		var reserve := minf(content_h, TRAY_MIN_SCROLL_H)
+		y += 2.0 * sep + tray_h + reserve
 	elif _stack_has_drawable_cards(stack):
 		y += 2.0 * sep + float(HudLayout.BUTTON_H)
 	return y + float(HudLayout.GROUP_GAP)

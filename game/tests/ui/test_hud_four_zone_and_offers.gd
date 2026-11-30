@@ -544,6 +544,181 @@ func test_hover_target_docks_bottom_right_and_clears_inspect_and_staff_inspect()
 	_hud.refresh()
 
 
+func test_tall_inspect_with_alert_stack_sends_tooltips_left_of_right_rail() -> void:
+	_hud.press_starter_terminal()
+	var pax_sim := _main.get_node("PassengerSim") as PassengerSim
+	var pid := pax_sim.spawn_now("GMF101")
+	var p := pax_sim.get_passenger(pid)
+	for i in PassengerThoughts.CAP:
+		PassengerThoughts.record(
+			p, PassengerThoughts.Kind.FOOD_GIVEN_UP, 100 + i * 20, Vector2i(2, 3), 5
+		)
+	var stack := _stack()
+	for i in 2:
+		var notice := OfferPanel.coral_card(
+			StringName("n_tip_%d" % i), "Notice %d" % i, "Detail line for notice %d" % i
+		)
+		stack.post_notice(StringName("n_tip_%d" % i), notice, 0.0, "Notice %d" % i, "Detail")
+	var hover := HoverTarget.find(_main.get_tree())
+	var signs := FakeSignProvider.new()
+	signs.add(&"toilet_sign", Rect2(380.0, 220.0, 32.0, 32.0), "Toilet room: ready")
+	hover.register_provider(signs)
+	hover.pointer_override = Vector2(396.0, 236.0)
+	var inspect := _hud.find_child("PassengerInspect", true, false) as PassengerInspect
+	var build_menu := _main.get_node("BuildMenu") as BuildMenu
+	var flight_panel := _hud.find_child("FlightPanel", true, false) as Control
+	var alerts_header := stack.find_child("AlertsHeader", true, false) as Control
+
+	for layout: Vector2i in [LAYOUTS[2], LAYOUTS[1]]:
+		_port.size = layout
+		_hud._built.clear()
+		_hud.views.selected_id = pid
+		if build_menu.is_tray_open():
+			build_menu.press_category(build_menu.open_category())
+		_hud.refresh()
+		hover.refresh()
+		await _settle()
+		var ir := inspect.get_global_rect()
+		var fp := flight_panel.get_global_rect()
+		var ah := alerts_header.get_global_rect()
+		var sr := stack.room_rect()
+		var tip := hover.tooltip()
+		var tip_r := tip.get_global_rect()
+		var rail_left := float(layout.x - HudLayout.MARGIN - HudLayout.RAIL_W - HudLayout.GROUP_GAP)
+		assert_bool(tip.visible).is_true()
+		assert_bool(Rect2(Vector2.ZERO, Vector2(layout)).encloses(tip_r)).is_true()
+		assert_bool(tip_r.intersects(ir)).is_false()
+		assert_bool(tip_r.intersects(fp)).is_false()
+		assert_bool(tip_r.intersects(ah)).is_false()
+		if sr.has_area():
+			assert_bool(tip_r.intersects(sr)).is_false()
+		assert_bool(tip_r.intersects(build_menu.bar().get_global_rect())).is_false()
+		assert_float(tip_r.end.x).is_less_equal(rail_left + 1.0)
+
+		build_menu.press_category(1)
+		_hud.refresh()
+		await _settle()
+		var item_card := build_menu.card(BuildMode.Tool.DESK) as ItemCardButton
+		var card_sz := Vector2(304.0, 220.0)
+		var card_pos := Vector2(item_card.card_screen_position(card_sz))
+		var card_r := Rect2(card_pos, card_sz)
+		ir = inspect.get_global_rect()
+		sr = stack.room_rect()
+		assert_bool(Rect2(Vector2.ZERO, Vector2(layout)).encloses(card_r)).is_true()
+		assert_bool(card_r.intersects(ir)).is_false()
+		assert_bool(card_r.intersects(fp)).is_false()
+		assert_bool(card_r.intersects(ah)).is_false()
+		if sr.has_area():
+			assert_bool(card_r.intersects(sr)).is_false()
+		assert_bool(card_r.intersects(build_menu.bar().get_global_rect())).is_false()
+		assert_bool(card_r.intersects(build_menu.tray().get_global_rect())).is_false()
+		assert_float(card_r.end.x).is_less_equal(rail_left + 1.0)
+		build_menu.press_category(1)
+
+	hover.unregister_provider(signs)
+	hover.pointer_override = null
+	for i in 2:
+		stack.drop_notice(StringName("n_tip_%d" % i))
+
+
+func test_open_alert_history_tray_stays_readable_and_clear_of_tall_inspect_on_toggle_frame(
+) -> void:
+	_hud.press_starter_terminal()
+	var pax_sim := _main.get_node("PassengerSim") as PassengerSim
+	var pid := pax_sim.spawn_now("GMF101")
+	var p := pax_sim.get_passenger(pid)
+	for i in PassengerThoughts.CAP:
+		PassengerThoughts.record(
+			p, PassengerThoughts.Kind.FOOD_GIVEN_UP, 100 + i * 20, Vector2i(2, 3), 5
+		)
+	var stack := _stack()
+	for i in 8:
+		var notice := OfferPanel.coral_card(
+			StringName("n_hist_%d" % i), "History %d" % i, "Detail line %d" % i
+		)
+		stack.post_notice(
+			StringName("n_hist_%d" % i), notice, 0.0, "History %d" % i, "Detail line %d" % i
+		)
+	var inspect := _hud.find_child("PassengerInspect", true, false) as PassengerInspect
+	var tray := stack.find_child("AlertHistory", true, false) as Control
+	var scroll := stack.find_child("AlertHistoryScroll", true, false) as ScrollContainer
+	var alerts_header := stack.find_child("AlertsHeader", true, false) as Control
+
+	_port.size = LAYOUTS[2]
+	_hud._built.clear()
+	_hud.views.selected_id = pid
+	_hud.refresh()
+	await _settle()
+
+	# Toggle tray open and check on the very same frame (zero 1-frame overlap).
+	stack.set_tray_open(true)
+	var stack_sep := float(stack.get_theme_constant("separation"))
+	var tray_top := (
+		stack.global_position.y + alerts_header.get_combined_minimum_size().y + 2.0 * stack_sep
+	)
+	var min_tray_end := tray_top + tray.get_combined_minimum_size().y
+	var toggle_ir := inspect.get_global_rect()
+	assert_bool(tray.visible).is_true()
+	assert_float(scroll.custom_minimum_size.y).is_greater_equal(100.0)
+	assert_float(min_tray_end).is_less_equal(
+		toggle_ir.position.y - float(HudLayout.GROUP_GAP) + 1.0
+	)
+
+	await _settle()
+	var laid_tray := tray.get_global_rect()
+	var laid_ir := inspect.get_global_rect()
+	assert_bool(tray.is_visible_in_tree()).is_true()
+	assert_float(scroll.size.y).is_greater_equal(100.0)
+	assert_bool(laid_tray.intersects(laid_ir)).is_false()
+	assert_float(laid_tray.end.y).is_less_equal(
+		laid_ir.position.y - float(HudLayout.GROUP_GAP) + 1.0
+	)
+	stack.set_tray_open(false)
+	for i in 8:
+		stack.drop_notice(StringName("n_hist_%d" % i))
+
+
+func test_short_viewports_with_open_build_tray_never_push_inspect_above_ceiling() -> void:
+	_hud.press_starter_terminal()
+	var pax_sim := _main.get_node("PassengerSim") as PassengerSim
+	var pid := pax_sim.spawn_now("GMF101")
+	var build_menu := _main.get_node("BuildMenu") as BuildMenu
+	var inspect := _hud.find_child("PassengerInspect", true, false) as PassengerInspect
+	var flight_panel := _hud.find_child("FlightPanel", true, false) as Control
+	var stack := _stack()
+	var alerts_header := stack.find_child("AlertsHeader", true, false) as Control
+
+	_hud._built.clear()
+	_hud.views.selected_id = pid
+	build_menu.press_category(0)
+
+	# 800x480: inspect shrinks and clamps below top-right rail without overlapping.
+	_port.size = Vector2i(800, 480)
+	_hud.refresh()
+	await _settle()
+	if inspect.is_visible_in_tree():
+		var ir := inspect.get_global_rect()
+		assert_bool(ir.intersects(flight_panel.get_global_rect())).is_false()
+		assert_bool(ir.intersects(alerts_header.get_global_rect())).is_false()
+		assert_bool(ir.intersects(build_menu.tray().get_global_rect())).is_false()
+		assert_float(ir.position.y).is_greater_equal(
+			alerts_header.get_global_rect().end.y + float(HudLayout.GROUP_GAP) - 1.0
+		)
+
+	# 640x360: floor_y <= ceiling so inspect hides cleanly instead of overlapping rail.
+	_port.size = Vector2i(640, 360)
+	_hud.refresh()
+	await _settle()
+	assert_bool(inspect.visible).is_false()
+
+	# Restoring viewport size reveals inspect again cleanly.
+	_port.size = LAYOUTS[1]
+	_hud.refresh()
+	await _settle()
+	assert_bool(inspect.visible).is_true()
+	build_menu.press_category(0)
+
+
 func test_day1_offer_panel_auto_pops_once_and_gates_stretch_card() -> void:
 	var fresh_port: SubViewport = auto_free(SubViewport.new())
 	fresh_port.size = LAYOUTS[0]

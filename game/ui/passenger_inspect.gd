@@ -82,6 +82,7 @@ var _marked := Label.new()
 var _marked_id := 0
 var _marked_text := ""
 var _fitting := false
+var _hidden_by_fit := false
 
 
 func _init() -> void:
@@ -208,6 +209,9 @@ func _ready() -> void:
 	var panel := get_node_or_null("../../StaffPanel") as StaffPanel
 	if panel != null and panel.card() != null:
 		panel.card().resized.connect(fit)
+	var alerts := get_node_or_null("../AlertStack") as AlertStack
+	if alerts != null:
+		alerts.tray_toggled.connect(fit.unbind(1))
 
 
 func _notification(what: int) -> void:
@@ -264,10 +268,30 @@ func fit() -> void:
 	anchor_bottom = 1.0
 	grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	grow_vertical = Control.GROW_DIRECTION_BEGIN
-	var scroll_changed := _sync_scroll(layer.y - bottom)
+	var floor_y := layer.y - bottom
+	var ceiling := BottomDocks.right_ceiling(get_tree())
+	var avail := floor_y - ceiling
+	var panel_style := get_theme_stylebox("panel")
+	var chrome_y := panel_style.get_minimum_size().y if panel_style != null else 0.0
+	var min_usable := chrome_y + float(HudLayout.BUTTON_H)
+	if avail < min_usable:
+		if visible:
+			_hidden_by_fit = true
+			visible = false
+		_scroll.custom_minimum_size.y = 0.0
+		offset_right = -float(HudLayout.MARGIN)
+		offset_left = -float(HudLayout.MARGIN) - width
+		offset_bottom = -bottom
+		offset_top = -bottom
+		_fitting = false
+		return
+	if _hidden_by_fit:
+		_hidden_by_fit = false
+		visible = _selected() != null or built_card.visible
+	var scroll_changed := _sync_scroll(avail, chrome_y)
 	if scroll_changed or not is_equal_approx(prev_bottom, -bottom):
 		reset_size()
-	var card_h := get_combined_minimum_size().y
+	var card_h := minf(get_combined_minimum_size().y, avail)
 	offset_right = -float(HudLayout.MARGIN)
 	offset_left = -float(HudLayout.MARGIN) - width
 	offset_bottom = -bottom
@@ -275,13 +299,9 @@ func fit() -> void:
 	_fitting = false
 
 
-func _sync_scroll(floor_y: float) -> bool:
-	var ceiling := BottomDocks.right_ceiling(get_tree())
-	var max_h := maxf(0.0, floor_y - ceiling)
-	var panel_style := get_theme_stylebox("panel")
-	var chrome_y := panel_style.get_minimum_size().y if panel_style != null else 0.0
+func _sync_scroll(avail: float, chrome_y: float) -> bool:
 	var content_h := _root.get_combined_minimum_size().y
-	var wanted := minf(content_h, maxf(0.0, max_h - chrome_y))
+	var wanted := minf(content_h, maxf(0.0, avail - chrome_y))
 	if is_equal_approx(_scroll.custom_minimum_size.y, wanted):
 		return false
 	_scroll.custom_minimum_size.y = wanted
@@ -299,6 +319,7 @@ func refresh() -> void:
 	built_card.refresh()
 	actions.refresh()
 	_passenger_rows.visible = p != null
+	_hidden_by_fit = false
 	visible = p != null or built_card.visible
 	if p == null:
 		fit()

@@ -117,6 +117,9 @@ func _ready() -> void:
 	var panel := get_node_or_null("../../StaffPanel") as StaffPanel
 	if panel != null and panel.card() != null:
 		panel.card().resized.connect(fit)
+	var alerts := get_node_or_null("../AlertStack") as AlertStack
+	if alerts != null:
+		alerts.tray_toggled.connect(fit.unbind(1))
 
 
 func _notification(what: int) -> void:
