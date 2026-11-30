@@ -1,12 +1,10 @@
 class_name TestRunwayWorksPlan
 extends GdUnitTestSuite
-## Where runway works go in the timetable and what they do to it (Runway R9;
-## ruling runway-upgrade-works-wait-for-a-timetable-gap-passengers-per-plane-
-## class, design section 7): the first gap long enough is verified against the
-## day's bookings, then protected as a fixed booking, so an offer that would
-## use the runway during the works is refused and no plane already planned
-## changes. While the airport is closed nothing flies, so the works apply at
-## once.
+## How non-blocking runway works interact with the timetable and flights
+## (Runway R9): open-airport upgrades start right away at the current tick
+## (1 day for Medium, 2 days for Large) with no exclusive runway booking, so
+## offers and daily flights operate normally while construction runs. While the
+## airport is closed nothing flies, so the upgrade applies at once.
 
 ## Departs 08:30 on day 0: its arrival uses the runway at about 06:20.
 const EARLY_MINUTE := 8 * 60 + 30

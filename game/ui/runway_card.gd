@@ -67,27 +67,21 @@ static func next_line(next: String) -> String:
 		@warning_ignore("integer_division")
 		var days := total_ticks / GameCalendar.TICKS_PER_DAY
 		values["days"] = days
-		return (
-			TranslationServer
-			. translate_plural(
-				"Next: {runway}, ${price}, works take {days} day",
-				"Next: {runway}, ${price}, works take {days} days",
-				days
-			)
-			. format(values)
+		var tpl := TranslationServer.translate_plural(
+			"Next: {runway}, ${price}, works take {days} day",
+			"Next: {runway}, ${price}, works take {days} days",
+			days
 		)
+		return tpl.format(values)
 	@warning_ignore("integer_division")
 	var hours := total_ticks / (GameCalendar.TICKS_PER_MINUTE * 60)
 	values["hours"] = hours
-	return (
-		TranslationServer
-		. translate_plural(
-			"Next: {runway}, ${price}, works take {hours} hour",
-			"Next: {runway}, ${price}, works take {hours} hours",
-			hours
-		)
-		. format(values)
+	var tpl := TranslationServer.translate_plural(
+		"Next: {runway}, ${price}, works take {hours} hour",
+		"Next: {runway}, ${price}, works take {hours} hours",
+		hours
 	)
+	return tpl.format(values)
 
 
 func _ready() -> void:

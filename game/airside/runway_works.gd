@@ -29,8 +29,7 @@ const NO_TICK := -1
 
 ## The size the works build, "" when none are booked or under way.
 var target := ""
-## The first and last tick of the works, NO_TICK for none. They stay after the
-## works end, until the booking is dropped.
+## The first and last tick of the works, NO_TICK for none.
 var start := NO_TICK
 var finish := NO_TICK
 
@@ -143,11 +142,12 @@ static func schedule_text(works: RunwayWorks, now: int, epoch: int) -> String:
 	)
 
 
-## "at 22:05", "tomorrow at 00:05" or "on Day 4 at 00:05" (the HUD's day number).
+## "at 22:05", "tomorrow at 00:05" or "on Day 4 at 00:05" (the HUD's day number,
+## used for both past and later days).
 static func when_text(tick: int, now: int, epoch: int) -> String:
 	var ahead := GameCalendar.day_of(tick, epoch) - GameCalendar.day_of(now, epoch)
 	var time := GameCalendar.clock_text(tick, epoch)
-	if ahead <= 0:
+	if ahead == 0:
 		return TranslationServer.translate("at {time}").format({"time": time})
 	if ahead == 1:
 		return TranslationServer.translate("tomorrow at {time}").format({"time": time})

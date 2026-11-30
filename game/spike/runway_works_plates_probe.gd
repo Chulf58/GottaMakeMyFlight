@@ -85,7 +85,8 @@ func _run() -> void:
 		var works := _flights.runway.works
 		print("PROBE works %s from tick %d to %d" % [works.target, works.start, works.finish])
 		var steps := 0
-		while _flights.runway.size == PlaneClasses.SMALL and steps < 5000:
+		var max_steps := RunwayWorks.ticks(PlaneClasses.MEDIUM) + 100
+		while _flights.runway.size == PlaneClasses.SMALL and steps < max_steps:
 			_step()
 			steps += 1
 		print("PROBE stepped %d ticks, runway now %s" % [steps, _flights.runway.size])

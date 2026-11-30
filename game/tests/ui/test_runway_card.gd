@@ -109,3 +109,14 @@ func test_next_line_and_large_schedule_format_days_cleanly() -> void:
 			% [GameCalendar.clock_text(works.start, 0), GameCalendar.clock_text(works.finish, 0)]
 		)
 	)
+	# Post-midnight on Day 2 of a 1-day Medium upgrade, start names Day 1.
+	var med := _sim.runway.works
+	med.clear()
+	_sim.runway.size = PlaneClasses.SMALL
+	_sim.on_tick(GameCalendar.tick_at(0, 12 * 60, 0))
+	med.begin(PlaneClasses.MEDIUM, _sim.tick)
+	_sim.on_tick(GameCalendar.tick_at(1, 8 * 60, 0))
+	_card.open()
+	assert_str(_card.schedule_text()).is_equal(
+		"Works on the medium runway started on Day 1 at 12:00 and end at 12:00"
+	)

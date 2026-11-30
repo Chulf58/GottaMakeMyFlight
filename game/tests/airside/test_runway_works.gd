@@ -1,9 +1,8 @@
 class_name TestRunwayWorks
 extends GdUnitTestSuite
-## Runway upgrade works (Runway R9; decision runway-upgrade-works-wait-for-a-
-## timetable-gap-passengers-per-plane-class, design section 7): what they cost,
-## which build tier opens them, what the card says when it refuses, and how the
-## works state is kept and saved.
+## Runway upgrade works (Runway R9): 1-day Medium / 2-day Large durations,
+## what they cost, which build tier opens them, what the card says when it
+## refuses, and how the non-blocking works state is kept and saved.
 
 var _sim: FlightSim
 var _unlocks: BuildUnlocks
@@ -181,3 +180,19 @@ func test_a_second_upgrade_can_be_bought_immediately_after_works_finish() -> voi
 	assert_str(_sim.runway.works.target).is_equal(PlaneClasses.LARGE)
 	assert_int(_sim.runway.works.finish - _sim.runway.works.start).is_equal(57600)
 	assert_int(_wallet.balance).is_equal(100000 - 9000 - 40000)
+
+
+## After midnight on the completion day of a 1-day Medium upgrade, the start
+## day is in the past (ahead < 0) so schedule_text names Day 1 instead of
+## printing "started at 12:00 and end at 12:00".
+func test_schedule_text_shows_start_day_after_midnight() -> void:
+	var works := RunwayWorks.new()
+	var noon_day1 := GameCalendar.tick_at(0, 12 * 60, 0)
+	works.begin(PlaneClasses.MEDIUM, noon_day1)
+	assert_str(RunwayWorks.schedule_text(works, noon_day1, 0)).is_equal(
+		"Works on the medium runway start at 12:00 and end tomorrow at 12:00"
+	)
+	var morning_day2 := GameCalendar.tick_at(1, 8 * 60, 0)
+	assert_str(RunwayWorks.schedule_text(works, morning_day2, 0)).is_equal(
+		"Works on the medium runway started on Day 1 at 12:00 and end at 12:00"
+	)
