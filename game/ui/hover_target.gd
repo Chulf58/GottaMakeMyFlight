@@ -67,9 +67,6 @@ enum Kind { PASSENGER, SIGN, STAFF }
 const GROUP := &"hover_target"
 ## How far outside its rect a sign still wins, in viewport px.
 const SIGN_MARGIN_PX := 6.0
-## A HUD rect larger than this share of the screen (a frame or an overlay) is not
-## something the tooltip steps around.
-const AVOID_MAX_SHARE := 0.4
 const TOOLTIP_LAYER := 3
 
 @export var views: PassengerViews
@@ -227,7 +224,11 @@ func refresh() -> void:
 	if shown == null or shown.text == "" or _selected_sign != null:
 		_tip.hide_tip()
 	else:
-		_tip.show_at(shown.text, shown.rect, _avoid_rects(_hud_rects()))
+		var layer := get_viewport().get_visible_rect().size if is_inside_tree() else Vector2.ZERO
+		var clearance := BottomDocks.menu_clearance(_build_menu(), layer)
+		_tip.show_bottom_right(
+			shown.text, clearance["bar_w"], clearance["tray_open"], clearance["stack_top"], _tip
+		)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -466,13 +467,14 @@ func _collect(node: Node, to_screen: Transform2D, rects: Array[Rect2]) -> void:
 		_collect(child, to_screen, rects)
 
 
-func _avoid_rects(hud: Array[Rect2]) -> Array[Rect2]:
-	var screen := get_viewport().get_visible_rect().get_area() if is_inside_tree() else 0.0
-	var avoid: Array[Rect2] = []
-	for rect in hud:
-		if rect.get_area() <= screen * AVOID_MAX_SHARE:
-			avoid.append(rect)
-	return avoid
+func _build_menu() -> BuildMenu:
+	if hud != null and is_instance_valid(hud) and hud.is_inside_tree():
+		var menu := hud.get_node_or_null("../BuildMenu") as BuildMenu
+		if menu != null:
+			return menu
+	if is_inside_tree():
+		return get_node_or_null("../BuildMenu") as BuildMenu
+	return null
 
 
 static func _passenger_of(target: Target) -> int:

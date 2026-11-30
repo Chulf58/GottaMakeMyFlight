@@ -5,7 +5,7 @@ extends GdUnitTestSuite
 ## only inside its rect plus SIGN_MARGIN_PX, a mouse-catching HUD Control over
 ## the pointer blocks every target, a click pins a sign until a click elsewhere,
 ## Esc, the sign going or a load, and the cream tooltip shows the provider's text
-## beside the sign.
+## in the bottom-right corner.
 
 const SIGN := Rect2(600.0, 400.0, 40.0, 40.0)
 
@@ -213,16 +213,16 @@ func test_a_load_clears_the_pin() -> void:
 	assert_object(_hover.pinned_target()).is_null()
 
 
-func test_the_tooltip_shows_the_sign_text_beside_the_sign() -> void:
+func test_the_tooltip_shows_the_sign_text_in_bottom_right() -> void:
 	_hover_at(SIGN.get_center())
 	var tip := _hover.tooltip()
 	var rect := tip.get_global_rect()
-	print("tooltip %s visible %s text '%s'" % [rect, tip.visible, tip.text()])
+	var view := tip.get_viewport_rect()
+	print("tooltip %s view %s visible %s text '%s'" % [rect, view, tip.visible, tip.text()])
 	assert_bool(tip.visible).is_true()
 	assert_str(tip.text()).is_equal("Waiting for staff")
-	assert_float(rect.position.x).is_greater_equal(SIGN.end.x)
-	assert_float(rect.position.x - SIGN.end.x).is_less_equal(HudLayout.GAP + 1.0)
-	assert_bool(rect.position.y < SIGN.end.y and rect.end.y > SIGN.position.y).is_true()
+	assert_float(rect.end.x).is_equal_approx(view.end.x - float(HudLayout.MARGIN), 1.0)
+	assert_float(rect.end.y).is_equal_approx(view.end.y - float(HudLayout.MARGIN), 1.0)
 	assert_int(tip.mouse_filter).is_equal(Control.MOUSE_FILTER_IGNORE)
 
 

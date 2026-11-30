@@ -10,11 +10,11 @@ extends RefCounted
 
 ## Maximum dock width reserved beside the centred CategoryBar (DebugCorner bottom-right).
 const DOCK_W := 112.0
-## Controls that grow up from the bottom-left corner (PassengerInspect,
-## FollowCard): LeftColumn cards stop a GAP above them.
+## Controls that grow up from the bottom-left corner (FollowCard): LeftColumn
+## cards stop a GAP above them.
 const LEFT_FLOOR_GROUP := &"left_column_floor"
 ## Controls that grow up from the bottom-right corner (DebugCorner, DebugPanel,
-## StaffInspect): AlertStack stops GROUP_GAP above them.
+## PassengerInspect, StaffInspect): AlertStack stops GROUP_GAP above them.
 const RIGHT_FLOOR_GROUP := &"right_rail_floor"
 ## Wide bottom-centre popups (StaffCard) that right-floor cards lift above on
 ## narrow viewports when they overlap horizontally.
@@ -231,3 +231,74 @@ static func right_corner_position(
 	var min_y := minf(float(HudLayout.MARGIN), max_y)
 	var y := clampf(layer.y - bottom_y - card_size.y, min_y, max_y)
 	return Vector2(x, y)
+
+
+## Reads bar_w, tray_open, and stack_top from `menu` in `layer` coordinates.
+static func menu_clearance(
+	menu: BuildMenu, layer: Vector2, include_staff_open := false
+) -> Dictionary:
+	if not is_instance_valid(menu) or not menu.is_node_ready():
+		return {
+			"bar_w": 0.0,
+			"tray_open": false,
+			"stack_top": float(BuildMenu.MARGIN + BuildMenu.BAR_H),
+		}
+	var menu_scale := menu.scale
+	var bar_w := menu.bar().get_combined_minimum_size().x * menu_scale.x
+	var tray_open := menu.is_tray_open() or (include_staff_open and menu.staff_open)
+	var unscaled_top := menu.stack_top()
+	var stack_top := unscaled_top
+	if not menu_scale.is_equal_approx(Vector2.ONE):
+		var screen_y := (layer.y - unscaled_top) * menu_scale.y
+		stack_top = maxf(0.0, layer.y - screen_y)
+	return {"bar_w": bar_w, "tray_open": tray_open, "stack_top": stack_top}
+
+
+## Minimum screen y occupied by the top-right rail (FlightPanel, QuietNightChip,
+## and AlertStack header / +N more / history chrome) plus GROUP_GAP: bottom-right
+## inspect cards clamp their upward growth at this line.
+static func right_ceiling(tree: SceneTree) -> float:
+	var y := float(HudLayout.MARGIN)
+	if tree == null:
+		return y
+	var stack := tree.get_first_node_in_group(AlertStack.GROUP) as AlertStack
+	if stack == null:
+		return y
+	if (
+		stack.above != null
+		and is_instance_valid(stack.above)
+		and stack.above.is_inside_tree()
+		and stack.above.is_visible_in_tree()
+	):
+		y = maxf(y, stack.above.get_global_rect().end.y + float(HudLayout.GROUP_GAP))
+	if not stack.is_inside_tree() or not stack.is_visible_in_tree():
+		return y
+	var header := stack.get_node_or_null("AlertsHeader") as Control
+	var sep := float(stack.get_theme_constant("separation"))
+	if header != null:
+		y += header.get_combined_minimum_size().y
+	if stack.is_tray_open():
+		var tray := stack.get_node_or_null("AlertHistory") as Control
+		var scroll := stack.find_child("AlertHistoryScroll", true, false) as Control
+		var tray_h := 0.0
+		if tray != null:
+			var scroll_h := scroll.custom_minimum_size.y if scroll != null else 0.0
+			tray_h = maxf(0.0, tray.get_combined_minimum_size().y - scroll_h)
+		y += 2.0 * sep + tray_h
+	elif _stack_has_drawable_cards(stack):
+		y += 2.0 * sep + float(HudLayout.BUTTON_H)
+	return y + float(HudLayout.GROUP_GAP)
+
+
+static func _stack_has_drawable_cards(stack: AlertStack) -> bool:
+	var cards := stack.get_node_or_null("AlertCards")
+	if cards == null:
+		return false
+	var board := stack.board()
+	for child in cards.get_children():
+		if child.is_queued_for_deletion():
+			continue
+		var key: Variant = child.get_meta(AlertStack.META_KEY, &"")
+		if stack.cards_on() or (board != null and board.alert(key).is_empty()):
+			return true
+	return false

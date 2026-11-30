@@ -144,13 +144,16 @@ func fit() -> void:
 		return
 	var layer := viewport.get_visible_rect().size
 	var menu := get_node_or_null("../../BuildMenu") as BuildMenu
-	var has_menu := is_instance_valid(menu) and menu.is_node_ready()
-	var bar_w := 0.0 if not has_menu else menu.bar().get_combined_minimum_size().x
-	var tray_open := has_menu and menu.is_tray_open()
-	var stack_top := menu.stack_top() if has_menu else float(BuildMenu.MARGIN + BuildMenu.BAR_H)
+	var clearance := BottomDocks.menu_clearance(menu, layer)
 	var width := float(HudLayout.RAIL_W)
 	var bottom := BottomDocks.right_floor_bottom(
-		get_tree(), layer, width, bar_w, tray_open, stack_top, self
+		get_tree(),
+		layer,
+		width,
+		clearance["bar_w"],
+		clearance["tray_open"],
+		clearance["stack_top"],
+		self
 	)
 	custom_minimum_size = Vector2(width, 0.0)
 	anchor_left = 1.0
