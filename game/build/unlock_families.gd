@@ -132,7 +132,11 @@ class Words:
 			SECURITY: tr("Security: more lanes mean shorter queues at the checkpoint."),
 			BAGGAGE: tr("Baggage: belts carry checked bags. A late bag misses its flight."),
 			COMFORT: tr("Comfort: seats and lounges calm passengers who wait."),
-			RUNWAY: tr("Runway: a longer runway takes bigger planes."),
+			RUNWAY:
+			tr(
+				# gdlint:ignore = max-line-length
+				"Runway: click Runway at the top to extend it, then accept bigger planes in Offers."
+			),
 		}
 		if family == OTHER:
 			return tr("Also new: {pieces}.").format({"pieces": pieces})

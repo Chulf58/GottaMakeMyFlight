@@ -1,3 +1,4 @@
+# gdlint:disable = max-public-methods
 class_name TestUnlockGuide
 extends GdUnitTestSuite
 ## The new-tier dialog and the "New" marks (decision new-unlock-tier-phone-ring-
@@ -289,3 +290,18 @@ func test_a_new_game_marks_nothing_seen() -> void:
 	_build_world()
 	_earn(20)
 	assert_bool(_guide.is_new(BuildMode.Tool.CAFE_ROOM)).is_true()
+
+
+func test_runway_unlock_copy_points_to_top_bar_runway_and_offers() -> void:
+	var with_runway := _guide.body_for([2])
+	assert_str(with_runway).contains("New builds unlocked")
+	assert_str(with_runway).contains("build bar below")
+	assert_str(with_runway).contains("Runway at the top")
+
+	var without_runway := _guide.body_for([4])
+	assert_str(without_runway).is_equal("New builds unlocked! Pick them up in the build bar below.")
+	assert_str(without_runway).not_contains("Runway at the top")
+
+	var runway_line := UnlockFamilies.Words.new().line(UnlockFamilies.RUNWAY, "")
+	assert_str(runway_line).contains("Runway at the top")
+	assert_str(runway_line).contains("Offers")

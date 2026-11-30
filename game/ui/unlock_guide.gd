@@ -219,7 +219,12 @@ func close_for_modal() -> void:
 
 
 ## The dialog's crisp intro beat for the listed tiers.
-func body_for(_tiers: Array) -> String:
+func body_for(tiers: Array) -> String:
+	if UnlockFamilies.grouped(tiers).has(UnlockFamilies.RUNWAY):
+		return tr(
+			# gdlint:ignore = max-line-length
+			"New builds unlocked! Pick them up in the build bar below, and open Runway at the top."
+		)
 	return tr("New builds unlocked! Pick them up in the build bar below.")
 
 

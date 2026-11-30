@@ -9373,3 +9373,71 @@ msgstr ""
 #: ui/passenger_inspect.gd
 msgid "Fun: bored"
 msgstr ""
+
+#: build/unlock_families.gd
+msgid "Runway: click Runway at the top to extend it, then accept bigger planes in Offers."
+msgstr ""
+
+#: ui/unlock_guide.gd
+msgid "New builds unlocked! Pick them up in the build bar below, and open Runway at the top."
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "New flight"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Longer runway"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Bigger planes"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Higher fares"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Notice"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Prepare staff"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Ready"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Happy pax"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Bags loaded"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Top bar: Runway"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Shop & earn"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Reward"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Bonus coins"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Risk"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "If it fails"
+msgstr ""

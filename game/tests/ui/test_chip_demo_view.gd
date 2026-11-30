@@ -280,3 +280,39 @@ func test_pseudolocale_wraps_chip_hover_and_demo_labels() -> void:
 	assert_str(btn.tooltip_text).starts_with("[")
 	var spec := ChipDemoView.topic_spec("checkin")
 	assert_str(str(spec.get("tab", ""))).starts_with("[")
+
+
+func test_every_topic_has_three_distinct_step_captions_and_runway_unlock_teaches_upgrade() -> void:
+	for id in ChipDemoView.all_topic_ids():
+		var spec := ChipDemoView.topic_spec(id)
+		var tab := str(spec.get("tab", ""))
+		var item := str(spec.get("item", ""))
+		var outcome := str(spec.get("outcome", ""))
+		assert_str(tab).override_failure_message("%s tab empty" % id).is_not_empty()
+		assert_str(item).override_failure_message("%s item empty" % id).is_not_empty()
+		assert_str(outcome).override_failure_message("%s outcome empty" % id).is_not_empty()
+		(
+			assert_str(tab)
+			. override_failure_message("%s duplicates tab/item: %s" % [id, tab])
+			. is_not_equal(item)
+		)
+		(
+			assert_str(item)
+			. override_failure_message("%s duplicates item/outcome: %s" % [id, item])
+			. is_not_equal(outcome)
+		)
+		(
+			assert_str(tab)
+			. override_failure_message("%s duplicates tab/outcome: %s" % [id, tab])
+			. is_not_equal(outcome)
+		)
+
+	var runway_unlock := ChipDemoView.topic_spec("unlock_runway")
+	assert_str(str(runway_unlock.get("mode", ""))).is_equal("runway_upgrade")
+	assert_str(str(runway_unlock.get("tab", ""))).contains("Runway")
+	assert_str(str(runway_unlock.get("item", ""))).contains("Upgrade")
+	assert_str(str(runway_unlock.get("outcome", ""))).is_equal("Bigger planes")
+
+	var runway_planes := ChipDemoView.topic_spec("runway_planes")
+	assert_str(str(runway_planes.get("mode", ""))).is_equal("runway_planes")
+	assert_object(runway_planes.get("thumb", null)).is_null()

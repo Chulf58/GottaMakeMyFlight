@@ -229,17 +229,16 @@ static func _build_specs(t: RefCounted) -> Dictionary:
 			"tab": t.tr("Offers"),
 			"thumb": THUMB_GATE_DESK,
 			"item": t.tr("Accept"),
-			"outcome": t.tr("Offers"),
+			"outcome": t.tr("New flight"),
 			"accent": AMBER,
 		},
 		"runway_planes":
 		{
 			"mode": "runway_planes",
 			"icon": ICON_GATES,
-			"tab": t.tr("Runway"),
-			"thumb": THUMB_REMOTE_STAND,
-			"item": t.tr("Runway"),
-			"outcome": t.tr("Offers"),
+			"tab": t.tr("Longer runway"),
+			"item": t.tr("Bigger planes"),
+			"outcome": t.tr("Higher fares"),
 			"accent": TEAL,
 		},
 		"runway_offers":
@@ -258,10 +257,10 @@ static func _build_specs(t: RefCounted) -> Dictionary:
 			"mode": "incident_notice",
 			"variant": "event",
 			"icon": ICON_SERVICES,
-			"tab": t.tr("Staff", "build menu"),
+			"tab": t.tr("Notice"),
 			"thumb": THUMB_SECURITY_LANE,
-			"item": t.tr("Security lane", "build menu"),
-			"outcome": t.tr("Staff", "build menu"),
+			"item": t.tr("Prepare staff"),
+			"outcome": t.tr("Ready"),
 			"accent": CORAL,
 		},
 		"unlock_food":
@@ -272,7 +271,7 @@ static func _build_specs(t: RefCounted) -> Dictionary:
 			"tab": t.tr("Food & Drink", "build menu"),
 			"thumb": THUMB_CAFE_ROOM,
 			"item": t.tr("Cafe", "build menu"),
-			"outcome": t.tr("Cafe", "build menu"),
+			"outcome": t.tr("Happy pax"),
 			"accent": AMBER,
 		},
 		"unlock_security":
@@ -294,7 +293,7 @@ static func _build_specs(t: RefCounted) -> Dictionary:
 			"thumb": THUMB_BELT,
 			"thumb_b": THUMB_BAG_ROOM,
 			"item": t.tr("Baggage belt", "item name"),
-			"outcome": t.tr("Bag room", "build menu"),
+			"outcome": t.tr("Bags loaded"),
 			"accent": AMBER,
 		},
 		"unlock_comfort":
@@ -311,12 +310,11 @@ static func _build_specs(t: RefCounted) -> Dictionary:
 		},
 		"unlock_runway":
 		{
-			"mode": "runway_planes",
+			"mode": "runway_upgrade",
 			"icon": ICON_GATES,
-			"tab": t.tr("Runway"),
-			"thumb": THUMB_REMOTE_STAND,
-			"item": t.tr("Runway"),
-			"outcome": t.tr("Runway"),
+			"tab": t.tr("Top bar: Runway"),
+			"item": t.tr("Upgrade runway"),
+			"outcome": t.tr("Bigger planes"),
 			"accent": TEAL,
 		},
 		"unlock_more":
@@ -328,7 +326,7 @@ static func _build_specs(t: RefCounted) -> Dictionary:
 			"thumb": THUMB_KIOSK_ROOM,
 			"thumb_b": THUMB_DUTY_FREE_ROOM,
 			"item": t.tr("Kiosk", "build menu"),
-			"outcome": t.tr("Duty free", "build menu"),
+			"outcome": t.tr("Shop & earn"),
 			"accent": TEAL,
 		},
 		"incident_reward":
@@ -338,7 +336,7 @@ static func _build_specs(t: RefCounted) -> Dictionary:
 			"icon": ICON_COIN,
 			"tab": t.tr("Reward"),
 			"thumb": THUMB_GATE_DESK,
-			"item": t.tr("Reward"),
+			"item": t.tr("Bonus coins"),
 			"outcome": "+$$",
 			"accent": GREEN,
 		},
@@ -349,7 +347,7 @@ static func _build_specs(t: RefCounted) -> Dictionary:
 			"icon": ICON_SERVICES,
 			"tab": t.tr("Risk"),
 			"thumb": THUMB_SECURITY_LANE,
-			"item": t.tr("Risk"),
+			"item": t.tr("If it fails"),
 			"outcome": "-★",
 			"accent": CORAL,
 		},
@@ -421,6 +419,8 @@ func _draw_beat_content(rect: Rect2, idx: int, spec: Dictionary) -> void:
 			_draw_top_bar_action(rect, idx, spec)
 		"runway_planes":
 			_draw_runway_planes(rect, idx, spec)
+		"runway_upgrade":
+			_draw_runway_upgrade(rect, idx, spec)
 		"baggage_flow":
 			_draw_baggage_flow(rect, idx, spec)
 		"incident_notice":
@@ -508,21 +508,11 @@ func _draw_top_bar_action(rect: Rect2, idx: int, spec: Dictionary) -> void:
 	var variant := str(spec.get("variant", "offers"))
 	var local_t := _step_t(idx)
 	if idx == 0:
-		var pill_w := minf(rect.size.x * 0.76, 156.0)
-		var pill_r := _center_rect(rect, Vector2(pill_w, rect.size.y * 0.36), -6.0)
 		var bg := Color(0.98, 0.86, 0.52, 1.0)
 		if variant != "offers":
 			bg = Color(0.55, 0.81, 0.81, 1.0)
-		if step_index() == 0 and local_t > 0.35 and local_t < 0.72:
-			pill_r.position.y += 2.0
-		_draw_box(pill_r, bg, INK, 2, 10)
-		var icon_sz := pill_r.size.y - 10.0
-		var icon_r := Rect2(pill_r.position + Vector2(8.0, 5.0), Vector2(icon_sz, icon_sz))
-		_draw_icon_in_rect(icon_r, spec.get("icon") as Texture2D)
-		var txt_w := pill_r.end.x - icon_r.end.x - 10.0
-		var txt_r := Rect2(icon_r.end.x + 4.0, pill_r.position.y, txt_w, pill_r.size.y)
-		_draw_centered_text(txt_r, str(spec.get("tab", "")), 11, INK)
-		_draw_footer_label(rect, str(spec.get("tab", "")))
+		var tab_text := str(spec.get("tab", ""))
+		_draw_top_bar_pill_beat(rect, spec.get("icon") as Texture2D, tab_text, tab_text, bg)
 	elif idx == 1:
 		if variant == "planner":
 			var bar_r := _center_rect(rect, Vector2(rect.size.x * 0.76, rect.size.y * 0.44), -6.0)
@@ -592,30 +582,66 @@ func _draw_runway_planes(rect: Rect2, idx: int, spec: Dictionary) -> void:
 		_draw_plane_silhouette(Vector2(plane_x, plane_y), 14.0, CARD_BG)
 		_draw_footer_label(rect, str(spec.get("item", "")))
 	else:
-		var stand_sz := rect.size.y * 0.46
-		var stand_r := _center_rect(rect, Vector2(stand_sz, stand_sz), -6.0)
-		stand_r.position.x -= 22.0
-		_draw_icon_in_rect(stand_r, spec.get("thumb") as Texture2D)
+		var plane_pos := Vector2(rect.position.x + 34.0, rect.get_center().y - 6.0)
+		_draw_plane_silhouette(plane_pos, 18.0, TEAL)
 		for i in 4:
 			var offset := float(i) * 10.0
 			var pt := fposmod(local_t + float(i) * 0.2, 1.0)
-			var px := lerpf(stand_r.end.x + 4.0, rect.end.x - 24.0, pt)
-			_draw_pax_dot(Vector2(px, stand_r.get_center().y - 8.0 + offset * 0.4), TEAL)
+			var px := lerpf(plane_pos.x + 22.0, rect.end.x - 24.0, pt)
+			_draw_pax_dot(Vector2(px, plane_pos.y - 8.0 + offset * 0.4), TEAL)
 		var coin_r := Rect2(rect.end.x - 32.0, rect.get_center().y - 18.0, 20.0, 20.0)
 		_draw_icon_in_rect(coin_r, ICON_COIN)
+		_draw_footer_label(rect, str(spec.get("outcome", "")))
+
+
+func _draw_runway_upgrade(rect: Rect2, idx: int, spec: Dictionary) -> void:
+	var local_t := _step_t(idx)
+	if idx == 0:
+		_draw_top_bar_pill_beat(
+			rect,
+			spec.get("icon") as Texture2D,
+			tr("Runway"),
+			str(spec.get("tab", "")),
+			Color(0.55, 0.81, 0.81, 1.0)
+		)
+	elif idx == 1:
+		var card_r := _center_rect(rect, Vector2(rect.size.x * 0.82, rect.size.y * 0.58), -7.0)
+		_draw_box(card_r, CARD_BG, INK, 1, 6)
+		var size_r := Rect2(
+			card_r.position + Vector2(6.0, 4.0), Vector2(card_r.size.x - 12.0, card_r.size.y * 0.34)
+		)
+		_draw_centered_text(size_r, "384 m -> 640 m", 10, INK)
+		var btn_h := maxf(18.0, card_r.size.y * 0.44)
+		var btn_r := Rect2(
+			Vector2(card_r.position.x + 8.0, card_r.end.y - btn_h - 5.0),
+			Vector2(card_r.size.x - 16.0, btn_h)
+		)
+		var clicked := step_index() == 1 and local_t > 0.35
+		if clicked and local_t < 0.75:
+			btn_r.position.y += 2.0
+		var btn_bg := Color(0.58, 0.82, 0.56, 1.0) if clicked else Color(0.80, 0.89, 0.76, 1.0)
+		_draw_box(btn_r, btn_bg, INK, 1, 6)
+		_draw_centered_text(btn_r, str(spec.get("item", "")), 10, INK)
+		_draw_footer_label(rect, str(spec.get("item", "")))
+	else:
+		var strip := _center_rect(rect, Vector2(rect.size.x * 0.82, 16.0), 4.0)
+		_draw_box(strip, Color(0.24, 0.27, 0.34, 1.0), INK, 1, 4)
+		var mid_y := strip.get_center().y
+		for d in 4:
+			var dx := strip.position.x + 10.0 + float(d) * (strip.size.x * 0.22)
+			draw_line(Vector2(dx, mid_y), Vector2(dx + 8.0, mid_y), CARD_BG, 2.0)
+		var plane_x := lerpf(rect.position.x + 26.0, rect.end.x - 42.0, local_t)
+		_draw_plane_silhouette(Vector2(plane_x, strip.position.y - 12.0), 16.0, CARD_BG)
+		var badge_r := Rect2(rect.end.x - 32.0, rect.position.y + 10.0, 22.0, 22.0)
+		_draw_box(badge_r, Color(0.98, 0.86, 0.52, 1.0), INK, 1, 11)
+		_draw_icon_in_rect(badge_r.grow(-3.0), ICON_COIN)
 		_draw_footer_label(rect, str(spec.get("outcome", "")))
 
 
 func _draw_baggage_flow(rect: Rect2, idx: int, spec: Dictionary) -> void:
 	var local_t := _step_t(idx)
 	if idx == 0:
-		var side := rect.size.y * 0.46
-		var d_r := _center_rect(rect, Vector2(side, side), -6.0)
-		d_r.position.x -= 22.0
-		_draw_icon_in_rect(d_r, THUMB_DESK)
-		var b_r := Rect2(d_r.end.x + 8.0, d_r.position.y + 4.0, side * 0.85, side * 0.85)
-		_draw_icon_in_rect(b_r, ICON_BAGGAGE)
-		_draw_footer_label(rect, str(spec.get("tab", "")))
+		_draw_build_tab_beat(rect, spec.get("icon") as Texture2D, str(spec.get("tab", "")))
 	elif idx == 1:
 		var belt_r := _center_rect(rect, Vector2(rect.size.x * 0.80, 14.0), -2.0)
 		_draw_box(belt_r, Color(0.30, 0.34, 0.42, 1.0), INK, 1, 5)
@@ -642,12 +668,7 @@ func _draw_unlock_build(rect: Rect2, idx: int, spec: Dictionary) -> void:
 	var accent: Color = spec.get("accent", TEAL)
 	var local_t := _step_t(idx)
 	if idx == 0:
-		var btn_r := _center_rect(rect, Vector2(rect.size.y * 0.46, rect.size.y * 0.44), -6.0)
-		if step_index() == 0 and local_t > 0.35 and local_t < 0.72:
-			btn_r.position.y += 2.0
-		_draw_box(btn_r, Color(1.0, 0.91, 0.55, 1.0), INK, 2, 8)
-		_draw_icon_in_rect(btn_r.grow(-7.0), spec.get("icon") as Texture2D)
-		_draw_footer_label(rect, str(spec.get("tab", "")))
+		_draw_build_tab_beat(rect, spec.get("icon") as Texture2D, str(spec.get("tab", "")))
 	elif idx == 1:
 		var grid_r := _center_rect(rect, Vector2(rect.size.x * 0.76, rect.size.y * 0.54), -6.0)
 		_draw_mini_grid(grid_r, accent, local_t)
@@ -742,6 +763,8 @@ func _cursor_target(rects: Array[Rect2], idx: int, spec: Dictionary) -> Vector2:
 		return c + Vector2(36.0, 2.0)
 	if mode == "staff_hire" and idx == 1:
 		return c + Vector2(34.0, 4.0)
+	if mode == "runway_upgrade" and idx == 1:
+		return c + Vector2(20.0, 4.0)
 	return c + Vector2(18.0, 6.0)
 
 
@@ -874,6 +897,34 @@ func _step_t(idx: int) -> float:
 	if idx == 1:
 		return clampf((_phase - 0.333) / 0.334, 0.0, 1.0)
 	return clampf((_phase - 0.667) / 0.333, 0.0, 1.0)
+
+
+func _draw_top_bar_pill_beat(
+	rect: Rect2, icon: Texture2D, pill_text: String, footer_text: String, bg: Color
+) -> void:
+	var local_t := _step_t(0)
+	var pill_w := minf(rect.size.x * 0.76, 156.0)
+	var pill_r := _center_rect(rect, Vector2(pill_w, rect.size.y * 0.36), -6.0)
+	if step_index() == 0 and local_t > 0.35 and local_t < 0.72:
+		pill_r.position.y += 2.0
+	_draw_box(pill_r, bg, INK, 2, 10)
+	var icon_sz := pill_r.size.y - 10.0
+	var icon_r := Rect2(pill_r.position + Vector2(8.0, 5.0), Vector2(icon_sz, icon_sz))
+	_draw_icon_in_rect(icon_r, icon)
+	var txt_w := pill_r.end.x - icon_r.end.x - 10.0
+	var txt_r := Rect2(icon_r.end.x + 4.0, pill_r.position.y, txt_w, pill_r.size.y)
+	_draw_centered_text(txt_r, pill_text, 11, INK)
+	_draw_footer_label(rect, footer_text)
+
+
+func _draw_build_tab_beat(rect: Rect2, icon: Texture2D, footer_text: String) -> void:
+	var local_t := _step_t(0)
+	var btn_r := _center_rect(rect, Vector2(rect.size.y * 0.46, rect.size.y * 0.44), -6.0)
+	if step_index() == 0 and local_t > 0.35 and local_t < 0.72:
+		btn_r.position.y += 2.0
+	_draw_box(btn_r, Color(1.0, 0.91, 0.55, 1.0), INK, 2, 8)
+	_draw_icon_in_rect(btn_r.grow(-7.0), icon)
+	_draw_footer_label(rect, footer_text)
 
 
 static func _center_rect(outer: Rect2, sz: Vector2, y_shift := 0.0) -> Rect2:
