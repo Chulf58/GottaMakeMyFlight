@@ -3,9 +3,9 @@ extends GdUnitTestSuite
 ## Regression suite for decision
 ## build-mode-auto-pause-restored-while-offers-planner-stay-unpaused (9e86b858,
 ## partial override citing ea4411e6):
-## - Build trays and OfferPanel auto-pause SimClock via yielding ClockHolds
-##   holds and resume on close (9e86b858, effc9074); Space can still unpause
-##   manually while open.
+## - Build trays and OfferPanel auto-pause SimClock via ClockHolds and resume on
+##   close; any unpause (Space/speed) exits build mode cleanly so build mode is
+##   never open while unpaused.
 ## - FlightPlanner never pauses or unpauses SimClock.
 ## - Ctrl+Z undo persists across tray closes and sim ticks (bounded to 20),
 ##   refuses cleanly on live wallet/grid conflicts, clears on load / RescueGrant,
@@ -142,17 +142,13 @@ func test_build_tray_auto_pauses_space_unpauses_and_offers_planner_stay_unpaused
 	assert_bool(_clock.paused).is_true()
 	assert_int(_clock.holds.count()).is_equal(1)
 
-	# Space unpauses manually while staying in build mode.
+	# Unpausing exits build mode cleanly and resumes at the same speed.
 	_clock.set_paused(false)
-	_menu.build_session.sync()
-	assert_bool(_menu.is_tray_open()).is_true()
-	assert_bool(_menu.build_session.active).is_true()
-	assert_bool(_clock.paused).is_false()
-	assert_int(_clock.holds.count()).is_equal(0)
-	_menu.press_category(STRUCTURE)
+	assert_bool(_menu.is_tray_open()).is_false()
 	assert_bool(_menu.build_session.active).is_false()
 	assert_bool(_clock.paused).is_false()
 	assert_int(_clock.speed).is_equal(3)
+	assert_int(_clock.holds.count()).is_equal(0)
 
 	# Re-entering build mode pauses again and closing resumes when no other hold exists.
 	_menu.press_category(STRUCTURE)

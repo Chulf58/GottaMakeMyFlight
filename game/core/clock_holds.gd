@@ -19,7 +19,8 @@ extends RefCounted
 ##   player takes over, since a hold in line that gives way keeps its place.
 ## - A hold taken with yields_to_player gives way when the player resumes or
 ##   picks another speed (SimClock.set_paused(false), set_speed() to a new
-##   value): a plain one ends, and one in line stops pausing the clock but
+##   value): a plain one ends and emits hold_yielded(token) (so BuildSession
+##   exits build mode), and one in line stops pausing the clock but
 ##   keeps its place and its turn until its owner releases it, so a dialog that
 ##   comes up meanwhile still waits for it (with the clock held). The others
 ##   keep the clock paused until their owner releases them.
@@ -28,6 +29,8 @@ extends RefCounted
 ##   replaced the world, and each holder ends its own dialog on the load.
 ##
 ## Tokens are never reused, so a token from before a clear() releases nothing.
+
+signal hold_yielded(token: int)
 
 const NONE := 0
 
@@ -133,6 +136,7 @@ func yield_to_player() -> void:
 		if not hold.exclusive:
 			if not modal:
 				_drop(token)
+				hold_yielded.emit(token)
 		elif hold.pauses:
 			hold.pauses = false
 			_pausing -= 1

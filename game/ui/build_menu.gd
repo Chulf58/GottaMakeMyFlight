@@ -148,6 +148,7 @@ var _open := NO_CATEGORY
 ## that follows does not close the tray being opened.
 var _browsing := false
 var _keep_tray_on_clear := false
+var _exiting_build_mode := false
 var _bar := PanelContainer.new()
 var _tray := PanelContainer.new()
 var _tray_root := VBoxContainer.new()
@@ -208,10 +209,6 @@ var _wages_hold_owed := 0
 var _staff_card: Control
 var _pulsed_tool := BuildMode.Tool.NONE
 var _pulse_tween: Tween
-var _last_object_move := 0
-var _last_room_move := 0
-var _last_template_key := ""
-var _last_starter_kit := &""
 
 
 ## What a tool's card costs: the floor tile, one wall piece or the object.
@@ -259,6 +256,7 @@ func _ready() -> void:
 	build_session.build_mode = build_mode
 	build_session.clock = clock
 	build_session.changed.connect(build_frame.set_building)
+	build_session.yielded.connect(exit_build_mode)
 	add_child(build_session)
 	add_child(build_frame)
 	BuildMenuLayout.build_bar(self)
@@ -449,7 +447,6 @@ func press_category(index: int) -> void:
 	if index == remove_category():
 		_clear_room_context_state()
 		build_mode.set_tool(BuildMode.Tool.REMOVE)
-		build_session.ensure_paused()
 		return
 	if index >= 0 and index < remove_category() and not _category_buttons[index].visible:
 		return
@@ -464,7 +461,6 @@ func press_category(index: int) -> void:
 	build_mode.set_tool(BuildMode.Tool.NONE)
 	_browsing = false
 	_sync()
-	build_session.ensure_paused()
 
 
 static func tray_height_for_rows(rows: int) -> float:
@@ -564,7 +560,6 @@ func focus_tool(tool: BuildMode.Tool) -> bool:
 			build_mode.set_tool(BuildMode.Tool.NONE)
 		_browsing = false
 		enter_room_context(target_type, target_id)
-		build_session.ensure_paused()
 		_pulse_card(tool)
 		return true
 	var cat := category_of(tool)
@@ -581,7 +576,6 @@ func focus_tool(tool: BuildMode.Tool) -> bool:
 		build_mode.set_tool(BuildMode.Tool.NONE)
 	_browsing = false
 	_sync()
-	build_session.ensure_paused()
 	_pulse_card(tool)
 	return true
 
@@ -868,7 +862,6 @@ func _on_tool_changed(tool: BuildMode.Tool) -> void:
 			else:
 				var keep_id := _room_context_id if _room_context_type == room_type else 0
 				enter_room_context(room_type, keep_id)
-				build_session.ensure_paused()
 				_show_status()
 				return
 		elif is_room_context() and _room_cards.has(tool):
@@ -882,7 +875,6 @@ func _on_tool_changed(tool: BuildMode.Tool) -> void:
 				_open = NO_CATEGORY
 			else:
 				enter_room_context(owners[0], 0)
-				build_session.ensure_paused()
 				_show_status()
 				return
 		else:
@@ -898,8 +890,6 @@ func _on_tool_changed(tool: BuildMode.Tool) -> void:
 			else:
 				_open = index
 	_sync()
-	if tool != BuildMode.Tool.NONE:
-		build_session.ensure_paused()
 	_show_status()
 
 
@@ -1332,6 +1322,33 @@ func _on_loaded(ok: bool) -> void:
 	_refresh_cards()
 
 
+## Exits build mode cleanly (closes trays, room context, armed tools/templates/
+## kits, and active movers) without clearing staff_open or held status notices.
+func exit_build_mode() -> void:
+	if _exiting_build_mode:
+		return
+	_exiting_build_mode = true
+	_stop_pulse()
+	_clear_room_context_state()
+	_open = NO_CATEGORY
+	if _selection != null and _selection.kind == BuiltSelection.Kind.ROOM:
+		_selection.clear()
+	if build_mode != null:
+		build_mode.templates.disarm()
+		if build_mode.starter_kit != null:
+			build_mode.starter_kit.disarm()
+		if build_mode.room_mover.active:
+			build_mode.room_mover.cancel()
+		if build_mode.object_mover.active:
+			build_mode.object_mover.cancel()
+		build_mode.set_tool(BuildMode.Tool.NONE)
+	build_session.set_building(false)
+	_exiting_build_mode = false
+	_sync()
+	refresh_preview()
+	_show_status()
+
+
 ## Closes any open tray, Staff card, held status banner, template paste or room
 ## move and ends build mode (used when a full-screen modal takes over).
 func close_for_modal() -> void:
@@ -1428,7 +1445,8 @@ func _sync() -> void:
 		_stop_pulse()
 	templates_page.sync(_open == TEMPLATES_PAGE)
 	_sync_tray_layout()
-	build_session.set_building(_is_building())
+	if not _exiting_build_mode:
+		build_session.set_building(_is_building())
 
 
 func _is_building() -> bool:
@@ -1653,49 +1671,17 @@ func _on_built_selection_changed() -> void:
 
 
 func _on_templates_armed_changed() -> void:
-	var current := ""
-	if build_mode != null:
-		if build_mode.templates.capturing:
-			current = "capture"
-		elif build_mode.templates.active_template() != null:
-			current = (
-				"arm:%d:%d"
-				% [
-					build_mode.templates.armed,
-					build_mode.templates.active_template().get_instance_id(),
-				]
-			)
-	var started := current != "" and current != _last_template_key
-	_last_template_key = current
 	_sync()
-	if started:
-		build_session.ensure_paused()
 	_show_status()
 
 
 func _on_room_mover_active_changed() -> void:
-	var current := (
-		build_mode.room_mover.room_id if build_mode != null and build_mode.room_mover.active else 0
-	)
-	var started := current != 0 and current != _last_room_move
-	_last_room_move = current
 	_sync()
-	if started:
-		build_session.ensure_paused()
 	_show_status()
 
 
 func _on_object_mover_active_changed() -> void:
-	var current := (
-		build_mode.object_mover.object_id
-		if build_mode != null and build_mode.object_mover.active
-		else 0
-	)
-	var started := current != 0 and current != _last_object_move
-	_last_object_move = current
 	_sync()
-	if started:
-		build_session.ensure_paused()
 	_show_status()
 
 
@@ -1707,11 +1693,7 @@ func _on_starter_kit_armed_changed() -> void:
 	)
 	for kit_id: StringName in _starter_kit_cards:
 		_starter_kit_cards[kit_id].set_pressed_no_signal(kit_id == armed_kit)
-	var started := armed_kit != &"" and armed_kit != _last_starter_kit
-	_last_starter_kit = armed_kit
 	_sync()
-	if started:
-		build_session.ensure_paused()
 	_show_status()
 
 

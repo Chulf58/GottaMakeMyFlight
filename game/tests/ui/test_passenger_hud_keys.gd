@@ -143,6 +143,24 @@ func test_the_pause_button_pauses_and_resumes_at_the_same_speed() -> void:
 	assert_int(_world.clock.speed).is_equal(3)
 
 
+func _attach_build_menu() -> BuildMenu:
+	var menu := BuildMenu.new()
+	menu.build_mode = _mode
+	menu.clock = _world.clock
+	_port.add_child(menu)
+	menu.watch_selection(_hud._built)
+	return menu
+
+
+func _speed_buttons() -> Array[Button]:
+	var out: Array[Button] = []
+	for child in _hud.find_child("FlightPanel", true, false).find_children(
+		"*", "Button", true, false
+	):
+		out.append(child as Button)
+	return out
+
+
 func test_long_debug_text_wraps_inside_the_debug_width() -> void:
 	_hud.set_debug_open(true)
 	_hud.press_debug_spawn()
@@ -152,3 +170,151 @@ func test_long_debug_text_wraps_inside_the_debug_width() -> void:
 	var panel := _hud.find_child("DebugPanel", true, false) as Control
 	assert_str(_hud.seed_text()).is_not_empty()
 	assert_float(panel.get_global_rect().size.x).is_equal(PassengerHud.DEBUG_W)
+
+
+func test_space_exits_build_mode_across_trays_tools_context_and_movers() -> void:
+	var menu := _attach_build_menu()
+	_hud.press_speed(2)
+	assert_bool(_world.clock.paused).is_false()
+
+	# 1. Open build tray -> Space closes tray and unpauses at prior speed.
+	menu.press_category(0)
+	assert_bool(menu.build_session.active).is_true()
+	assert_bool(menu.is_tray_open()).is_true()
+	assert_bool(_world.clock.paused).is_true()
+	_push(_key(KEY_SPACE))
+	assert_bool(menu.build_session.active).is_false()
+	assert_bool(menu.is_tray_open()).is_false()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.NONE)
+	assert_bool(_world.clock.paused).is_false()
+	assert_int(_world.clock.speed).is_equal(2)
+
+	# 2. Paused BEFORE entering build mode -> Space still exits build mode and unpauses.
+	_hud.press_speed(0)
+	assert_bool(_world.clock.paused).is_true()
+	menu.press_category(0)
+	assert_bool(menu.build_session.active).is_true()
+	_push(_key(KEY_SPACE))
+	assert_bool(menu.build_session.active).is_false()
+	assert_bool(menu.is_tray_open()).is_false()
+	assert_bool(_world.clock.paused).is_false()
+
+	# 3. Tool picked with tray closed (Remove) -> Space drops tool and unpauses.
+	menu.press_category(menu.remove_category())
+	assert_bool(menu.build_session.active).is_true()
+	assert_bool(menu.is_tray_open()).is_false()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.REMOVE)
+	assert_bool(_world.clock.paused).is_true()
+	_push(_key(KEY_SPACE))
+	assert_bool(menu.build_session.active).is_false()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.NONE)
+	assert_bool(_world.clock.paused).is_false()
+
+	# 4. Contextual room tray with selected room -> Space exits room context and unpauses.
+	var room_id := _mode.grid.apply(BuildEdit.place_room(Rect2i(2, 2, 3, 3), &"toilet")).room_id
+	_hud._built.kind = BuiltSelection.Kind.ROOM
+	_hud._built.id = room_id
+	_hud._built.changed.emit()
+	menu.press_card(BuildMode.Tool.TOILET_STALL)
+	assert_bool(menu.is_room_context()).is_true()
+	assert_bool(menu.build_session.active).is_true()
+	assert_bool(_world.clock.paused).is_true()
+	_push(_key(KEY_SPACE))
+	assert_bool(menu.is_room_context()).is_false()
+	assert_bool(menu.is_tray_open()).is_false()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.NONE)
+	assert_int(_hud._built.kind).is_equal(BuiltSelection.Kind.NONE)
+	assert_bool(menu.build_session.active).is_false()
+	assert_bool(_world.clock.paused).is_false()
+
+	# 5. Armed starter kit, template, and object mover -> Space disarms/cancels and unpauses.
+	assert_bool(_mode.starter_kit.try_arm(&"kiosk")).is_true()
+	assert_bool(menu.build_session.active).is_true()
+	assert_bool(_world.clock.paused).is_true()
+	_push(_key(KEY_SPACE))
+	assert_bool(_mode.starter_kit.is_active()).is_false()
+	assert_bool(menu.build_session.active).is_false()
+	assert_bool(_world.clock.paused).is_false()
+
+	_mode.templates.arm_capture()
+	assert_bool(menu.build_session.active).is_true()
+	assert_bool(_world.clock.paused).is_true()
+	_push(_key(KEY_SPACE))
+	assert_bool(_mode.templates.is_active()).is_false()
+	assert_bool(menu.build_session.active).is_false()
+	assert_bool(_world.clock.paused).is_false()
+
+	_mode.grid.apply(BuildEdit.paint_floor(Vector2i(6, 6), BuildGrid.FLOOR_TILE, 1))
+	var placed := _mode.apply_edit(BuildEdit.place_object(&"statue_indoor", Vector2i(6, 6), 0))
+	assert_bool(placed.ok).is_true()
+	assert_bool(_mode.object_mover.pick_up(placed.object_id)).is_true()
+	assert_bool(menu.build_session.active).is_true()
+	assert_bool(_world.clock.paused).is_true()
+	_push(_key(KEY_SPACE))
+	assert_bool(_mode.object_mover.active).is_false()
+	assert_bool(menu.build_session.active).is_false()
+	assert_bool(_world.clock.paused).is_false()
+
+
+func test_shift_speed_keys_exit_build_mode_and_unpause_at_requested_speed() -> void:
+	var menu := _attach_build_menu()
+	_hud.press_speed(1)
+
+	# Shift+1 even when already at 1x exits build mode and unpauses.
+	menu.press_category(0)
+	assert_bool(menu.build_session.active).is_true()
+	assert_bool(_world.clock.paused).is_true()
+	_push(_key(KEY_1, true))
+	assert_bool(menu.build_session.active).is_false()
+	assert_bool(menu.is_tray_open()).is_false()
+	assert_bool(_world.clock.paused).is_false()
+	assert_int(_world.clock.speed).is_equal(1)
+
+	# Shift+2 with a picked tool exits build mode and runs at 2x.
+	menu.press_card(BuildMode.Tool.FLOOR)
+	assert_bool(menu.build_session.active).is_true()
+	assert_bool(_world.clock.paused).is_true()
+	_push(_key(KEY_2, true))
+	assert_bool(menu.build_session.active).is_false()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.NONE)
+	assert_bool(_world.clock.paused).is_false()
+	assert_int(_world.clock.speed).is_equal(2)
+
+	# Shift+3 while paused before build mode exits build mode and runs at 3x.
+	_hud.press_speed(0)
+	menu.press_category(0)
+	assert_bool(_world.clock.paused).is_true()
+	_push(_key(KEY_3, true))
+	assert_bool(menu.build_session.active).is_false()
+	assert_bool(menu.is_tray_open()).is_false()
+	assert_bool(_world.clock.paused).is_false()
+	assert_int(_world.clock.speed).is_equal(3)
+
+
+func test_top_right_speed_buttons_exit_build_mode_and_unpause_at_chosen_speed() -> void:
+	var menu := _attach_build_menu()
+	var buttons := _speed_buttons()
+	assert_int(buttons.size()).is_equal(4)
+	_hud.press_speed(2)
+
+	# Play/Pause toggle button (index 0) exits build mode and resumes at prior speed (2x).
+	menu.press_category(0)
+	assert_bool(menu.build_session.active).is_true()
+	assert_bool(_world.clock.paused).is_true()
+	buttons[0].pressed.emit()
+	assert_bool(menu.build_session.active).is_false()
+	assert_bool(menu.is_tray_open()).is_false()
+	assert_bool(_world.clock.paused).is_false()
+	assert_int(_world.clock.speed).is_equal(2)
+
+	# 1x / 2x / 3x buttons each exit build mode and run at their speed.
+	for target_speed in [1, 2, 3]:
+		menu.press_card(BuildMode.Tool.FLOOR)
+		assert_bool(menu.build_session.active).is_true()
+		assert_bool(_world.clock.paused).is_true()
+		buttons[target_speed].pressed.emit()
+		assert_bool(menu.build_session.active).is_false()
+		assert_bool(menu.is_tray_open()).is_false()
+		assert_int(_mode.tool).is_equal(BuildMode.Tool.NONE)
+		assert_bool(_world.clock.paused).is_false()
+		assert_int(_world.clock.speed).is_equal(target_speed)
