@@ -4,10 +4,11 @@ extends RefCounted
 ## is on and how far along it in whole mm, or which berth or parking slot it
 ## stands in.
 
-enum Kind { TAXI, CAR }
+enum Kind { TAXI, CAR, BUS }
 ## DROP: let the passengers out at the curb. PARK: park in a car park; a car
-## that finds no free space turns into DROP before the turn. PICKUP: taxi
-## arriving empty to pick up waiting arriving passengers at the curb.
+## that finds no free space turns into DROP before the turn. PICKUP: taxi,
+## family car, or airport bus arriving empty to pick up waiting arriving
+## passengers at the curb.
 enum Intent { DROP, PARK, PICKUP }
 ## DRIVE and QUEUE are on road_in or a lot's access lane (QUEUE when it
 ## could not move a full step); DWELL is in a curb berth; PARKED in a slot;
@@ -15,7 +16,7 @@ enum Intent { DROP, PARK, PICKUP }
 enum Stage { DRIVE, QUEUE, DWELL, LEAVE, PARKED }
 enum Lane { ROAD_IN, ACCESS, ROAD_OUT, LOT_EXIT, BERTH, SLOT }
 
-const MAX_PARTY := {Kind.TAXI: 2, Kind.CAR: 4}
+const MAX_PARTY := {Kind.TAXI: 2, Kind.CAR: 4, Kind.BUS: 12}
 
 var id := 0
 var kind := Kind.CAR

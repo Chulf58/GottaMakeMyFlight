@@ -35,6 +35,12 @@ const BERTH_STRAIGHT_MM := 100
 ## step is the taper's length over one more than the number of entries; the
 ## taper ends on the straight run, with all the sideways way covered.
 const BERTH_TAPER: Array[float] = [0.39, 0.56, 0.68, 0.76, 0.83, 0.88, 0.93, 0.97]
+## Airport bus curb-bay approach: longer approach and quadratic early taper so
+## the 13.3 m bus body stays on the asphalt through every pull-in and pull-out.
+const BUS_APPROACH_MM := 8000
+const BUS_STRAIGHT_MM := 100
+const BUS_SIDEWAYS_MAX_M := 1.2
+const BUS_TAPER: Array[float] = [0.210, 0.395, 0.556, 0.691, 0.802, 0.889, 0.951, 0.988]
 ## A slot is on the deck whose aisle height is this close to its own.
 const DECK_TOLERANCE := 0.5
 ## A walk out of a car park climbs or drops at most this much between two of
@@ -56,6 +62,15 @@ var berth_split: Array[int] = []
 var berth_join: Array[int] = []
 var berth_join_mm: Array[int] = []
 var berth_slack: Array[int] = []
+## Per curb bay (paired sibling berths [2*k, 2*k+1]): bus path and metrics.
+var bay_path: Array[PackedVector3Array] = []
+var bay_end: Array[int] = []
+var bay_stand: Array[int] = []
+var bay_split: Array[int] = []
+var bay_join: Array[int] = []
+var bay_join_mm: Array[int] = []
+var bay_slack: Array[int] = []
+var bay_mm: Array[int] = []
 ## Per lot spot, per slot: its path, the path's length, where the car stands
 ## and where backing out of the stall ends.
 var slot_path: Array = []
@@ -75,6 +90,9 @@ func _init(with_definition: LandsideDefinition) -> void:
 	out_mm = LandsideDefinition.mm_along(definition.road_in, definition.road_out[0])
 	for i in definition.berth_count():
 		_add_berth(i)
+	@warning_ignore("integer_division")
+	for k in definition.berth_count() / 2:
+		_add_bay(k)
 	var lot_count := definition.lots.size()
 	lots.resize(lot_count)
 	slot_path.resize(lot_count)
@@ -106,7 +124,7 @@ static func deck_of(lot: LandsideLotSpot, slot: Vector3) -> int:
 
 ## The polyline a car on `lane` follows (lot spot `lot`, berth or slot
 ## `stop`; a car on a lot's slot lane with no slot is turning round).
-func path(lane: LandsideVehicle.Lane, lot: int, stop: int) -> PackedVector3Array:
+func path(lane: LandsideVehicle.Lane, lot: int, stop: int, is_bus := false) -> PackedVector3Array:
 	match lane:
 		LandsideVehicle.Lane.ROAD_OUT:
 			return definition.road_out
@@ -115,25 +133,28 @@ func path(lane: LandsideVehicle.Lane, lot: int, stop: int) -> PackedVector3Array
 		LandsideVehicle.Lane.LOT_EXIT:
 			return lots[lot].exit
 		LandsideVehicle.Lane.BERTH:
-			return berth_path[stop]
+			@warning_ignore("integer_division")
+			return bay_path[stop / 2] if is_bus else berth_path[stop]
 		LandsideVehicle.Lane.SLOT:
 			return slot_path[lot][stop] if stop >= 0 else turn_path[lot]
 	return definition.road_in
 
 
 ## A berth or slot path's length in mm; the turn round's for no slot.
-func end_of(lane: LandsideVehicle.Lane, lot: int, stop: int) -> int:
+func end_of(lane: LandsideVehicle.Lane, lot: int, stop: int, is_bus := false) -> int:
 	if lane == LandsideVehicle.Lane.BERTH:
-		return berth_end[stop]
+		@warning_ignore("integer_division")
+		return bay_end[stop / 2] if is_bus else berth_end[stop]
 	if stop < 0:
 		return turn_end[lot]
 	return slot_end[lot][stop]
 
 
 ## Where on a berth or slot path the car stands; -1 for the turn round.
-func stand_of(lane: LandsideVehicle.Lane, lot: int, stop: int) -> int:
+func stand_of(lane: LandsideVehicle.Lane, lot: int, stop: int, is_bus := false) -> int:
 	if lane == LandsideVehicle.Lane.BERTH:
-		return berth_stand[stop]
+		@warning_ignore("integer_division")
+		return bay_stand[stop / 2] if is_bus else berth_stand[stop]
 	if stop < 0:
 		return -1
 	return slot_stand[lot][stop]
@@ -141,8 +162,8 @@ func stand_of(lane: LandsideVehicle.Lane, lot: int, stop: int) -> int:
 
 ## The flat way a car `mm` along its path faces: the way it drives, except
 ## while it backs out of a stall, and in the stall itself, nose in.
-func facing(lane: LandsideVehicle.Lane, lot: int, stop: int, mm: int) -> Vector3:
-	var dir := LandsideDefinition.heading_at(path(lane, lot, stop), mm)
+func facing(lane: LandsideVehicle.Lane, lot: int, stop: int, mm: int, is_bus := false) -> Vector3:
+	var dir := LandsideDefinition.heading_at(path(lane, lot, stop, is_bus), mm)
 	if lane == LandsideVehicle.Lane.SLOT and stop >= 0:
 		if mm >= slot_stand[lot][stop] and mm < slot_back[lot][stop]:
 			return -dir
@@ -180,7 +201,9 @@ func handover(before: Array, now: Array) -> int:
 	elif lane_before == LandsideVehicle.Lane.ACCESS and lane_now == LandsideVehicle.Lane.SLOT:
 		off = 0 if same_lot else -1
 	elif lane_before == LandsideVehicle.Lane.BERTH and lane_now == LandsideVehicle.Lane.ROAD_OUT:
-		off = berth_end[before[2]]
+		var is_bus: bool = before.size() >= 4 and bool(before[3])
+		@warning_ignore("integer_division")
+		off = bay_end[before[2] / 2] if is_bus else berth_end[before[2]]
 	elif lane_before == LandsideVehicle.Lane.SLOT and lane_now == LandsideVehicle.Lane.LOT_EXIT:
 		off = end_of(lane_before, before[1], before[2]) if same_lot else -1
 	return off
@@ -248,6 +271,57 @@ func _add_berth(index: int) -> void:
 	berth_slack.append(maxi((join - stand) - (join_mm - b), 0))
 
 
+func _add_bay(bay_index: int) -> void:
+	var b0 := bay_index * 2
+	var b1 := b0 + 1
+	if b1 >= definition.berth_count() or definition.berth_spot(b0) != definition.berth_spot(b1):
+		bay_path.append(PackedVector3Array())
+		bay_end.append(0)
+		bay_stand.append(0)
+		bay_split.append(0)
+		bay_join.append(0)
+		bay_join_mm.append(0)
+		bay_slack.append(0)
+		bay_mm.append(0)
+		return
+	var road := definition.road_in
+	var center := (definition.berth_position(b0) + definition.berth_position(b1)) * 0.5
+	var b := LandsideDefinition.mm_along(road, center)
+	var road_pt := LandsideDefinition.point_on(road, b)
+	var full_side := center - road_pt
+	var side_dist := full_side.length()
+	var at := (
+		road_pt + full_side.normalized() * minf(side_dist, BUS_SIDEWAYS_MAX_M)
+		if side_dist > 0.001
+		else center
+	)
+	var dir := LandsideDefinition.heading_at(road, b)
+	var straight := dir * (BUS_STRAIGHT_MM / 1000.0)
+	var split := maxi(b - BUS_APPROACH_MM, 0)
+	var join_mm := mini(b + BUS_APPROACH_MM, out_mm)
+	var sideways := at - road_pt
+	var taper_in := b - BUS_STRAIGHT_MM - split
+	var taper_out := join_mm - b - BUS_STRAIGHT_MM
+	var points := _prefix(road, split)
+	_append_all(points, _taper(road, sideways, split, taper_in, false, BUS_TAPER))
+	_append(points, at - straight)
+	_append(points, at)
+	var stand := LandsideDefinition.length_mm(points)
+	_append(points, at + straight)
+	_append_all(points, _taper(road, sideways, b + BUS_STRAIGHT_MM, taper_out, true, BUS_TAPER))
+	_append(points, LandsideDefinition.point_on(road, join_mm))
+	var join := LandsideDefinition.length_mm(points)
+	_append(points, definition.road_out[0])
+	bay_path.append(points)
+	bay_end.append(LandsideDefinition.length_mm(points))
+	bay_stand.append(stand)
+	bay_split.append(split)
+	bay_join.append(join)
+	bay_join_mm.append(join_mm)
+	bay_slack.append(maxi((join - stand) - (join_mm - b), 0))
+	bay_mm.append(b)
+
+
 func _set_lot_paths(spot: int, lot: LandsideLotSpot) -> void:
 	var paths: Array[PackedVector3Array] = []
 	var ends: Array[int] = []
@@ -290,12 +364,17 @@ func _set_lot_paths(spot: int, lot: LandsideLotSpot) -> void:
 ## each pushed `sideways` (road line to berth) by the share BERTH_TAPER gives
 ## it, the last step's share first when `out`. The two ends are the caller's.
 static func _taper(
-	road: PackedVector3Array, sideways: Vector3, from_mm: int, length: int, out: bool
+	road: PackedVector3Array,
+	sideways: Vector3,
+	from_mm: int,
+	length: int,
+	out: bool,
+	taper: Array[float] = BERTH_TAPER
 ) -> PackedVector3Array:
 	var points := PackedVector3Array()
-	var steps := BERTH_TAPER.size() + 1
-	for k in BERTH_TAPER.size():
-		var covered := BERTH_TAPER[BERTH_TAPER.size() - 1 - k if out else k]
+	var steps := taper.size() + 1
+	for k in taper.size():
+		var covered := taper[taper.size() - 1 - k if out else k]
 		var along := from_mm + roundi(float(length) * (k + 1) / steps)
 		_append(points, LandsideDefinition.point_on(road, along) + sideways * covered)
 	return points

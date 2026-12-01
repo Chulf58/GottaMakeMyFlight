@@ -12,7 +12,7 @@ const DEBOARD_HOLD_CAP_TICKS := 240
 const ARRIVAL_NO_ROUTE_TIMEOUT_TICKS := 1200
 const ARRIVAL_MAX_LIFETIME_TICKS := 6000
 const PARK_PICKUP_SHARE := 30
-const CURB_PICKUP_PATIENCE_TICKS := 500
+const CURB_PICKUP_PATIENCE_TICKS := 1800
 const CURB_TIMEOUT_MOOD_LOSS := 4
 const CLAIM_PATIENCE_TICKS := 1600
 const CLAIM_MIN_ORBIT_TICKS := 40
@@ -860,7 +860,7 @@ static func _fallback_to_sidewalk(sim: PassengerSim, p: Passenger) -> void:
 		sim._set_stage(p, Passenger.Stage.TO_ROAD_EXIT)
 		_advance_road_exit(sim, p)
 		return
-	var walk := OutsideWalks.to_road_from(sim, p.apron_position())
+	var walk := OutsideWalks.to_sidewalk_edge(sim, p.apron_position())
 	if walk.size() <= 1:
 		finish(sim, p)
 		return
@@ -1004,7 +1004,7 @@ static func _backtrack_to_sidewalk(
 
 static func _walk_backtrack_to_road(sim: PassengerSim, backtrack: Array[Vector3]) -> Array[Vector3]:
 	var end_pt: Vector3 = backtrack[backtrack.size() - 1]
-	var tail := OutsideWalks.to_road_from(sim, end_pt)
+	var tail := OutsideWalks.to_sidewalk_edge(sim, end_pt)
 	if tail.is_empty():
 		return backtrack
 	var out := backtrack.duplicate()
@@ -1023,7 +1023,8 @@ static func _start_road_from_door(sim: PassengerSim, p: Passenger, door: int) ->
 	if sim.site == null:
 		finish(sim, p)
 		return
-	var walk := OutsideWalks.departure_to_road(sim, door)
+	var here := sim.grid.cell_to_world(sim.layout.door_cell(sim.grid, door))
+	var walk := OutsideWalks.to_sidewalk_edge(sim, here)
 	if walk.size() <= 1:
 		finish(sim, p)
 		return

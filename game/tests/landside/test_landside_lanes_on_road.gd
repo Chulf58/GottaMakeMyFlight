@@ -92,6 +92,43 @@ func test_every_car_on_a_berth_path_keeps_its_corners_on_the_asphalt() -> void:
 	assert_int(checked).is_greater(2000)
 
 
+func test_every_airport_bus_on_a_bay_path_keeps_its_corners_on_the_asphalt() -> void:
+	var paths := LandsidePaths.new(STARTER)
+	var checked := 0
+	var off: Array[String] = []
+	for k in paths.bay_path.size():
+		var points := paths.bay_path[k]
+		for mm in range(paths.bay_split[k], paths.bay_join[k] + 1, STEP_MM):
+			var at := LandsideDefinition.point_at(points, mm)
+			var fwd := LandsideDefinition.heading_at(points, mm)
+			var side := Vector3(fwd.z, 0.0, -fwd.x)
+			for s in [-1.425, 1.857]:
+				for f in [-6.654, 6.654]:
+					var corner: Vector3 = at + side * s + fwd * f
+					if absf(corner.x) > ROAD_END_X:
+						continue
+					checked += 1
+					var top := _map.top(corner)
+					if (
+						not (top[1] in ["Road", "Road_Ext", "Road_Ext_Dashes"])
+						or float(top[0]) >= ROAD_TOP
+					):
+						off.append(
+							(
+								"bay %d %d mm corner (%.2f, %.2f) on %s %.3f"
+								% [k, mm, corner.x, corner.z, top[1], top[0]]
+							)
+						)
+	print(
+		(
+			"bus bay corners checked %d, off asphalt %d, first: %s"
+			% [checked, off.size(), off.slice(0, 8)]
+		)
+	)
+	assert_array(off).is_empty()
+	assert_int(checked).is_greater(700)
+
+
 ## The control: the old straight diagonal taper, rebuilt here from the berth
 ## positions, is found with corners over the kerb at the widened sidewalk
 ## (berths 1, 4 and 5: 36 samples).

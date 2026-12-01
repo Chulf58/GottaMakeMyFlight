@@ -1,0 +1,330 @@
+class_name TestLandside4WayPickup
+extends GdUnitTestSuite
+## Playtest 12/12: 4-way landside arrivals pickup (Airport Bus reserving
+## sibling berth pairs, pipelined Taxis & family Cars with no vans, Parked Cars,
+## raised curb patience, and sidewalk-edge walking to the map edge).
+
+var _lands: Array[LandsideTestWorld] = []
+var _main: Node
+var _loaded: Node
+var _save_path := SaveTestKit.run_path("test_landside_4way_pickup")
+
+
+func before() -> void:
+	PassengerTestWorld.tracker = self
+
+
+func after() -> void:
+	PassengerTestWorld.tracker = null
+
+
+func after_test() -> void:
+	for land in _lands:
+		land.free_all()
+	_lands.clear()
+	if _main != null:
+		_main.free()
+		_main = null
+	if _loaded != null:
+		_loaded.free()
+		_loaded = null
+	DirAccess.remove_absolute(_save_path)
+	DirAccess.remove_absolute(_save_path + ".tmp")
+
+
+func _make_world(seed := 101) -> LandsideTestWorld:
+	var land := LandsideTestWorld.make(null, [], seed)
+	_lands.append(land)
+	return land
+
+
+func _spawn_curb_waiter(land: LandsideTestWorld, berth := 0) -> Passenger:
+	var p := PassengerArrivals.spawn(land.sim, PassengerTestWorld.FLIGHT, 0)
+	p.cleared = false
+	p.at = ReferenceTerminal.ENTRANCE_CELL + LandsideTestWorld.SITE.starter_offset
+	p.clear_path()
+	p.arrival_stop_cap = 0
+	p.wants_parked_car = false
+	p.pickup_berth = berth
+	var pt := land.landside.definition.berth_get_out(berth)
+	p.apron = [pt] as Array[Vector3]
+	p.apron_mm = 0
+	land.sim._set_stage(p, Passenger.Stage.WAIT_CURB_PICKUP)
+	return p
+
+
+func test_models_use_suvs_and_bus_with_no_vans_and_bus_centered() -> void:
+	var car_paths: Array[String] = []
+	for scene: PackedScene in LandsideViews.MODELS[LandsideVehicle.Kind.CAR]:
+		car_paths.append(scene.resource_path)
+	assert_int(car_paths.size()).is_equal(3)
+	for path in car_paths:
+		assert_str(path).not_contains("tp_van_01a")
+	assert_bool(car_paths.has("res://assets/vehicles/tp_suv_01a.glb")).is_true()
+	assert_bool(car_paths.has("res://assets/vehicles/tp_suv_01b.glb")).is_true()
+	assert_bool(car_paths.has("res://assets/vehicles/tp_suv_01c.glb")).is_true()
+
+	var bus_scenes: Array = LandsideViews.MODELS[LandsideVehicle.Kind.BUS]
+	assert_int(bus_scenes.size()).is_equal(1)
+	assert_str((bus_scenes[0] as PackedScene).resource_path).is_equal(
+		"res://assets/airside/landmarks/tp_bus_01a.glb"
+	)
+
+	# Dock a BUS in bay 0 and verify LandsideViews centers its visual bounds symmetrically in x.
+	var sim: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(sim.use_definition(LandsideTestWorld.STARTER)).is_true()
+	var bus_id := sim.add_vehicle(
+		LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+	)
+	var bus := sim.get_vehicle(bus_id)
+	bus.lane = LandsideVehicle.Lane.BERTH
+	bus.stop = 0
+	bus.pos_mm = sim.paths.bay_stand[0]
+	bus.stage = LandsideVehicle.Stage.DWELL
+	sim._rederive()
+
+	var views: LandsideViews = auto_free(LandsideViews.new())
+	views.landside = sim
+	add_child(views)
+	views.snap()
+	var bus_node := views.node_for(bus_id)
+	assert_object(bus_node).is_not_null()
+	var local_box := bus_node.get_meta(&"box") as AABB
+	assert_float(absf(local_box.position.z + local_box.end.z)).is_less(0.05)
+	var bay_mid_x := (sim.definition.berth_position(0).x + sim.definition.berth_position(1).x) * 0.5
+	assert_float(bus_node.position.x).is_equal_approx(bay_mid_x, 0.01)
+
+
+func test_airport_bus_reserves_sibling_berths_holds_passing_traffic_and_uses_pair_gaps() -> void:
+	(
+		assert_int(LandsideSim.gap_between(LandsideVehicle.Kind.CAR, LandsideVehicle.Kind.CAR))
+		. is_equal(7000)
+	)
+	(
+		assert_int(LandsideSim.gap_between(LandsideVehicle.Kind.CAR, LandsideVehicle.Kind.BUS))
+		. is_equal(11250)
+	)
+	(
+		assert_int(LandsideSim.gap_between(LandsideVehicle.Kind.BUS, LandsideVehicle.Kind.BUS))
+		. is_equal(15310)
+	)
+
+	var land := _make_world(107)
+	var waiters: Array[Passenger] = []
+	for _i in 12:
+		waiters.append(_spawn_curb_waiter(land, 0))
+
+	var bus_id := land.landside.add_vehicle(
+		LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+	)
+	var drop_booking := ArrivalBooking.new()
+	drop_booking.id = 1
+	drop_booking.party = 1
+	drop_booking.flight_id = PassengerTestWorld.FLIGHT
+	drop_booking.unload_tick = land.sim.tick + 500
+	land.sim.arrivals._bookings.append(drop_booking)
+	land.sim.arrivals._by_id[1] = drop_booking
+	var car_id := land.landside.add_vehicle(
+		LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP, [1] as Array[int]
+	)
+	drop_booking.state = ArrivalBooking.State.IN_VEHICLE
+	drop_booking.vehicle = car_id
+
+	var bus := land.landside.get_vehicle(bus_id)
+	var car := land.landside.get_vehicle(car_id)
+	assert_int(car.pos_mm).is_equal(bus.pos_mm - LandsideSim.BUS_CAR_GAP_MM)
+
+	var saw_both_berths := false
+	var saw_boarded_12 := false
+	var min_bus_car_dx := INF
+	for _i in 650:
+		land.step()
+		if bus.lane == LandsideVehicle.Lane.BERTH and bus.stage == LandsideVehicle.Stage.DWELL:
+			assert_int(land.landside._berths[0]).is_equal(bus_id)
+			assert_int(land.landside._berths[1]).is_equal(bus_id)
+			saw_both_berths = true
+			if bus.pickup_boarded == 12:
+				saw_boarded_12 = true
+			if car.lane == LandsideVehicle.Lane.ROAD_IN and car.pos_mm >= 0:
+				var dx := absf(
+					land.landside.world_position(car).x - land.landside.world_position(bus).x
+				)
+				min_bus_car_dx = minf(min_bus_car_dx, dx)
+		if land.landside.get_vehicle(bus_id) == null and land.landside.get_vehicle(car_id) == null:
+			break
+
+	assert_bool(saw_both_berths).is_true()
+	assert_bool(saw_boarded_12).is_true()
+	assert_float(min_bus_car_dx).is_greater_equal(11.20)
+	assert_int(land.landside._berths[0]).is_equal(0)
+	assert_int(land.landside._berths[1]).is_equal(0)
+	for p in waiters:
+		assert_object(land.sim.get_passenger(p.id)).is_null()
+
+
+func test_crowd_dispatches_bus_and_pipelines_cars_taxis_without_starving_drop() -> void:
+	for berths_case in [2, 4]:
+		var land := _make_world(211 + berths_case)
+		if berths_case == 4:
+			assert_bool(land.landside.build_curb(0)).is_true()
+
+		var waiters: Array[Passenger] = []
+		for _i in 15:
+			waiters.append(_spawn_curb_waiter(land, 0))
+
+		# Schedule concurrent DROP parties alongside the curb pickup crowd.
+		var drop_count := 6
+		for d in drop_count:
+			var bid := 100 + d
+			var b := ArrivalBooking.new()
+			b.id = bid
+			b.party = bid
+			b.flight_id = PassengerTestWorld.FLIGHT
+			b.unload_tick = land.sim.tick + 320 + d * 40
+			b.kind = LandsideVehicle.Kind.CAR
+			b.intent = LandsideVehicle.Intent.DROP
+			land.sim.arrivals._bookings.append(b)
+			land.sim.arrivals._by_id[bid] = b
+
+		var seen_kinds := {}
+		var max_active_pickups := 0
+		var drop_released: Array[int] = []
+		land.sim.arrivals.released.connect(
+			func(bid: int, _pid: int) -> void: drop_released.append(bid)
+		)
+
+		for _i in 1200:
+			land.step()
+			for vid in land.landside.vehicle_ids():
+				var v := land.landside.get_vehicle(vid)
+				if v.intent == LandsideVehicle.Intent.PICKUP:
+					seen_kinds[v.kind] = true
+			max_active_pickups = maxi(max_active_pickups, land.landside.active_pickup_vehicles())
+			if (
+				drop_released.size() == drop_count
+				and waiters.all(
+					func(p: Passenger) -> bool: return land.sim.get_passenger(p.id) == null
+				)
+			):
+				break
+
+		assert_int(drop_released.size()).is_equal(drop_count)
+		for p in waiters:
+			assert_object(land.sim.get_passenger(p.id)).is_null()
+		assert_bool(seen_kinds.has(LandsideVehicle.Kind.BUS)).is_true()
+		assert_int(max_active_pickups).is_greater_equal(2)
+
+
+func test_sidewalk_edge_walk_stays_on_sidewalk_clear_of_props_to_map_edge() -> void:
+	var land := _make_world(313)
+	var site := LandsideTestWorld.SITE
+	var min_x := site.grid_origin.x
+	var max_x := site.grid_origin.x + float(site.grid_size.x)
+	var props := LandsideStreetDressing.prop_specs()
+
+	# (a) From an entrance door: walks along SIDEWALK_Z (-59.95, y 0.2) to nearest edge +-128 m.
+	var door := land.sim.layout.passenger_entrances[0]
+	var door_pos := land.sim.grid.cell_to_world(land.sim.layout.door_cell(land.sim.grid, door))
+	var door_walk := OutsideWalks.to_sidewalk_edge(land.sim, door_pos)
+	assert_int(door_walk.size()).is_greater_equal(3)
+	var end_pt: Vector3 = door_walk[door_walk.size() - 1]
+	assert_float(end_pt.z).is_equal_approx(PassengerArrivals.SIDEWALK_Z, 0.01)
+	assert_float(end_pt.y).is_equal_approx(site.ground_height, 0.01)
+	assert_bool(is_equal_approx(end_pt.x, min_x) or is_equal_approx(end_pt.x, max_x)).is_true()
+	for pt in door_walk:
+		assert_float(absf(pt.z - site.road_z)).is_greater(1.0)
+	for prop in props:
+		var p_pos: Vector3 = prop["pos"]
+		var p_half: Vector2 = prop["half"]
+		if absf(p_pos.z - PassengerArrivals.SIDEWALK_Z) < p_half.y + 0.05:
+			(
+				assert_bool(false)
+				. override_failure_message("prop %s overlaps SIDEWALK_Z" % prop["name"])
+				. is_true()
+			)
+
+	# (b) From berth get-out: joins SIDEWALK_Z and exits at map edge, never road_z.
+	var berth_walk := OutsideWalks.to_sidewalk_edge(
+		land.sim, land.landside.definition.berth_get_out(0)
+	)
+	assert_int(berth_walk.size()).is_equal(3)
+	assert_float(berth_walk[1].z).is_equal_approx(PassengerArrivals.SIDEWALK_Z, 0.01)
+	assert_float(berth_walk[2].x).is_equal_approx(min_x, 0.01)
+	for pt in berth_walk:
+		assert_float(absf(pt.z - site.road_z)).is_greater(1.0)
+
+	# (c) OutsideWalks.to_road_from remains intact for callers needing road_z.
+	var road_walk := OutsideWalks.to_road_from(land.sim, door_pos)
+	assert_float(road_walk[road_walk.size() - 1].z).is_equal_approx(site.road_z, 0.01)
+
+
+func test_save_game_v56_round_trip_with_bus_and_suv_pickup() -> void:
+	assert_int(SaveGame.SAVE_VERSION).is_equal(56)
+	assert_int(LandsideSnapshot.SAVE_VERSION).is_equal(14)
+
+	_main = SaveTestKit.boot(self, 44456)
+	SaveTestKit.start_airport(_main)
+	var flights: FlightSim = _main.get_node("FlightSim")
+	var sim: PassengerSim = _main.get_node("PassengerSim")
+	var landside: LandsideSim = _main.get_node("LandsideSim")
+	for _i in 300:
+		SaveTestKit.step(_main)
+		if flights.opened_tick >= 0:
+			break
+
+	var bus_id := landside.add_vehicle(
+		LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+	)
+	var bus := landside.get_vehicle(bus_id)
+	bus.lane = LandsideVehicle.Lane.BERTH
+	bus.stop = 0
+	bus.pos_mm = landside.paths.bay_stand[0]
+	bus.stage = LandsideVehicle.Stage.DWELL
+	bus.pickup_boarded = 4
+
+	var suv_id := landside.add_vehicle(
+		LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+	)
+	var suv := landside.get_vehicle(suv_id)
+	suv.pos_mm = 25000
+	landside._rederive()
+
+	var fid := FlightTimetable.occurrence_id(FlightSim.DEFAULT_ID, 0)
+	var walker := PassengerArrivals.spawn(sim, fid, 0)
+	walker.cleared = false
+	walker.at = ReferenceTerminal.ENTRANCE_CELL + sim.site.starter_offset
+	walker.clear_path()
+	walker.apron = OutsideWalks.to_sidewalk_edge(
+		sim, Vector3(-10.0, sim.site.ground_height, PassengerArrivals.SIDEWALK_Z)
+	)
+	walker.apron_mm = 0
+	sim._set_stage(walker, Passenger.Stage.TO_ROAD_EXIT)
+
+	assert_bool(SaveTestKit.save_game(_main).save_to_file(_save_path)).is_true()
+
+	_loaded = SaveTestKit.boot(self, 55556)
+	assert_bool(SaveTestKit.save_game(_loaded).load_from_file(_save_path)).is_true()
+	var l_land: LandsideSim = _loaded.get_node("LandsideSim")
+	var l_sim: PassengerSim = _loaded.get_node("PassengerSim")
+	var l_bus := l_land.get_vehicle(bus_id)
+	var l_suv := l_land.get_vehicle(suv_id)
+	assert_object(l_bus).is_not_null()
+	assert_int(l_bus.kind).is_equal(LandsideVehicle.Kind.BUS)
+	assert_int(l_bus.pickup_boarded).is_equal(4)
+	assert_int(l_land._berths[0]).is_equal(bus_id)
+	assert_int(l_land._berths[1]).is_equal(bus_id)
+	assert_object(l_suv).is_not_null()
+	assert_int(l_suv.kind).is_equal(LandsideVehicle.Kind.CAR)
+	assert_int(l_suv.intent).is_equal(LandsideVehicle.Intent.PICKUP)
+	var l_walker := l_sim.get_passenger(walker.id)
+	assert_object(l_walker).is_not_null()
+	assert_float(l_walker.apron[l_walker.apron.size() - 1].z).is_equal_approx(
+		PassengerArrivals.SIDEWALK_Z, 0.01
+	)
+
+	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_save_path))
+	raw["save_version"] = 55
+	FileAccess.open(_save_path, FileAccess.WRITE).store_string(JSON.stringify(raw))
+	var reject_v55 := SaveTestKit.boot(self, 66655)
+	assert_bool(SaveTestKit.save_game(reject_v55).load_from_file(_save_path)).is_false()
+	reject_v55.free()
