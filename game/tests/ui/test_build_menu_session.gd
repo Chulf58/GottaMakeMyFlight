@@ -1,11 +1,10 @@
 class_name TestBuildMenuSession
 extends GdUnitTestSuite
-## Build mode (decision
-## build-mode-auto-pause-restored-while-offers-planner-stay-unpaused, 9e86b858):
-## a tray open or a tool picked sets build_session.active and pauses the sim
-## via a yielding ClockHolds hold; closing build mode releases it and restores
-## the player's clock; Space/speed keys can still unpause while keeping build
-## mode open; and closing build mode preserves the undo history across sim ticks.
+## Build mode is always paused: a tray open or a tool/mover/template/kit active
+## sets build_session.active and pauses the sim via ClockHolds; closing build
+## mode releases it and restores the player's clock; any unpause or speed change
+## exits build mode cleanly and resumes at the chosen speed; and closing build
+## mode preserves the undo history across sim ticks.
 
 const STRUCTURE := 0
 
@@ -178,27 +177,37 @@ func test_ctrl_z_after_esc_and_ticks_undoes_the_last_build() -> void:
 	assert_str(_mode.status_text()).contains(UndoStack.UNDONE)
 
 
-func test_changing_clock_speed_or_pause_while_building_keeps_build_mode_open() -> void:
+func test_changing_clock_speed_or_pause_while_building_exits_build_mode() -> void:
 	_press_speed(1)
 	_menu.press_category(STRUCTURE)
 	_sync()
 	assert_bool(_clock.paused).is_true()
 	_clock.set_paused(false)
-	_sync()
-	assert_bool(_menu.build_session.active).is_true()
-	assert_bool(_menu.is_tray_open()).is_true()
+	assert_bool(_menu.build_session.active).is_false()
+	assert_bool(_menu.is_tray_open()).is_false()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.NONE)
 	assert_bool(_clock.paused).is_false()
-	_press_speed(3)
-	_sync()
+	assert_int(_clock.holds.count()).is_equal(0)
+
+	_menu.press_card(BuildMode.Tool.FLOOR)
 	assert_bool(_menu.build_session.active).is_true()
-	assert_bool(_menu.is_tray_open()).is_true()
+	assert_bool(_clock.paused).is_true()
+	_press_speed(3)
+	assert_bool(_menu.build_session.active).is_false()
+	assert_bool(_menu.is_tray_open()).is_false()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.NONE)
 	assert_bool(_clock.paused).is_false()
 	assert_int(_clock.speed).is_equal(3)
-	_press_speed(0)
-	_sync()
+
+	_menu.press_category(_menu.remove_category())
 	assert_bool(_menu.build_session.active).is_true()
-	assert_bool(_menu.is_tray_open()).is_true()
+	assert_bool(_menu.is_tray_open()).is_false()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.REMOVE)
 	assert_bool(_clock.paused).is_true()
+	_clock.set_paused(false)
+	assert_bool(_menu.build_session.active).is_false()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.NONE)
+	assert_bool(_clock.paused).is_false()
 
 
 func test_the_staff_panel_is_not_build_mode_and_resumes_clock() -> void:
@@ -272,7 +281,7 @@ func test_object_mover_with_tray_closed_pauses_clock_and_resumes_on_finish_or_ca
 	assert_bool(_clock.paused).is_false()
 
 
-func test_arming_starter_kit_or_template_with_tray_closed_pauses_and_rotate_keeps_unpause() -> void:
+func test_arming_starter_kit_template_or_mover_pauses_and_unpause_exits_build_mode() -> void:
 	_paint_floor_rect(Rect2i(1, 1, 10, 10))
 	_press_speed(3)
 	assert_int(_menu.open_category()).is_equal(BuildMenu.NO_CATEGORY)
@@ -280,12 +289,10 @@ func test_arming_starter_kit_or_template_with_tray_closed_pauses_and_rotate_keep
 	assert_bool(_mode.starter_kit.try_arm(&"kiosk")).is_true()
 	assert_bool(_menu.build_session.active).is_true()
 	assert_bool(_clock.paused).is_true()
-	# Intentional Space unpause while rotating the armed kit stays unpaused.
-	_clock.set_paused(false)
-	assert_bool(_clock.paused).is_false()
 	_mode.starter_kit.rotate_turns()
-	assert_bool(_clock.paused).is_false()
-	_mode.starter_kit.disarm()
+	assert_bool(_clock.paused).is_true()
+	_clock.set_paused(false)
+	assert_bool(_mode.starter_kit.is_active()).is_false()
 	assert_bool(_menu.build_session.active).is_false()
 	assert_bool(_clock.paused).is_false()
 
@@ -298,50 +305,74 @@ func test_arming_starter_kit_or_template_with_tray_closed_pauses_and_rotate_keep
 	assert_bool(_mode.templates.try_arm(0)).is_true()
 	assert_bool(_menu.build_session.active).is_true()
 	assert_bool(_clock.paused).is_true()
-	_clock.set_paused(false)
 	_mode.templates.rotate_turns()
-	assert_bool(_clock.paused).is_false()
-	_mode.templates.disarm()
+	assert_bool(_clock.paused).is_true()
+	_clock.set_paused(false)
+	assert_bool(_mode.templates.is_active()).is_false()
 	assert_bool(_menu.build_session.active).is_false()
 	assert_bool(_clock.paused).is_false()
 
 	_mode.templates.arm_capture()
 	assert_bool(_menu.build_session.active).is_true()
 	assert_bool(_clock.paused).is_true()
-	_mode.templates.disarm()
+	_clock.set_paused(false)
+	assert_bool(_mode.templates.is_active()).is_false()
+	assert_bool(_menu.build_session.active).is_false()
+	assert_bool(_clock.paused).is_false()
+
+	var placed := _mode.apply_edit(BuildEdit.place_object(&"statue_indoor", Vector2i(7, 7), 0))
+	assert_bool(placed.ok).is_true()
+	assert_bool(_mode.object_mover.pick_up(placed.object_id)).is_true()
+	assert_bool(_menu.build_session.active).is_true()
+	assert_bool(_clock.paused).is_true()
+	_clock.set_paused(false)
+	assert_bool(_mode.object_mover.active).is_false()
+	assert_bool(_menu.build_session.active).is_false()
+	assert_bool(_clock.paused).is_false()
+
+	(
+		assert_bool(_mode.room_mover.pick_up(_mode.grid.cell_to_world(Vector2i(2, 2)), &"toilet"))
+		. is_true()
+	)
+	assert_bool(_menu.build_session.active).is_true()
+	assert_bool(_clock.paused).is_true()
+	_clock.set_paused(false)
+	assert_bool(_mode.room_mover.active).is_false()
 	assert_bool(_menu.build_session.active).is_false()
 	assert_bool(_clock.paused).is_false()
 
 
-func test_switching_category_or_tool_after_manual_unpause_repauses_clock() -> void:
+func test_unpause_exits_room_context_and_reentering_build_mode_repauses_clock() -> void:
+	var selection := BuiltSelection.new()
+	_menu.watch_selection(selection)
 	_press_speed(2)
-	_menu.press_category(STRUCTURE)
+	_menu.enter_room_context(&"toilet", 0)
+	_menu.press_card(BuildMode.Tool.TOILET_STALL)
+	assert_bool(_menu.is_room_context()).is_true()
+	assert_bool(_menu.build_session.active).is_true()
 	assert_bool(_clock.paused).is_true()
-	_clock.set_paused(false)
-	assert_bool(_clock.paused).is_false()
 
-	# Picking a tool card after manual unpause re-pauses the clock.
-	_menu.press_card(BuildMode.Tool.FLOOR)
-	assert_bool(_clock.paused).is_true()
-	assert_int(_clock.holds.count()).is_equal(1)
-
-	# Unpause again, then switch category tab -> re-pauses cleanly.
 	_clock.set_paused(false)
+	assert_bool(_menu.is_room_context()).is_false()
+	assert_bool(_menu.is_tray_open()).is_false()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.NONE)
+	assert_bool(_menu.build_session.active).is_false()
 	assert_bool(_clock.paused).is_false()
+	assert_int(_clock.holds.count()).is_equal(0)
+
+	# Re-entering build mode via category, tool, Remove, or starter kit re-pauses.
 	_menu.press_category(1)
 	assert_bool(_clock.paused).is_true()
 	assert_int(_clock.holds.count()).is_equal(1)
-
-	# Unpause again, then switch to Remove -> re-pauses cleanly.
 	_clock.set_paused(false)
 	assert_bool(_clock.paused).is_false()
+
 	_menu.press_category(_menu.remove_category())
 	assert_bool(_clock.paused).is_true()
 	assert_int(_clock.holds.count()).is_equal(1)
-
-	# Unpause again, then arm starter kit -> re-pauses cleanly.
 	_clock.set_paused(false)
 	assert_bool(_clock.paused).is_false()
+
 	assert_bool(_mode.starter_kit.try_arm(&"kiosk")).is_true()
 	assert_bool(_clock.paused).is_true()
 	assert_int(_clock.holds.count()).is_equal(1)
