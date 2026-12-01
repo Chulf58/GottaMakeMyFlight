@@ -1,0 +1,507 @@
+class_name PlaytestTelemetry
+extends RefCounted
+## Dev-only telemetry for PlaytestHook: bounded frame-time stats and read-only
+## per-venue visit-funnel, security, and arrivals outcome counters.
+
+const PERF_WINDOW := 3600
+const SPIKE_33_MS := 33.0
+const SPIKE_50_MS := 50.0
+const VENUES: Array[String] = [
+	"cafe",
+	"bar",
+	"restaurant",
+	"stall",
+	"kiosk",
+	"pharmacy",
+	"duty_free",
+	"fashion",
+	"exchange",
+	"atm",
+	"toilet",
+	"lounge",
+	"shower",
+	"play_area",
+	"nap_pod",
+	"info_desk",
+]
+
+var _perf_ms := PackedFloat32Array()
+var _venues: Dictionary = {}
+var _security: Dictionary = {}
+var _arrivals: Dictionary = {}
+
+var _active_cafe: Dictionary = {}
+var _active_shop: Dictionary = {}
+var _active_toilet: Dictionary = {}
+var _active_info: Dictionary = {}
+var _security_counted: Dictionary = {}
+var _arrival_claims: Dictionary = {}
+var _arrival_parked: Dictionary = {}
+var _arrival_road_walk: Dictionary = {}
+var _arrival_bus: Dictionary = {}
+var _ended_toilet_tick: Dictionary = {}
+
+
+func _init() -> void:
+	reset()
+
+
+func reset() -> void:
+	reset_perf()
+	_venues.clear()
+	for venue in VENUES:
+		_venues[venue] = {"started": 0, "completed": 0, "abandoned": 0, "refused": 0}
+	_security = {"alarm": 0, "liquids": 0, "clean": 0, "total": 0}
+	_arrivals = {
+		"claim": {"started": 0, "claimed": 0, "abandoned": 0},
+		"pickup":
+		{
+			"vehicle": 0,
+			"bus": 0,
+			"taxi": 0,
+			"car": 0,
+			"parked": 0,
+			"walk": 0,
+			"vanish": 0,
+			"timeout": 0,
+		},
+	}
+	_active_cafe.clear()
+	_active_shop.clear()
+	_active_toilet.clear()
+	_active_info.clear()
+	_security_counted.clear()
+	_arrival_claims.clear()
+	_arrival_parked.clear()
+	_arrival_road_walk.clear()
+	_arrival_bus.clear()
+	_ended_toilet_tick.clear()
+
+
+func reset_perf() -> void:
+	_perf_ms.clear()
+
+
+func record_frame_ms(ms: float) -> void:
+	_perf_ms.append(ms)
+	if _perf_ms.size() > PERF_WINDOW:
+		_perf_ms.remove_at(0)
+
+
+func perf_summary() -> Dictionary:
+	var n := _perf_ms.size()
+	if n == 0:
+		return {
+			"fps": 0.0,
+			"avg_ms": 0.0,
+			"p95_ms": 0.0,
+			"max_ms": 0.0,
+			"spikes_33ms": 0,
+			"spikes_50ms": 0,
+			"samples": 0,
+		}
+	var sorted := Array(_perf_ms)
+	sorted.sort()
+	var total := 0.0
+	var spikes_33 := 0
+	var spikes_50 := 0
+	for raw in _perf_ms:
+		var ms := float(raw)
+		total += ms
+		if ms > SPIKE_33_MS:
+			spikes_33 += 1
+		if ms > SPIKE_50_MS:
+			spikes_50 += 1
+	var avg := total / float(n)
+	var fps := 1000.0 / avg if avg > 0.0 else 0.0
+	var p95_idx := clampi(ceili(0.95 * float(n)) - 1, 0, n - 1)
+	var p95 := float(sorted[p95_idx])
+	var max_ms := float(sorted[n - 1])
+	return {
+		"fps": snappedf(fps, 0.1),
+		"avg_ms": snappedf(avg, 0.01),
+		"p95_ms": snappedf(p95, 0.01),
+		"max_ms": snappedf(max_ms, 0.01),
+		"spikes_33ms": spikes_33,
+		"spikes_50ms": spikes_50,
+		"samples": n,
+	}
+
+
+func visit_funnel() -> Dictionary:
+	return {
+		"venues": _venues.duplicate(true),
+		"security": _security.duplicate(true),
+		"arrivals": _arrivals.duplicate(true),
+	}
+
+
+## Returns {"service_id": ..., "room_type": ..., "room_id": ...} when `p` is on a
+## venue visit, or {} otherwise.
+func visit_context(passengers: PassengerSim, p: Passenger) -> Dictionary:
+	if passengers == null or p == null:
+		return {}
+	var cafe_visit := passengers.cafes.visit_of(p.id)
+	if cafe_visit != null:
+		var venue := String(cafe_visit.venue)
+		var out := {"service_id": venue}
+		if cafe_visit.room > 0:
+			out["room_type"] = venue
+			out["room_id"] = cafe_visit.room
+		return out
+	var shop_visit := passengers.shops.visit_of(p.id)
+	if shop_visit != null:
+		var def := passengers.shops.visit_type(p.id)
+		if def != null:
+			var out := {"service_id": String(def.id)}
+			if shop_visit.room > 0:
+				out["room_type"] = String(def.id)
+				out["room_id"] = shop_visit.room
+			return out
+	var toilet_visit := passengers.toilets.visit_of(p.id)
+	if toilet_visit != null:
+		return {"service_id": "toilet", "room_type": "toilet", "room_id": toilet_visit.room}
+	return {}
+
+
+func on_cafe_paid(passengers: PassengerSim, passenger_id: int) -> void:
+	_ensure_cafe_started(passengers, passenger_id)
+	if not _active_cafe.has(passenger_id):
+		return
+	var entry: Dictionary = _active_cafe[passenger_id]
+	if not bool(entry["paid"]):
+		entry["paid"] = true
+		_bump_venue(String(entry["venue"]), "completed")
+
+
+func on_shop_paid(passengers: PassengerSim, passenger_id: int) -> void:
+	_ensure_shop_started(passengers, passenger_id)
+	if not _active_shop.has(passenger_id):
+		return
+	var entry: Dictionary = _active_shop[passenger_id]
+	if not bool(entry["paid"]):
+		entry["paid"] = true
+		_bump_venue(String(entry["venue"]), "completed")
+
+
+func on_info_helped(passenger_id: int) -> void:
+	if not _active_info.has(passenger_id):
+		_active_info[passenger_id] = {"completed": false}
+		_bump_venue("info_desk", "started")
+	var entry: Dictionary = _active_info[passenger_id]
+	if not bool(entry["completed"]):
+		entry["completed"] = true
+		_bump_venue("info_desk", "completed")
+
+
+func on_inbound_bag_claimed(passenger_id: int) -> void:
+	if not _arrival_claims.has(passenger_id):
+		_arrival_claims[passenger_id] = {"claimed": false, "ended": false}
+		_arrivals["claim"]["started"] += 1
+	var entry: Dictionary = _arrival_claims[passenger_id]
+	if not bool(entry["claimed"]):
+		entry["claimed"] = true
+		_arrivals["claim"]["claimed"] += 1
+
+
+func on_inbound_bag_lost(passenger_id: int) -> void:
+	if not _arrival_claims.has(passenger_id):
+		return
+	var entry: Dictionary = _arrival_claims[passenger_id]
+	if not bool(entry["claimed"]) and not bool(entry["ended"]):
+		entry["ended"] = true
+		_arrivals["claim"]["abandoned"] += 1
+
+
+func on_arrival_spawned(p: Passenger) -> void:
+	if p == null:
+		return
+	if p.claim_bag_id > 0 and not _arrival_claims.has(p.id):
+		_arrival_claims[p.id] = {"claimed": false, "ended": false}
+		_arrivals["claim"]["started"] += 1
+
+
+func on_stage_changed(passengers: PassengerSim, p: Passenger, tick: int) -> void:
+	if passengers == null or p == null:
+		return
+	_ensure_cafe_started(passengers, p.id)
+	_sync_shop_visit(passengers, p.id)
+	_ensure_toilet_started(passengers, p.id, tick)
+	_record_security_if_cleared(p)
+	_track_arrival_state(p)
+
+
+func on_arrival_finished(passengers: PassengerSim, p: Passenger, tick: int) -> void:
+	if p == null:
+		return
+	if _arrival_claims.has(p.id):
+		var claim: Dictionary = _arrival_claims[p.id]
+		if not bool(claim["claimed"]) and not bool(claim["ended"]):
+			claim["ended"] = true
+			if p.has_claimed_bag:
+				claim["claimed"] = true
+				_arrivals["claim"]["claimed"] += 1
+			else:
+				_arrivals["claim"]["abandoned"] += 1
+	_record_arrival_pickup(passengers, p, tick)
+
+
+func on_tick(passengers: PassengerSim, tick: int) -> void:
+	if passengers == null:
+		return
+	_ended_toilet_tick.clear()
+	_sync_cafes(passengers)
+	_sync_shops(passengers, tick)
+	_sync_toilets(passengers, tick)
+	_sync_info_desks(passengers)
+	for id in passengers.passenger_ids():
+		var p := passengers.get_passenger(id)
+		if p == null:
+			continue
+		_record_security_if_cleared(p)
+		_track_arrival_state(p)
+		if not p.is_done():
+			_check_refusals(passengers, p, tick)
+
+
+func _ensure_cafe_started(passengers: PassengerSim, passenger_id: int) -> void:
+	var visit := passengers.cafes.visit_of(passenger_id)
+	if visit == null or _active_cafe.has(passenger_id):
+		return
+	var venue := String(visit.venue)
+	_active_cafe[passenger_id] = {"venue": venue, "paid": false}
+	_bump_venue(venue, "started")
+
+
+func _ensure_shop_started(passengers: PassengerSim, passenger_id: int) -> void:
+	_sync_shop_visit(passengers, passenger_id)
+
+
+func _sync_shop_visit(passengers: PassengerSim, passenger_id: int) -> void:
+	var visit := passengers.shops.visit_of(passenger_id)
+	if visit == null:
+		return
+	var def := passengers.shops.visit_type(passenger_id)
+	if def == null:
+		return
+	var venue := String(def.id)
+	if not _active_shop.has(passenger_id):
+		_active_shop[passenger_id] = {
+			"venue": venue,
+			"paid": false,
+			"free": def.base_spend == 0,
+			"stage": Passenger.Stage.SPAWNED,
+			"stage_tick": 0,
+			"stay": 0,
+			"deadline": visit.deadline,
+			"resume_stage": visit.resume_stage,
+			"relocating": false,
+		}
+		_bump_venue(venue, "started")
+	var entry: Dictionary = _active_shop[passenger_id]
+	var p := passengers.get_passenger(passenger_id)
+	if p != null:
+		entry["stage"] = p.stage
+		entry["stage_tick"] = p.stage_tick
+	entry["stay"] = passengers.shops.stay_ticks(visit, def)
+	entry["deadline"] = visit.deadline
+	entry["resume_stage"] = visit.resume_stage
+	entry["relocating"] = (
+		visit.relocation != null and visit.relocation.exiting and visit.relocation.returns()
+	)
+
+
+func _ensure_toilet_started(passengers: PassengerSim, passenger_id: int, tick: int) -> void:
+	var visit := passengers.toilets.visit_of(passenger_id)
+	if visit == null or _active_toilet.has(passenger_id):
+		return
+	_active_toilet[passenger_id] = {"start_tick": tick}
+	_bump_venue("toilet", "started")
+
+
+func _sync_cafes(passengers: PassengerSim) -> void:
+	for id in passengers.cafes.visit_ids():
+		_ensure_cafe_started(passengers, id)
+	for id in _active_cafe.keys():
+		if passengers.cafes.visit_of(id) != null:
+			continue
+		var entry: Dictionary = _active_cafe[id]
+		if not bool(entry["paid"]):
+			_bump_venue(String(entry["venue"]), "abandoned")
+		_active_cafe.erase(id)
+
+
+func _sync_shops(passengers: PassengerSim, tick: int) -> void:
+	for id in passengers.shops.visit_ids():
+		_sync_shop_visit(passengers, id)
+	for id in _active_shop.keys():
+		if passengers.shops.visit_of(id) != null:
+			continue
+		var entry: Dictionary = _active_shop[id]
+		if not bool(entry["paid"]):
+			var completed := false
+			if bool(entry["free"]):
+				var p := passengers.get_passenger(id)
+				var stage_ok := p != null and p.stage == int(entry["resume_stage"])
+				var browsed := tick - int(entry["stage_tick"]) >= int(entry["stay"])
+				completed = (
+					int(entry["stage"]) == Passenger.Stage.SHOP_BROWSE
+					and not bool(entry["relocating"])
+					and stage_ok
+					and browsed
+					and tick <= int(entry["deadline"])
+				)
+			_bump_venue(String(entry["venue"]), "completed" if completed else "abandoned")
+		_active_shop.erase(id)
+
+
+func _sync_toilets(passengers: PassengerSim, tick: int) -> void:
+	for id in passengers.toilets.visit_ids():
+		_ensure_toilet_started(passengers, id, tick)
+	for id in _active_toilet.keys():
+		if passengers.toilets.visit_of(id) != null:
+			continue
+		var start_tick := int(_active_toilet[id]["start_tick"])
+		var p := passengers.get_passenger(id)
+		var relieved_tick := (
+			PassengerThoughts.mark_of(p, PassengerThoughts.Kind.TOILET_RELIEF)
+			if p != null
+			else PassengerThoughts.NO_MARK
+		)
+		_bump_venue("toilet", "completed" if relieved_tick >= start_tick else "abandoned")
+		_ended_toilet_tick[id] = true
+		_active_toilet.erase(id)
+
+
+func _sync_info_desks(passengers: PassengerSim) -> void:
+	for id in passengers.passenger_ids():
+		var p := passengers.get_passenger(id)
+		if p != null and passengers.info_desks.holds(p) and not _active_info.has(id):
+			_active_info[id] = {"completed": false}
+			_bump_venue("info_desk", "started")
+	for id in _active_info.keys():
+		var p := passengers.get_passenger(id)
+		if p != null and passengers.info_desks.holds(p):
+			continue
+		if not bool(_active_info[id]["completed"]):
+			_bump_venue("info_desk", "abandoned")
+		_active_info.erase(id)
+
+
+func _check_refusals(passengers: PassengerSim, p: Passenger, tick: int) -> void:
+	if p.toilet_cooldown == tick + ToiletSim.RETRY_TICKS and not _ended_toilet_tick.has(p.id):
+		_bump_venue("toilet", "refused")
+	if (
+		p.cafe_cooldown == tick + CafeSim.HUNGER_RETRY_TICKS
+		or p.cafe_cooldown == tick + CafeSim.BROWSE_RETRY_TICKS
+	):
+		_bump_venue(_food_refusal_venue(passengers), "refused")
+	if p.shop_cooldown == tick + ShopSim.RETRY_TICKS:
+		var wish := String(passengers.shops.wish_of(p))
+		var venue := wish if _venues.has(wish) else "kiosk"
+		_bump_venue(venue, "refused")
+	elif p.shop_cooldown == tick + ShopSim.BROWSE_RETRY_TICKS:
+		_bump_venue(_shop_refusal_venue(passengers), "refused")
+
+
+func _food_refusal_venue(passengers: PassengerSim) -> String:
+	passengers.cafes.refresh()
+	for counter in passengers.cafes.layout.counters:
+		var v := String(counter.get("venue", ""))
+		if _venues.has(v):
+			return v
+	return "cafe"
+
+
+func _shop_refusal_venue(passengers: PassengerSim) -> String:
+	passengers.shops.refresh()
+	for shop in passengers.shops.layout.shops:
+		var v := String(shop.get("type", ""))
+		if _venues.has(v):
+			return v
+	return "kiosk"
+
+
+func _record_security_if_cleared(p: Passenger) -> void:
+	if not p.is_departing() or not p.cleared or _security_counted.has(p.id):
+		return
+	_security_counted[p.id] = true
+	_security["total"] += 1
+	var has_alarm := p.body_resolved or p.alarm
+	var has_liquids := p.bag_resolved or p.liquids
+	if has_alarm:
+		_security["alarm"] += 1
+	if has_liquids:
+		_security["liquids"] += 1
+	if not has_alarm and not has_liquids:
+		_security["clean"] += 1
+
+
+func _track_arrival_state(p: Passenger) -> void:
+	if not p.is_arriving():
+		return
+	if p.claim_bag_id > 0 and not _arrival_claims.has(p.id):
+		_arrival_claims[p.id] = {"claimed": false, "ended": false}
+		_arrivals["claim"]["started"] += 1
+	if p.stage == Passenger.Stage.ON_BUS and not _arrival_bus.has(p.id):
+		_arrival_bus[p.id] = true
+		_arrivals["pickup"]["bus"] += 1
+	if p.stage == Passenger.Stage.TO_PARKED_CAR and p.pickup_vehicle > 0:
+		_arrival_parked[p.id] = p.pickup_vehicle
+	if p.stage == Passenger.Stage.TO_ROAD_EXIT and p.apron.size() >= 2:
+		_arrival_road_walk[p.id] = true
+
+
+func _record_arrival_pickup(passengers: PassengerSim, p: Passenger, tick: int) -> void:
+	var pickup: Dictionary = _arrivals["pickup"]
+	var curb_vid := _curb_pickup_vehicle(passengers, p.id)
+	if curb_vid > 0:
+		var v := passengers.landside.get_vehicle(curb_vid)
+		if v != null and v.kind == LandsideVehicle.Kind.TAXI:
+			pickup["taxi"] += 1
+		else:
+			pickup["car"] += 1
+		pickup["vehicle"] += 1
+		return
+	if p.stage == Passenger.Stage.TO_PARKED_CAR:
+		var pid_vid := int(_arrival_parked.get(p.id, 0))
+		var pv := (
+			passengers.landside.get_vehicle(pid_vid)
+			if passengers != null and passengers.landside != null and pid_vid > 0
+			else null
+		)
+		if pv != null and pv.pickup_ready:
+			pickup["parked"] += 1
+			pickup["vehicle"] += 1
+			return
+	if (
+		p.stage == Passenger.Stage.TO_ROAD_EXIT
+		and (
+			_arrival_road_walk.get(p.id, false) or (passengers != null and passengers.site == null)
+		)
+		and tick - p.spawn_tick < PassengerArrivals.ARRIVAL_MAX_LIFETIME_TICKS
+	):
+		pickup["walk"] += 1
+		return
+	pickup["vanish"] += 1
+	var timed_out := (
+		tick - p.spawn_tick >= PassengerArrivals.ARRIVAL_MAX_LIFETIME_TICKS
+		or tick - p.stage_tick >= PassengerArrivals.ARRIVAL_NO_ROUTE_TIMEOUT_TICKS
+	)
+	if timed_out:
+		pickup["timeout"] += 1
+
+
+func _curb_pickup_vehicle(passengers: PassengerSim, passenger_id: int) -> int:
+	if passengers == null or passengers.landside == null:
+		return 0
+	for entry in passengers.landside.picked_up:
+		if (entry["passengers"] as Array).has(passenger_id):
+			return int(entry["vehicle"])
+	return 0
+
+
+func _bump_venue(venue: String, key: String) -> void:
+	if not _venues.has(venue):
+		return
+	_venues[venue][key] = int(_venues[venue][key]) + 1
