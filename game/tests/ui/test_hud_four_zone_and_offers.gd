@@ -1,10 +1,10 @@
 class_name TestHudFourZoneAndOffers
 extends GdUnitTestSuite
 ## Acceptance tests for:
-## - HUD 4-zone enforcement (8f51e09c parts 1-4, amended by fa6e54ab and 95084c2b):
+## - HUD 4-zone enforcement (8f51e09c parts 1-4, amended by fa6e54ab):
 ##   AlertStack toasts, bottom-center 128x128 PhoneRingCue + BuildMenu/StatusCard/
-##   PaTicker clearance, Pause/Settings Reset hints, and bottom-left
-##   PassengerInspect / BuiltItemCard docking.
+##   PaTicker clearance, Pause/Settings Reset hints, and bottom-right
+##   PassengerInspect / BuiltItemCard docking + HoverTarget tooltips.
 ## - Airline Offers Day-1 auto-pop once + disabled stretch-card gating (944a44c9).
 
 const SEED := 4_070_093
@@ -227,7 +227,7 @@ func test_reset_hints_lives_in_game_menu_settings_and_not_in_left_column() -> vo
 	hints.free()
 
 
-func test_inspect_and_built_item_card_dock_bottom_left_with_zero_overlaps() -> void:
+func test_inspect_and_built_item_card_dock_bottom_right_with_zero_overlaps() -> void:
 	_hud.press_starter_terminal()
 	var pax_sim := _main.get_node("PassengerSim") as PassengerSim
 	var pid := pax_sim.spawn_now("GMF101")
@@ -238,8 +238,9 @@ func test_inspect_and_built_item_card_dock_bottom_left_with_zero_overlaps() -> v
 	var stack := _stack()
 	var notice_card := OfferPanel.coral_card(&"n_inspect", "Notice", "Details")
 	stack.post_notice(&"n_inspect", notice_card, 0.0, "Notice", "Details")
-	var mood_btn := _main.find_child("MoodToggle", true, false) as Control
-	var dep_btn := _main.find_child("DeparturesToggle", true, false) as Control
+	var flight_panel := _hud.find_child("FlightPanel", true, false) as Control
+	var debug_corner := _hud.find_child("DebugCorner", true, false) as Control
+	var debug_panel := _hud.find_child("DebugPanel", true, false) as Control
 
 	for layout: Vector2i in LAYOUTS:
 		_port.size = layout
@@ -250,23 +251,23 @@ func test_inspect_and_built_item_card_dock_bottom_left_with_zero_overlaps() -> v
 		var ir := inspect.get_global_rect()
 		var br := bar.get_global_rect()
 		var sr := stack.room_rect()
+		var fp := flight_panel.get_global_rect()
+		var dc := debug_corner.get_global_rect()
 		assert_bool(inspect.is_visible_in_tree()).is_true()
-		assert_float(ir.position.x).is_equal_approx(float(HudLayout.MARGIN), 1.0)
-		assert_float(ir.size.x).is_equal_approx(float(HudLayout.LIST_W), 1.0)
-		assert_float(ir.end.x).is_less_equal(float(layout.x) * 0.5)
+		assert_bool(inspect.is_in_group(BottomDocks.RIGHT_FLOOR_GROUP)).is_true()
+		assert_float(ir.end.x).is_equal_approx(float(layout.x - HudLayout.MARGIN), 1.0)
+		assert_float(ir.size.x).is_equal_approx(float(HudLayout.RAIL_W), 1.0)
+		assert_float(ir.position.x).is_greater_equal(float(layout.x) * 0.5)
 		assert_bool(ir.intersects(br)).is_false()
-		assert_bool(ir.intersects(mood_btn.get_global_rect())).is_false()
-		assert_bool(ir.intersects(dep_btn.get_global_rect())).is_false()
+		assert_bool(ir.intersects(fp)).is_false()
+		assert_bool(ir.intersects(dc)).is_false()
+		assert_float(ir.end.y).is_less_equal(dc.position.y - float(HudLayout.GAP) + 1.0)
 		if sr.has_area():
 			assert_bool(ir.intersects(sr)).is_false()
-		var left_card := (_main.get_node("StaffPanel") as StaffPanel).hint_card()
-		assert_bool(left_card.is_visible_in_tree()).is_true()
-		var lc_rect := left_card.get_global_rect()
-		assert_bool(ir.intersects(lc_rect)).is_false()
-		assert_float(lc_rect.end.y).is_less_equal(ir.position.y - float(HudLayout.GAP) + 1.0)
+			assert_float(sr.end.y).is_less_equal(ir.position.y - float(HudLayout.GROUP_GAP) + 1.0)
 
-		# Switch to BuiltItemCard with BuildMenu tray + StatusCard open -> bottom-left, lifted above
-		# StatusCard when narrow (1280x720: (1280 - 792) / 2 = 244 < 16 + 304 + 16 = 336).
+		# Switch to BuiltItemCard with BuildMenu tray + StatusCard open -> bottom-right, lifted above
+		# StatusCard when narrow (1280x720: (1280 + 792) / 2 + 16 = 1052 > 1280 - 16 - 320 = 944).
 		_hud.views.selected_id = 0
 		build_menu.press_category(0)
 		build_menu._on_wages_paid(60, 0)
@@ -279,44 +280,42 @@ func test_inspect_and_built_item_card_dock_bottom_left_with_zero_overlaps() -> v
 		var status_rect := build_menu.status_card().get_global_rect()
 		assert_bool(inspect.built_card.is_visible_in_tree()).is_true()
 		assert_bool(build_menu.status_card().is_visible_in_tree()).is_true()
-		assert_float(b_rect.position.x).is_equal_approx(float(HudLayout.MARGIN), 1.0)
-		assert_float(b_rect.size.x).is_equal_approx(float(HudLayout.LIST_W), 1.0)
+		assert_float(b_rect.end.x).is_equal_approx(float(layout.x - HudLayout.MARGIN), 1.0)
+		assert_float(b_rect.size.x).is_equal_approx(float(HudLayout.RAIL_W), 1.0)
 		assert_bool(b_rect.intersects(tray_rect)).is_false()
 		assert_bool(b_rect.intersects(status_rect)).is_false()
 		assert_bool(b_rect.intersects(bar.get_global_rect())).is_false()
-		assert_bool(b_rect.intersects(mood_btn.get_global_rect())).is_false()
-		assert_bool(b_rect.intersects(dep_btn.get_global_rect())).is_false()
-		var lift_threshold := 2.0 * float(HudLayout.MARGIN + HudLayout.LIST_W + HudLayout.GROUP_GAP)
+		assert_bool(b_rect.intersects(fp)).is_false()
+		assert_bool(b_rect.intersects(debug_corner.get_global_rect())).is_false()
+		var lift_threshold := 2.0 * float(HudLayout.MARGIN + HudLayout.RAIL_W + HudLayout.GROUP_GAP)
 		if float(layout.x) - float(HudLayout.TRAY_W) < lift_threshold:
 			assert_float(b_rect.end.y).is_less_equal(
 				status_rect.position.y - float(HudLayout.GAP) + 1.0
 			)
-		assert_bool(left_card.is_visible_in_tree()).is_true()
-		var lc_rect2 := left_card.get_global_rect()
-		assert_bool(b_rect.intersects(lc_rect2)).is_false()
-		assert_float(lc_rect2.end.y).is_less_equal(b_rect.position.y - float(HudLayout.GAP) + 1.0)
 		build_menu.end_grant_hold()
 		build_menu.press_category(0)
 
-		# Open DebugPanel alongside PassengerInspect -> still clear of DebugCorner & DebugPanel.
+		# Open DebugPanel alongside PassengerInspect -> stacks above DebugPanel with no overlap.
 		_hud._built.clear()
 		_hud.views.selected_id = pid
 		_hud.set_debug_open(true)
 		_hud.refresh()
 		await _settle()
-		var debug_corner := _hud.find_child("DebugCorner", true, false) as Control
-		var debug_panel := _hud.find_child("DebugPanel", true, false) as Control
 		var d_ir := inspect.get_global_rect()
 		assert_bool(inspect.is_visible_in_tree()).is_true()
 		assert_bool(debug_panel.is_visible_in_tree()).is_true()
-		assert_float(d_ir.position.x).is_equal_approx(float(HudLayout.MARGIN), 1.0)
+		assert_float(d_ir.end.x).is_equal_approx(float(layout.x - HudLayout.MARGIN), 1.0)
 		assert_bool(d_ir.intersects(debug_corner.get_global_rect())).is_false()
 		assert_bool(d_ir.intersects(debug_panel.get_global_rect())).is_false()
+		assert_float(d_ir.end.y).is_less_equal(
+			debug_panel.get_global_rect().position.y - float(HudLayout.GAP) + 1.0
+		)
 		assert_bool(d_ir.intersects(bar.get_global_rect())).is_false()
+		assert_bool(d_ir.intersects(fp)).is_false()
 		_hud.set_debug_open(false)
 
 
-func test_tall_inspect_and_expanded_left_column_stay_clear_across_scales() -> void:
+func test_tall_inspect_and_right_rail_stay_clear_across_scales() -> void:
 	_hud.press_starter_terminal()
 	var flights := _main.get_node("FlightSim") as FlightSim
 	if flights.opened_tick < 0:
@@ -346,11 +345,12 @@ func test_tall_inspect_and_expanded_left_column_stay_clear_across_scales() -> vo
 	var scroll_root := inspect_scroll.get_child(0) as Control
 	var board := _hud.find_child("DeparturesBoard", true, false) as DeparturesBoard
 	var staff_panel := _main.get_node("StaffPanel") as StaffPanel
-	var mood_btn := _main.find_child("MoodToggle", true, false) as Control
-	var dep_btn := _main.find_child("DeparturesToggle", true, false) as Control
-	var dep_panel := _hud.find_child("DeparturesPanel", true, false) as Control
-	var dep_rows := _hud.find_child("Rows", true, false) as Control
-	var left_card := staff_panel.hint_card()
+	var stack := _stack()
+	var flight_panel := _hud.find_child("FlightPanel", true, false) as Control
+	var alerts_header := stack.find_child("AlertsHeader", true, false) as Control
+	var alerts_more := stack.find_child("AlertsMore", true, false) as Control
+	var notice_card := OfferPanel.coral_card(&"n_tall", "Notice", "Alert detail text")
+	stack.post_notice(&"n_tall", notice_card, 0.0, "Notice", "Alert detail text")
 
 	board.set_shown(true)
 	for layout: Vector2i in LAYOUTS:
@@ -369,22 +369,27 @@ func test_tall_inspect_and_expanded_left_column_stay_clear_across_scales() -> vo
 		var status_r := build_menu.status_card().get_global_rect()
 		assert_bool(inspect.is_visible_in_tree()).is_true()
 		assert_bool(build_menu.status_card().is_visible_in_tree()).is_true()
-		assert_bool(left_card.is_visible_in_tree()).is_true()
-		assert_float(ir.position.x).is_equal_approx(float(HudLayout.MARGIN), 1.0)
-		assert_float(ir.size.x).is_equal_approx(float(HudLayout.LIST_W), 1.0)
+		assert_float(ir.end.x).is_equal_approx(float(layout.x - HudLayout.MARGIN), 1.0)
+		assert_float(ir.size.x).is_equal_approx(float(HudLayout.RAIL_W), 1.0)
 		assert_bool(ir.intersects(bar.get_global_rect())).is_false()
 		assert_bool(ir.intersects(tray_r)).is_false()
 		assert_bool(ir.intersects(status_r)).is_false()
-		assert_bool(ir.intersects(mood_btn.get_global_rect())).is_false()
-		assert_bool(ir.intersects(dep_btn.get_global_rect())).is_false()
-		assert_bool(ir.intersects(left_card.get_global_rect())).is_false()
+		assert_bool(ir.intersects(flight_panel.get_global_rect())).is_false()
+		assert_bool(ir.intersects(alerts_header.get_global_rect())).is_false()
+		if alerts_more.is_visible_in_tree():
+			assert_bool(ir.intersects(alerts_more.get_global_rect())).is_false()
+		if stack.room_rect().has_area():
+			assert_bool(ir.intersects(stack.room_rect())).is_false()
 		if layout == LAYOUTS[2]:
 			assert_float(ir.end.y).is_less_equal(status_r.position.y - float(HudLayout.GAP) + 1.0)
 			assert_float(inspect_scroll.custom_minimum_size.y).is_less(
 				scroll_root.get_combined_minimum_size().y
 			)
+			var rail_bottom := alerts_header.get_global_rect().end.y
+			if alerts_more.is_visible_in_tree():
+				rail_bottom = maxf(rail_bottom, alerts_more.get_global_rect().end.y)
 			assert_float(ir.position.y).is_greater_equal(
-				LeftColumn.min_bottom(_main.get_tree()) - 0.5
+				rail_bottom + float(HudLayout.GROUP_GAP) - 0.5
 			)
 		build_menu.end_grant_hold()
 
@@ -395,19 +400,42 @@ func test_tall_inspect_and_expanded_left_column_stay_clear_across_scales() -> vo
 		await _settle()
 		var br_card := inspect.get_global_rect()
 		assert_bool(inspect.built_card.is_visible_in_tree()).is_true()
-		assert_bool(dep_panel.is_visible_in_tree()).is_true()
-		assert_int(dep_rows.get_child_count()).is_greater(0)
-		assert_bool(left_card.is_visible_in_tree()).is_true()
 		assert_bool(br_card.intersects(bar.get_global_rect())).is_false()
 		assert_bool(br_card.intersects(tray_r)).is_false()
-		assert_bool(br_card.intersects(mood_btn.get_global_rect())).is_false()
-		assert_bool(br_card.intersects(dep_btn.get_global_rect())).is_false()
-		assert_bool(br_card.intersects(dep_panel.get_global_rect())).is_false()
-		assert_bool(br_card.intersects(left_card.get_global_rect())).is_false()
+		assert_bool(br_card.intersects(flight_panel.get_global_rect())).is_false()
+		assert_bool(br_card.intersects(alerts_header.get_global_rect())).is_false()
+		if stack.room_rect().has_area():
+			assert_bool(br_card.intersects(stack.room_rect())).is_false()
 		if build_menu.is_tray_open():
 			build_menu.press_category(0)
 
-	# 3. StaffPanel open alongside PassengerInspect at 1280x720 -> clears StaffCard and LeftColumn.
+	# 2b. With QuietNightChip visible at 1280x720, tall inspect clamps below chip + AlertStack.
+	_port.size = LAYOUTS[2]
+	_hud._built.clear()
+	_hud.views.selected_id = pid
+	var sim_clock := _main.get_node("SimClock") as SimClock
+	var quiet_chip := _hud.find_child("QuietNightChip", false, false) as Control
+	var prev_ff := sim_clock.fast_forward_source
+	sim_clock.fast_forward_source = func() -> int: return 1_000_000
+	sim_clock.set_paused(false)
+	sim_clock.advance(1.0 / 60.0)
+	_hud.refresh()
+	await _settle()
+	assert_bool(quiet_chip.is_visible_in_tree()).is_true()
+	var q_ir := inspect.get_global_rect()
+	var q_rail_bottom := alerts_header.get_global_rect().end.y
+	if alerts_more.is_visible_in_tree():
+		q_rail_bottom = maxf(q_rail_bottom, alerts_more.get_global_rect().end.y)
+	assert_bool(q_ir.intersects(quiet_chip.get_global_rect())).is_false()
+	assert_bool(q_ir.intersects(alerts_header.get_global_rect())).is_false()
+	assert_float(q_ir.position.y).is_greater_equal(q_rail_bottom + float(HudLayout.GROUP_GAP) - 0.5)
+	sim_clock.fast_forward_source = prev_ff
+	sim_clock.advance(1.0 / 60.0)
+	sim_clock.set_paused(true)
+	_hud.refresh()
+	await _settle()
+
+	# 3. StaffPanel open alongside PassengerInspect at 1280x720 -> clears StaffCard and right rail.
 	_port.size = LAYOUTS[2]
 	_hud._built.clear()
 	_hud.views.selected_id = pid
@@ -419,14 +447,13 @@ func test_tall_inspect_and_expanded_left_column_stay_clear_across_scales() -> vo
 	var sr_ir := inspect.get_global_rect()
 	assert_bool(staff_panel.card().is_visible_in_tree()).is_true()
 	assert_bool(inspect.is_visible_in_tree()).is_true()
-	assert_bool(left_card.is_visible_in_tree()).is_true()
 	assert_bool(sr_ir.intersects(staff_r)).is_false()
-	assert_bool(sr_ir.intersects(mood_btn.get_global_rect())).is_false()
-	assert_bool(sr_ir.intersects(dep_btn.get_global_rect())).is_false()
-	assert_bool(sr_ir.intersects(left_card.get_global_rect())).is_false()
+	assert_bool(sr_ir.intersects(flight_panel.get_global_rect())).is_false()
+	assert_bool(sr_ir.intersects(alerts_header.get_global_rect())).is_false()
 	build_menu.press_staff()
 
-	# 4. FollowCard + BuiltItemCard mutual exclusion and BottomDocks coexistence.
+	# 4. FollowCard (bottom-left) + BuiltItemCard (bottom-right) occupy opposite corners and
+	# PassengerHud.refresh() clears FollowCard when BuiltItemCard is selected.
 	var follow_card := _hud.find_child("FollowCard", true, false) as Control
 	var follow_label := _hud.find_child("FollowText", true, false) as Label
 	_hud._built.clear()
@@ -438,7 +465,6 @@ func test_tall_inspect_and_expanded_left_column_stay_clear_across_scales() -> vo
 	await _settle()
 	assert_bool(follow_card.is_visible_in_tree()).is_true()
 	var fc_rect := follow_card.get_global_rect()
-	# If both FollowCard and PassengerInspect show in LEFT_FLOOR_GROUP, inspect stacks above it.
 	_hud._built.select_object(pax_sim.layout.desks[0])
 	inspect.built_card.refresh()
 	inspect.actions.refresh()
@@ -447,13 +473,250 @@ func test_tall_inspect_and_expanded_left_column_stay_clear_across_scales() -> vo
 	await _settle()
 	var co_rect := inspect.get_global_rect()
 	assert_bool(co_rect.intersects(fc_rect)).is_false()
-	assert_float(co_rect.end.y).is_less_equal(fc_rect.position.y - float(HudLayout.GAP) + 1.0)
 	_hud.set_process(true)
 	_hud.refresh()
 	await _settle()
 	assert_bool(inspect.built_card.is_visible_in_tree()).is_true()
 	assert_bool(follow_card.is_visible_in_tree()).is_false()
+	stack.drop_notice(&"n_tall")
 	board.set_shown(false)
+
+
+func test_hover_target_docks_bottom_right_and_clears_inspect_and_staff_inspect() -> void:
+	_hud.press_starter_terminal()
+	var pax_sim := _main.get_node("PassengerSim") as PassengerSim
+	var hover := HoverTarget.find(_main.get_tree())
+	assert_object(hover).is_not_null()
+	var signs := FakeSignProvider.new()
+	signs.add(&"toilet_sign", Rect2(380.0, 220.0, 32.0, 32.0), "Toilet room: ready")
+	hover.register_provider(signs)
+	hover.pointer_override = Vector2(396.0, 236.0)
+	var debug_corner := _hud.find_child("DebugCorner", true, false) as Control
+	var inspect := _hud.find_child("PassengerInspect", true, false) as PassengerInspect
+	var staff_inspect := _hud.find_child("StaffInspect", true, false) as StaffInspect
+	var flight_panel := _hud.find_child("FlightPanel", true, false) as Control
+
+	_port.size = LAYOUTS[1]
+	hover.refresh()
+	await _settle()
+	var tip := hover.tooltip()
+	var tip_r := tip.get_global_rect()
+	assert_bool(tip.visible).is_true()
+	assert_float(tip_r.end.x).is_equal_approx(float(LAYOUTS[1].x - HudLayout.MARGIN), 1.0)
+	assert_bool(tip_r.intersects(debug_corner.get_global_rect())).is_false()
+	assert_bool(tip_r.intersects(flight_panel.get_global_rect())).is_false()
+
+	# With BuiltItemCard open bottom-right, tooltip stacks cleanly above it.
+	_hud._built.select_object(pax_sim.layout.desks[0])
+	_hud.refresh()
+	hover.refresh()
+	await _settle()
+	var tip_over_inspect := tip.get_global_rect()
+	var ir := inspect.get_global_rect()
+	assert_bool(inspect.is_visible_in_tree()).is_true()
+	assert_bool(tip.visible).is_true()
+	assert_float(tip_over_inspect.end.x).is_equal_approx(
+		float(LAYOUTS[1].x - HudLayout.MARGIN), 1.0
+	)
+	assert_bool(tip_over_inspect.intersects(ir)).is_false()
+	assert_float(tip_over_inspect.end.y).is_less_equal(ir.position.y - float(HudLayout.GAP) + 1.0)
+
+	# Selecting a hired staff member clears BuiltItemCard/PassengerInspect and docks StaffInspect
+	# bottom-right; tooltip stacks above StaffInspect without overlap.
+	var staff_sim := _main.get_node("Staff") as StaffSim
+	var staff_panel := _main.get_node("StaffPanel") as StaffPanel
+	var staff_id := staff_sim.hire(StaffMember.Role.CHECKIN)
+	assert_int(staff_id).is_greater(0)
+	staff_panel.member_selected.emit(staff_id)
+	hover.refresh()
+	await _settle()
+	assert_bool(inspect.is_visible_in_tree()).is_false()
+	assert_bool(staff_inspect.is_visible_in_tree()).is_true()
+	var si_r := staff_inspect.get_global_rect()
+	var tip_over_staff := tip.get_global_rect()
+	assert_bool(tip.visible).is_true()
+	assert_bool(tip_over_staff.intersects(si_r)).is_false()
+	assert_float(tip_over_staff.end.y).is_less_equal(si_r.position.y - float(HudLayout.GAP) + 1.0)
+
+	hover.unregister_provider(signs)
+	hover.pointer_override = null
+	_hud._clear_staff_selection()
+	_hud.refresh()
+
+
+func test_tall_inspect_with_alert_stack_sends_tooltips_left_of_right_rail() -> void:
+	_hud.press_starter_terminal()
+	var pax_sim := _main.get_node("PassengerSim") as PassengerSim
+	var pid := pax_sim.spawn_now("GMF101")
+	var p := pax_sim.get_passenger(pid)
+	for i in PassengerThoughts.CAP:
+		PassengerThoughts.record(
+			p, PassengerThoughts.Kind.FOOD_GIVEN_UP, 100 + i * 20, Vector2i(2, 3), 5
+		)
+	var stack := _stack()
+	for i in 2:
+		var notice := OfferPanel.coral_card(
+			StringName("n_tip_%d" % i), "Notice %d" % i, "Detail line for notice %d" % i
+		)
+		stack.post_notice(StringName("n_tip_%d" % i), notice, 0.0, "Notice %d" % i, "Detail")
+	var hover := HoverTarget.find(_main.get_tree())
+	var signs := FakeSignProvider.new()
+	signs.add(&"toilet_sign", Rect2(380.0, 220.0, 32.0, 32.0), "Toilet room: ready")
+	hover.register_provider(signs)
+	hover.pointer_override = Vector2(396.0, 236.0)
+	var inspect := _hud.find_child("PassengerInspect", true, false) as PassengerInspect
+	var build_menu := _main.get_node("BuildMenu") as BuildMenu
+	var flight_panel := _hud.find_child("FlightPanel", true, false) as Control
+	var alerts_header := stack.find_child("AlertsHeader", true, false) as Control
+
+	for layout: Vector2i in [LAYOUTS[2], LAYOUTS[1]]:
+		_port.size = layout
+		_hud._built.clear()
+		_hud.views.selected_id = pid
+		if build_menu.is_tray_open():
+			build_menu.press_category(build_menu.open_category())
+		_hud.refresh()
+		hover.refresh()
+		await _settle()
+		var ir := inspect.get_global_rect()
+		var fp := flight_panel.get_global_rect()
+		var ah := alerts_header.get_global_rect()
+		var sr := stack.room_rect()
+		var tip := hover.tooltip()
+		var tip_r := tip.get_global_rect()
+		var rail_left := float(layout.x - HudLayout.MARGIN - HudLayout.RAIL_W - HudLayout.GROUP_GAP)
+		assert_bool(tip.visible).is_true()
+		assert_bool(Rect2(Vector2.ZERO, Vector2(layout)).encloses(tip_r)).is_true()
+		assert_bool(tip_r.intersects(ir)).is_false()
+		assert_bool(tip_r.intersects(fp)).is_false()
+		assert_bool(tip_r.intersects(ah)).is_false()
+		if sr.has_area():
+			assert_bool(tip_r.intersects(sr)).is_false()
+		assert_bool(tip_r.intersects(build_menu.bar().get_global_rect())).is_false()
+		assert_float(tip_r.end.x).is_less_equal(rail_left + 1.0)
+
+		build_menu.press_category(1)
+		_hud.refresh()
+		await _settle()
+		var item_card := build_menu.card(BuildMode.Tool.DESK) as ItemCardButton
+		var card_sz := Vector2(304.0, 220.0)
+		var card_pos := Vector2(item_card.card_screen_position(card_sz))
+		var card_r := Rect2(card_pos, card_sz)
+		ir = inspect.get_global_rect()
+		sr = stack.room_rect()
+		assert_bool(Rect2(Vector2.ZERO, Vector2(layout)).encloses(card_r)).is_true()
+		assert_bool(card_r.intersects(ir)).is_false()
+		assert_bool(card_r.intersects(fp)).is_false()
+		assert_bool(card_r.intersects(ah)).is_false()
+		if sr.has_area():
+			assert_bool(card_r.intersects(sr)).is_false()
+		assert_bool(card_r.intersects(build_menu.bar().get_global_rect())).is_false()
+		assert_bool(card_r.intersects(build_menu.tray().get_global_rect())).is_false()
+		assert_float(card_r.end.x).is_less_equal(rail_left + 1.0)
+		build_menu.press_category(1)
+
+	hover.unregister_provider(signs)
+	hover.pointer_override = null
+	for i in 2:
+		stack.drop_notice(StringName("n_tip_%d" % i))
+
+
+func test_open_alert_history_tray_stays_readable_and_clear_of_tall_inspect_on_toggle_frame(
+) -> void:
+	_hud.press_starter_terminal()
+	var pax_sim := _main.get_node("PassengerSim") as PassengerSim
+	var pid := pax_sim.spawn_now("GMF101")
+	var p := pax_sim.get_passenger(pid)
+	for i in PassengerThoughts.CAP:
+		PassengerThoughts.record(
+			p, PassengerThoughts.Kind.FOOD_GIVEN_UP, 100 + i * 20, Vector2i(2, 3), 5
+		)
+	var stack := _stack()
+	for i in 8:
+		var notice := OfferPanel.coral_card(
+			StringName("n_hist_%d" % i), "History %d" % i, "Detail line %d" % i
+		)
+		stack.post_notice(
+			StringName("n_hist_%d" % i), notice, 0.0, "History %d" % i, "Detail line %d" % i
+		)
+	var inspect := _hud.find_child("PassengerInspect", true, false) as PassengerInspect
+	var tray := stack.find_child("AlertHistory", true, false) as Control
+	var scroll := stack.find_child("AlertHistoryScroll", true, false) as ScrollContainer
+	var alerts_header := stack.find_child("AlertsHeader", true, false) as Control
+
+	_port.size = LAYOUTS[2]
+	_hud._built.clear()
+	_hud.views.selected_id = pid
+	_hud.refresh()
+	await _settle()
+
+	# Toggle tray open and check on the very same frame (zero 1-frame overlap).
+	stack.set_tray_open(true)
+	var stack_sep := float(stack.get_theme_constant("separation"))
+	var tray_top := (
+		stack.global_position.y + alerts_header.get_combined_minimum_size().y + 2.0 * stack_sep
+	)
+	var min_tray_end := tray_top + tray.get_combined_minimum_size().y
+	var toggle_ir := inspect.get_global_rect()
+	assert_bool(tray.visible).is_true()
+	assert_float(scroll.custom_minimum_size.y).is_greater_equal(100.0)
+	assert_float(min_tray_end).is_less_equal(
+		toggle_ir.position.y - float(HudLayout.GROUP_GAP) + 1.0
+	)
+
+	await _settle()
+	var laid_tray := tray.get_global_rect()
+	var laid_ir := inspect.get_global_rect()
+	assert_bool(tray.is_visible_in_tree()).is_true()
+	assert_float(scroll.size.y).is_greater_equal(100.0)
+	assert_bool(laid_tray.intersects(laid_ir)).is_false()
+	assert_float(laid_tray.end.y).is_less_equal(
+		laid_ir.position.y - float(HudLayout.GROUP_GAP) + 1.0
+	)
+	stack.set_tray_open(false)
+	for i in 8:
+		stack.drop_notice(StringName("n_hist_%d" % i))
+
+
+func test_short_viewports_with_open_build_tray_never_push_inspect_above_ceiling() -> void:
+	_hud.press_starter_terminal()
+	var pax_sim := _main.get_node("PassengerSim") as PassengerSim
+	var pid := pax_sim.spawn_now("GMF101")
+	var build_menu := _main.get_node("BuildMenu") as BuildMenu
+	var inspect := _hud.find_child("PassengerInspect", true, false) as PassengerInspect
+	var flight_panel := _hud.find_child("FlightPanel", true, false) as Control
+	var stack := _stack()
+	var alerts_header := stack.find_child("AlertsHeader", true, false) as Control
+
+	_hud._built.clear()
+	_hud.views.selected_id = pid
+	build_menu.press_category(0)
+
+	# 800x480: inspect shrinks and clamps below top-right rail without overlapping.
+	_port.size = Vector2i(800, 480)
+	_hud.refresh()
+	await _settle()
+	if inspect.is_visible_in_tree():
+		var ir := inspect.get_global_rect()
+		assert_bool(ir.intersects(flight_panel.get_global_rect())).is_false()
+		assert_bool(ir.intersects(alerts_header.get_global_rect())).is_false()
+		assert_bool(ir.intersects(build_menu.tray().get_global_rect())).is_false()
+		assert_float(ir.position.y).is_greater_equal(
+			alerts_header.get_global_rect().end.y + float(HudLayout.GROUP_GAP) - 1.0
+		)
+
+	# 640x360: floor_y <= ceiling so inspect hides cleanly instead of overlapping rail.
+	_port.size = Vector2i(640, 360)
+	_hud.refresh()
+	await _settle()
+	assert_bool(inspect.visible).is_false()
+
+	# Restoring viewport size reveals inspect again cleanly.
+	_port.size = LAYOUTS[1]
+	_hud.refresh()
+	await _settle()
+	assert_bool(inspect.visible).is_true()
+	build_menu.press_category(0)
 
 
 func test_day1_offer_panel_auto_pops_once_and_gates_stretch_card() -> void:

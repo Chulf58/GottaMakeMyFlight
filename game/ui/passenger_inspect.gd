@@ -2,8 +2,7 @@ class_name PassengerInspect
 extends PanelContainer
 ## The inspect card of the followed passenger (HUD 4/7, decision passenger-
 ## inspect-thoughts-recorded-at-sim-outcomes-saved-pin-marks-where), docked
-## bottom-left via BottomDocks (decision inspect-card-docked-bottom-left-
-## amending-8f51e09c). Live status (stage, flight, mood, hunger,
+## bottom-right via BottomDocks (RIGHT_FLOOR_GROUP). Live status (stage, flight, mood, hunger,
 ## toilet need, boredom, and on their own line whether it runs late and what
 ## holds it up right now, both when both hold) is kept apart from its thoughts
 ## (PassengerThoughts), newest first, one button each, coral for a bad thought
@@ -83,14 +82,15 @@ var _marked := Label.new()
 var _marked_id := 0
 var _marked_text := ""
 var _fitting := false
+var _hidden_by_fit := false
 
 
 func _init() -> void:
 	name = "PassengerInspect"
 	visible = false
 	theme = BuildMenu.HUD_THEME
-	# Docks bottom-left; LeftColumn cards stop GAP above visible LEFT_FLOOR_GROUP cards.
-	add_to_group(BottomDocks.LEFT_FLOOR_GROUP)
+	# Docks bottom-right; AlertStack stops GROUP_GAP above visible RIGHT_FLOOR_GROUP cards.
+	add_to_group(BottomDocks.RIGHT_FLOOR_GROUP)
 	_scroll.name = "InspectScroll"
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
@@ -209,6 +209,9 @@ func _ready() -> void:
 	var panel := get_node_or_null("../../StaffPanel") as StaffPanel
 	if panel != null and panel.card() != null:
 		panel.card().resized.connect(fit)
+	var alerts := get_node_or_null("../AlertStack") as AlertStack
+	if alerts != null:
+		alerts.tray_toggled.connect(fit.unbind(1))
 
 
 func _notification(what: int) -> void:
@@ -234,9 +237,9 @@ func _on_root_min_size_changed() -> void:
 		fit()
 
 
-## Bottom-left, clear of CategoryBar, BuildTray, StaffCard, and LeftColumn,
-## growing upward via BottomDocks' left-inspect coordinator and scrolling cleanly
-## below LeftColumn when constrained.
+## Bottom-right, clear of CategoryBar, BuildTray, StaffCard, and DebugCorner/DebugPanel,
+## growing upward via BottomDocks' right-floor coordinator and scrolling cleanly
+## below the top-right rail when constrained.
 func fit() -> void:
 	if _fitting or not is_inside_tree():
 		return
@@ -246,40 +249,59 @@ func fit() -> void:
 	_fitting = true
 	var layer := viewport.get_visible_rect().size
 	var menu := get_node_or_null("../../BuildMenu") as BuildMenu
-	var has_menu := is_instance_valid(menu) and menu.is_node_ready()
-	var bar_w := 0.0 if not has_menu else menu.bar().get_combined_minimum_size().x
-	var tray_open := has_menu and menu.is_tray_open()
-	var stack_top := menu.stack_top() if has_menu else float(BuildMenu.MARGIN + BuildMenu.BAR_H)
-	var width := float(HudLayout.LIST_W)
-	var bottom := BottomDocks.left_inspect_bottom(
-		get_tree(), layer, width, bar_w, tray_open, stack_top, self
+	var clearance := BottomDocks.menu_clearance(menu, layer)
+	var width := float(HudLayout.RAIL_W)
+	var bottom := BottomDocks.right_floor_bottom(
+		get_tree(),
+		layer,
+		width,
+		clearance["bar_w"],
+		clearance["tray_open"],
+		clearance["stack_top"],
+		self
 	)
 	var prev_bottom := offset_bottom
 	custom_minimum_size = Vector2(width, 0.0)
-	anchor_left = 0.0
-	anchor_right = 0.0
+	anchor_left = 1.0
+	anchor_right = 1.0
 	anchor_top = 1.0
 	anchor_bottom = 1.0
-	grow_horizontal = Control.GROW_DIRECTION_END
+	grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	grow_vertical = Control.GROW_DIRECTION_BEGIN
-	var scroll_changed := _sync_scroll(layer.y - bottom)
+	var floor_y := layer.y - bottom
+	var ceiling := BottomDocks.right_ceiling(get_tree())
+	var avail := floor_y - ceiling
+	var panel_style := get_theme_stylebox("panel")
+	var chrome_y := panel_style.get_minimum_size().y if panel_style != null else 0.0
+	var min_usable := chrome_y + float(HudLayout.BUTTON_H)
+	if avail < min_usable:
+		if visible:
+			_hidden_by_fit = true
+			visible = false
+		_scroll.custom_minimum_size.y = 0.0
+		offset_right = -float(HudLayout.MARGIN)
+		offset_left = -float(HudLayout.MARGIN) - width
+		offset_bottom = -bottom
+		offset_top = -bottom
+		_fitting = false
+		return
+	if _hidden_by_fit:
+		_hidden_by_fit = false
+		visible = _selected() != null or built_card.visible
+	var scroll_changed := _sync_scroll(avail, chrome_y)
 	if scroll_changed or not is_equal_approx(prev_bottom, -bottom):
 		reset_size()
-	var card_h := get_combined_minimum_size().y
-	offset_left = float(HudLayout.MARGIN)
-	offset_right = float(HudLayout.MARGIN) + width
+	var card_h := minf(get_combined_minimum_size().y, avail)
+	offset_right = -float(HudLayout.MARGIN)
+	offset_left = -float(HudLayout.MARGIN) - width
 	offset_bottom = -bottom
 	offset_top = -bottom - card_h
 	_fitting = false
 
 
-func _sync_scroll(floor_y: float) -> bool:
-	var ceiling := LeftColumn.min_bottom(get_tree())
-	var max_h := maxf(0.0, floor_y - ceiling)
-	var panel_style := get_theme_stylebox("panel")
-	var chrome_y := panel_style.get_minimum_size().y if panel_style != null else 0.0
+func _sync_scroll(avail: float, chrome_y: float) -> bool:
 	var content_h := _root.get_combined_minimum_size().y
-	var wanted := minf(content_h, maxf(0.0, max_h - chrome_y))
+	var wanted := minf(content_h, maxf(0.0, avail - chrome_y))
 	if is_equal_approx(_scroll.custom_minimum_size.y, wanted):
 		return false
 	_scroll.custom_minimum_size.y = wanted
@@ -297,6 +319,7 @@ func refresh() -> void:
 	built_card.refresh()
 	actions.refresh()
 	_passenger_rows.visible = p != null
+	_hidden_by_fit = false
 	visible = p != null or built_card.visible
 	if p == null:
 		fit()
