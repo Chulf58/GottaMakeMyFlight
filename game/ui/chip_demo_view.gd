@@ -359,7 +359,7 @@ static func _build_specs(t: RefCounted) -> Dictionary:
 		{
 			"mode": "baggage_flow",
 			"demo_mode": Mode.CLICK_TO_ACT,
-			"click_steps": [0, 1],
+			"click_steps": [0],
 			"bar_slot": 1,
 			"icon": ICON_BAGGAGE,
 			"tab": t.tr("Open Operations"),
@@ -961,7 +961,7 @@ func _draw_watch_major_event(
 			_draw_pax_dot(Vector2(qx, st_r.get_center().y + 4.0), CORAL if q == 0 else AMBER)
 		_draw_footer_label(rect, str(spec.get("item", "")))
 	else:
-		var prep_r := _center_rect(area, Vector2(40.0, 40.0), 0.0)
+		var prep_r := _center_rect(area, Vector2.ONE * minf(area.size.y * 0.80, 40.0), 0.0)
 		prep_r.position.x -= 14.0
 		_draw_icon_in_rect(prep_r, spec.get("thumb") as Texture2D)
 		var staff_r := Rect2(prep_r.end - Vector2(16.0, 16.0), Vector2(20.0, 20.0))

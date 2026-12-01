@@ -351,6 +351,8 @@ func test_all_16_topics_classify_click_to_act_vs_watch_for_with_cursor_rules() -
 	assert_int(click_count).is_equal(12)
 	assert_int(watch_count).is_equal(4)
 	assert_bool(ChipDemoView.step_has_cursor("first_flight", 1)).is_false()
+	assert_bool(ChipDemoView.step_has_cursor("unlock_baggage", 0)).is_true()
+	assert_bool(ChipDemoView.step_has_cursor("unlock_baggage", 1)).is_false()
 	assert_bool(ChipDemoView.step_has_cursor("unlock_runway", 1)).is_true()
 
 	var runway_offers := ChipDemoView.topic_spec("runway_offers")
