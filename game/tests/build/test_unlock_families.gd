@@ -74,7 +74,9 @@ func test_the_lines_read_as_whole_english_sentences() -> void:
 	var lines := UnlockFamilies.lines([2])
 	assert_str(lines[0]).is_equal("Food: hungry passengers lose mood. A cafe feeds them.")
 	assert_str(lines[1]).is_equal("Security: more lanes mean shorter queues at the checkpoint.")
-	assert_str(lines[4]).is_equal("Runway: a longer runway takes bigger planes.")
+	assert_str(lines[4]).is_equal(
+		"Runway: click Runway at the top to extend it, then accept bigger planes in Offers."
+	)
 	assert_str(lines[5]).ends_with(".")
 	assert_str(lines[5]).not_contains("{")
 
@@ -116,7 +118,7 @@ func test_the_tools_of_the_start_tier_and_an_out_of_range_tier_bring_nothing() -
 func test_every_line_msgid_is_in_the_template() -> void:
 	var source := FileAccess.get_file_as_string("res://build/unlock_families.gd")
 	var template := FileAccess.get_file_as_string("res://locale/messages.pot").replace("\r\n", "\n")
-	var calls := RegEx.create_from_string('tr\\("([^"]+)"\\)')
+	var calls := RegEx.create_from_string('tr\\(\\s*(?:#[^\\n]*\\n\\s*)*"([^"]+)"\\s*\\)')
 	var found := calls.search_all(source)
 	var missing: Array[String] = []
 	for call in found:
