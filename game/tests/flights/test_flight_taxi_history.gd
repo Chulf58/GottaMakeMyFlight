@@ -5,7 +5,7 @@ extends GdUnitTestSuite
 ## each-gate-s-route-length-far-side-gates-ta, board airside-all-around-s2-per-
 ## contract-taxi-time-each-contract-c). So a move never shifts an issue, an
 ## occurrence prunes after its own DEPARTED, landed stays in timetable order,
-## runway works stay held for a long flight after its contract ends, and a save
+## runway works clear at finish while a long flight continues flying, and a save
 ## holding mixed pairs loads while a tampered one does not. Gates C (today's
 ## pair) and D (a long route) are TestFlightTaxiPairs.grounds().
 
@@ -157,37 +157,34 @@ func test_landed_keeps_timetable_order_when_prunes_come_in_another() -> void:
 	assert_str(_reload_problem(sim, BOTH)).is_empty()
 
 
-## A long flight met the runway works: its first state comes before they end,
-## and it departs after the HOLD_TICKS a flight at today's times needs. The
-## booking stays held until it has departed, even though its contract ended,
-## and a flight at gate C releases it at HOLD_TICKS as before.
-func test_works_stay_held_for_a_long_flight_after_its_contract_ends() -> void:
-	var cases := [["D", true], ["C", false]]
-	for case: Array in cases:
-		var gates: Array[String] = [case[0]]
-		var sim := _open(gates)
+## Non-blocking runway works clear immediately when they finish while a long
+## flight whose contract ended keeps flying and departs normally.
+func test_works_clear_at_finish_while_a_long_flight_continues_normally() -> void:
+	for gate in ["D", "C"]:
+		var gates: Array[String] = [gate]
+		var sim := auto_free(FlightSim.new()) as FlightSim
+		sim.gate_source = func() -> Array[String]: return gates
+		sim.stand_source = func() -> Dictionary: return TestFlightTaxiPairs.grounds()
+		sim.tick = GameCalendar.TICKS_PER_DAY * 2
+		assert_bool(sim.open_airport()).is_true()
 		sim.runway.size = PlaneClasses.MEDIUM
 		var small_terms := TestFlightContracts.terms("L", DEPARTS)
 		small_terms["plane_size"] = PlaneClasses.SMALL
 		small_terms["booked_passengers"] = 8
 		assert_bool(sim.accept_contract(small_terms)).is_true()
-		TestFlightTaxiPairs.run_to(sim, FlightTimetable.issue_tick(sim.contract_of("L"), 0, 0))
-		var first := sim.state_start("L-d0", FlightSim.State.SCHEDULED)
-		var departs := sim.state_start("L-d0", FlightSim.State.DEPARTED)
-		# Works that end 50 ticks into the flight's first state, before its approach.
+		TestFlightTaxiPairs.run_to(sim, FlightTimetable.issue_tick(sim.contract_of("L"), 2, 0))
+		var first := sim.state_start("L-d2", FlightSim.State.SCHEDULED)
+		var departs := sim.state_start("L-d2", FlightSim.State.DEPARTED)
 		var works := sim.runway.works
 		works.begin(PlaneClasses.LARGE, first + 50 - RunwayWorks.ticks(PlaneClasses.LARGE))
+		assert_int(works.start).is_greater_equal(0)
 		TestFlightTaxiPairs.run_to(sim, works.finish)
 		assert_str(sim.runway.size).is_equal(PlaneClasses.LARGE)
-		assert_bool(sim.end_contract("L")).is_true()
-		assert_array(sim.flight_ids()).is_equal(["L-d0"])
-		var released := works.finish + RunwayWorks.HOLD_TICKS
-		print("gate %s: departs %d, HOLD_TICKS releases at %d" % [case[0], departs, released])
-		assert_bool(departs > released).is_equal(case[1])
-		TestFlightTaxiPairs.run_to(sim, released)
-		assert_bool(works.start != RunwayWorks.NO_TICK).is_equal(case[1])
-		TestFlightTaxiPairs.run_to(sim, maxi(departs, released))
 		assert_int(works.start).is_equal(RunwayWorks.NO_TICK)
+		assert_bool(sim.end_contract("L")).is_true()
+		assert_array(sim.flight_ids()).is_equal(["L-d2"])
+		TestFlightTaxiPairs.run_to(sim, departs)
+		assert_int(sim.state_of("L-d2")).is_equal(FlightSim.State.DEPARTED)
 
 
 ## A save with a long and a short pair loads; changing a saved pair so that it

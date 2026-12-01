@@ -9373,3 +9373,9 @@ msgstr ""
 #: ui/passenger_inspect.gd
 msgid "Fun: bored"
 msgstr ""
+
+#: ui/runway_card.gd
+msgid "Next: {runway}, ${price}, works take {days} day"
+msgid_plural "Next: {runway}, ${price}, works take {days} days"
+msgstr[0] ""
+msgstr[1] ""
