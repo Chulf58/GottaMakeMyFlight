@@ -280,3 +280,100 @@ func test_pseudolocale_wraps_chip_hover_and_demo_labels() -> void:
 	assert_str(btn.tooltip_text).starts_with("[")
 	var spec := ChipDemoView.topic_spec("checkin")
 	assert_str(str(spec.get("tab", ""))).starts_with("[")
+
+
+func test_every_topic_has_three_distinct_step_captions_and_runway_unlock_teaches_upgrade() -> void:
+	for id in ChipDemoView.all_topic_ids():
+		var spec := ChipDemoView.topic_spec(id)
+		var tab := str(spec.get("tab", ""))
+		var item := str(spec.get("item", ""))
+		var outcome := str(spec.get("outcome", ""))
+		assert_str(tab).override_failure_message("%s tab empty" % id).is_not_empty()
+		assert_str(item).override_failure_message("%s item empty" % id).is_not_empty()
+		assert_str(outcome).override_failure_message("%s outcome empty" % id).is_not_empty()
+		(
+			assert_str(tab)
+			. override_failure_message("%s duplicates tab/item: %s" % [id, tab])
+			. is_not_equal(item)
+		)
+		(
+			assert_str(item)
+			. override_failure_message("%s duplicates item/outcome: %s" % [id, item])
+			. is_not_equal(outcome)
+		)
+		(
+			assert_str(tab)
+			. override_failure_message("%s duplicates tab/outcome: %s" % [id, tab])
+			. is_not_equal(outcome)
+		)
+
+	var runway_unlock := ChipDemoView.topic_spec("unlock_runway")
+	assert_str(str(runway_unlock.get("mode", ""))).is_equal("runway_upgrade")
+	assert_str(str(runway_unlock.get("tab", ""))).contains("Runway")
+	assert_str(str(runway_unlock.get("item", ""))).contains("Upgrade")
+	assert_str(str(runway_unlock.get("outcome", ""))).is_equal("Bigger planes")
+
+	var runway_planes := ChipDemoView.topic_spec("runway_planes")
+	assert_str(str(runway_planes.get("mode", ""))).is_equal("runway_planes")
+	assert_object(runway_planes.get("thumb", null)).is_null()
+
+
+func test_all_16_topics_classify_click_to_act_vs_watch_for_with_cursor_rules() -> void:
+	var expected_watch := PackedStringArray(
+		["runway_planes", "major_event", "incident_reward", "incident_risk"]
+	)
+	var click_count := 0
+	var watch_count := 0
+	for id in ChipDemoView.all_topic_ids():
+		var mode := ChipDemoView.demo_mode(id)
+		var captions := ChipDemoView.step_captions(id)
+		assert_int(captions.size()).is_equal(3)
+		assert_str(captions[0]).is_not_empty()
+		assert_str(captions[1]).is_not_empty()
+		assert_str(captions[2]).is_not_empty()
+		assert_str(captions[0]).is_not_equal(captions[1])
+		assert_str(captions[1]).is_not_equal(captions[2])
+		assert_str(captions[0]).is_not_equal(captions[2])
+		if expected_watch.has(id):
+			watch_count += 1
+			assert_int(mode).is_equal(ChipDemoView.Mode.WATCH_FOR)
+			for s in 3:
+				(
+					assert_bool(ChipDemoView.step_has_cursor(id, s))
+					. override_failure_message("%s step %d must have zero cursor" % [id, s])
+					. is_false()
+				)
+		else:
+			click_count += 1
+			assert_int(mode).is_equal(ChipDemoView.Mode.CLICK_TO_ACT)
+			assert_bool(ChipDemoView.step_has_cursor(id, 0)).is_true()
+			assert_bool(ChipDemoView.step_has_cursor(id, 2)).is_false()
+	assert_int(click_count).is_equal(12)
+	assert_int(watch_count).is_equal(4)
+	assert_bool(ChipDemoView.step_has_cursor("first_flight", 1)).is_false()
+	assert_bool(ChipDemoView.step_has_cursor("unlock_baggage", 0)).is_true()
+	assert_bool(ChipDemoView.step_has_cursor("unlock_baggage", 1)).is_false()
+	assert_bool(ChipDemoView.step_has_cursor("unlock_runway", 1)).is_true()
+
+	var runway_offers := ChipDemoView.topic_spec("runway_offers")
+	assert_str(str(runway_offers.get("outcome", ""))).not_contains("Remote stand")
+	assert_object(runway_offers.get("thumb")).is_equal(ChipDemoView.THUMB_GATE_DESK)
+
+	var view_src := FileAccess.get_file_as_string("res://ui/chip_demo_view.gd")
+	assert_str(view_src).contains("384 m -> 576 m")
+	assert_str(view_src).not_contains("640 m")
+
+
+func test_all_16_topics_render_cleanly_at_all_three_phases() -> void:
+	var demo := ChipDemoView.new()
+	demo.size = Vector2(874.0, ChipDemoView.DEFAULT_HEIGHT)
+	_port.add_child(demo)
+	for id in ChipDemoView.all_topic_ids():
+		var spec := ChipDemoView.topic_spec(id)
+		var tint: Color = spec.get("accent", ChipDemoView.TEAL)
+		demo.set_topic(id, tint)
+		for p in [0.12, 0.48, 0.82]:
+			demo.set_phase(p, true)
+			await get_tree().process_frame
+			assert_str(demo.topic_id()).is_equal(id)
+	demo.free()

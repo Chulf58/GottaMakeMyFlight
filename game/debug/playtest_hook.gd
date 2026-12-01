@@ -1,3 +1,6 @@
+# gdlint:disable = max-public-methods
+# PlaytestHook is the autoload dev API read by run_script and gdUnit4 tests,
+# so its public surface exceeds 20 methods.
 extends Node
 ## The PlaytestHook autoload: a dev-only window into the running game for an
 ## AI playtester. It is on only in a debug build that opted in: the --playtest
@@ -62,12 +65,13 @@ const OPTIONAL_EVENT_TYPES: Array[String] = [
 	"wages_charged",
 	"wages_paid",
 ]
-## hire_staff() role names.
+## hire_staff() / fire_staff() role names.
 const STAFF_ROLES := {
 	"checkin": StaffMember.Role.CHECKIN,
 	"security": StaffMember.Role.SECURITY,
 	"gate": StaffMember.Role.GATE,
 	"shop": StaffMember.Role.SHOP,
+	"cleaner": StaffMember.Role.CLEANER,
 	"ramp": StaffMember.Role.RAMP,
 }
 const CHECK_INTERVAL_S := 0.5
@@ -106,6 +110,10 @@ var grid: BuildGrid
 var baggage: BaggageSim
 var settlement: Settlement
 var finances: Finances
+var rating: AirportRating
+var unlocks: BuildUnlocks
+var incidents_director: IncidentDirector
+var goals: AirportGoals
 
 var _configured := false
 var _scene: Node
@@ -114,6 +122,7 @@ var _tried_scene_id := 0
 var _log := PlaytestLog.new()
 var _anomalies := PlaytestAnomalies.new()
 var _errors := PlaytestErrorLogger.new()
+var _telemetry := PlaytestTelemetry.new()
 var _logger_added := false
 ## "file:line:message" -> the error with a "count" of how often it came.
 var _error_counts: Dictionary = {}
@@ -200,9 +209,11 @@ func _process(delta: float) -> void:
 			attach(current)
 	if _scene == null:
 		return
-	_frame_ms.append(delta * 1000.0)
+	var frame_ms := delta * 1000.0
+	_frame_ms.append(frame_ms)
 	if _frame_ms.size() > FRAME_WINDOW:
 		_frame_ms.remove_at(0)
+	_telemetry.record_frame_ms(frame_ms)
 	_drain_errors()
 	_since_check += delta
 	if _since_check >= CHECK_INTERVAL_S:
@@ -353,6 +364,7 @@ func snapshot(event_count := 20) -> Dictionary:
 	var events: Array[Dictionary] = []
 	for event in _log.last(event_count):
 		events.append(event.duplicate(true))
+	var clock_info := PlaytestState.clock_summary(clock)
 	return {
 		"enabled": enabled,
 		"attached": true,
@@ -361,6 +373,9 @@ func snapshot(event_count := 20) -> Dictionary:
 		"input_log_path": _input_log.path,
 		"seed": str(world_seed),
 		"tick": clock.tick,
+		"day": clock_info["day"],
+		"clock_text": clock_info["clock_text"],
+		"day_tick": clock_info["day_tick"],
 		"paused": clock.paused,
 		"speed": clock.speed,
 		"flight_state": flight_list[0]["state"] if not flight_list.is_empty() else "",
@@ -378,13 +393,19 @@ func snapshot(event_count := 20) -> Dictionary:
 		"staff": _staff_summary(),
 		"money": PlaytestState.money_summary(finances, settlement),
 		"bags": PlaytestState.bag_summary(baggage),
+		"rating": PlaytestState.rating_summary(rating),
+		"demo": PlaytestState.demo_summary(clock),
+		"unlocks": PlaytestState.unlocks_summary(unlocks),
+		"incidents": PlaytestState.incidents_summary(incidents_director),
+		"goals": PlaytestState.goals_summary(goals),
+		"visits": _telemetry.visit_funnel(),
+		"perf": _telemetry.perf_summary(),
 	}
 
 
-## Hires one member of `role` ("checkin" or "security") as the panel's Hire
-## button does, so a playtest can staff the airport. Returns the member id, or
-## 0 with an error when the hook has no scene, the scene has no StaffSim or
-## the role is unknown.
+## Hires one member of `role` as the staff panel's Hire button does, so a
+## playtest can staff the airport. Returns the member id, or 0 with an error
+## when the hook has no scene, the scene has no StaffSim or the role is unknown.
 func hire_staff(role: String) -> int:
 	if _scene == null or passengers.staff == null:
 		push_error("PlaytestHook.hire_staff: no attached scene with a StaffSim")
@@ -393,6 +414,34 @@ func hire_staff(role: String) -> int:
 		push_error("PlaytestHook.hire_staff: unknown role '%s'" % role)
 		return 0
 	return passengers.staff.hire(STAFF_ROLES[role])
+
+
+## Fires one member of `role` as the staff panel's Fire button does. Returns
+## false with an error when unattached, missing StaffSim, or unknown role.
+func fire_staff(role: String) -> bool:
+	if _scene == null or passengers.staff == null:
+		push_error("PlaytestHook.fire_staff: no attached scene with a StaffSim")
+		return false
+	if not STAFF_ROLES.has(role):
+		push_error("PlaytestHook.fire_staff: unknown role '%s'" % role)
+		return false
+	return passengers.staff.fire(STAFF_ROLES[role])
+
+
+## Per-venue visit funnel, security outcomes, and arrivals outcomes.
+func visit_funnel() -> Dictionary:
+	return _telemetry.visit_funnel()
+
+
+## Bounded frame-time statistics: fps, avg_ms, p95_ms, max_ms, spikes_33ms,
+## spikes_50ms, and samples.
+func perf_summary() -> Dictionary:
+	return _telemetry.perf_summary()
+
+
+## Clears the collected frame-time benchmark samples.
+func reset_perf() -> void:
+	_telemetry.reset_perf()
 
 
 ## snapshot() as a JSON string, for a caller that wants text.
@@ -473,6 +522,10 @@ func _find_parts(scene: Node) -> bool:
 	baggage = null
 	settlement = null
 	finances = null
+	rating = null
+	unlocks = null
+	incidents_director = null
+	goals = null
 	for child in scene.get_children():
 		if child is SimClock:
 			clock = child
@@ -490,6 +543,14 @@ func _find_parts(scene: Node) -> bool:
 			settlement = child
 		elif child is Finances:
 			finances = child
+		elif child is AirportRating:
+			rating = child
+		elif child is BuildUnlocks:
+			unlocks = child
+		elif child is IncidentDirector:
+			incidents_director = child
+		elif child is AirportGoals:
+			goals = child
 	grid = build_mode.grid if build_mode != null else null
 	return clock != null and flights != null and passengers != null and grid != null
 
@@ -561,11 +622,19 @@ func _on_edit_refused(edit: BuildEdit, result: BuildResult) -> void:
 
 ## The [signal, handler] pairs of the optional parts that are present.
 func _optional_bindings() -> Array:
-	var pairs := []
+	var pairs := [
+		[passengers.arrival_spawned, _on_arrival_spawned],
+		[passengers.arrival_finished, _on_arrival_finished],
+		[passengers.cafes.paid, _on_cafe_paid],
+		[passengers.shops.paid, _on_shop_paid],
+		[passengers.info_desks.helped, _on_info_helped],
+	]
 	if passengers.staff != null:
 		pairs.append([passengers.staff.hired, _on_staff_hired])
 	if baggage != null:
 		pairs.append([baggage.bag_settled, _on_bag_settled])
+		pairs.append([baggage.inbound_bag_claimed, _on_inbound_bag_claimed])
+		pairs.append([baggage.inbound_bag_lost, _on_inbound_bag_lost])
 	if settlement != null:
 		pairs.append([settlement.wages_charged, _on_wages_charged])
 		pairs.append([settlement.wages_paid, _on_wages_paid])
@@ -591,6 +660,7 @@ func _on_wages_paid(amount: int, owed: int) -> void:
 
 
 func _on_ticked(_tick: int) -> void:
+	_telemetry.on_tick(passengers, clock.tick)
 	_poll_stuck()
 
 
@@ -604,7 +674,37 @@ func _on_spawned(id: int) -> void:
 
 
 func _on_stage(id: int, _stage: Passenger.Stage) -> void:
-	_log_stage(passengers.get_passenger(id))
+	var p := passengers.get_passenger(id)
+	_telemetry.on_stage_changed(passengers, p, clock.tick)
+	_log_stage(p)
+
+
+func _on_arrival_spawned(id: int) -> void:
+	_telemetry.on_arrival_spawned(passengers.get_passenger(id))
+
+
+func _on_arrival_finished(id: int) -> void:
+	_telemetry.on_arrival_finished(passengers, passengers.get_passenger(id), clock.tick)
+
+
+func _on_cafe_paid(passenger_id: int, _room_id: int, _amount: int) -> void:
+	_telemetry.on_cafe_paid(passengers, passenger_id)
+
+
+func _on_shop_paid(passenger_id: int, _room_id: int, _amount: int) -> void:
+	_telemetry.on_shop_paid(passengers, passenger_id)
+
+
+func _on_info_helped(passenger_id: int, _desk: int) -> void:
+	_telemetry.on_info_helped(passenger_id)
+
+
+func _on_inbound_bag_claimed(_bag_id: int, passenger_id: int, _flight_id: String) -> void:
+	_telemetry.on_inbound_bag_claimed(passenger_id)
+
+
+func _on_inbound_bag_lost(_bag_id: int, passenger_id: int, _flight_id: String) -> void:
+	_telemetry.on_inbound_bag_lost(passenger_id)
 
 
 func _on_outcome(id: int, made: bool) -> void:
@@ -620,6 +720,9 @@ func _log_stage(p: Passenger) -> void:
 		"stage": PlaytestState.enum_name(Passenger.Stage.keys(), p.stage),
 		"cell": PlaytestState.cell(p.at),
 	}
+	var visit := _telemetry.visit_context(passengers, p)
+	for key in visit:
+		data[key] = visit[key]
 	_log.add(clock.tick, "passenger_stage", data)
 
 
@@ -760,6 +863,7 @@ func _reset_session() -> void:
 	_last_motion_ms = -MOTION_INTERVAL_MS
 	_since_check = 0.0
 	_frame_ms.clear()
+	_telemetry.reset()
 
 
 ## What every input line has: index, tick, frame, time, kind and the modifiers.

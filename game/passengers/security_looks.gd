@@ -62,6 +62,10 @@ const SETOFF_EASE_M := 0.3
 ## Ticks over which a basic-scanner passenger walks from the booth centre to
 ## the exit cell as Phase.SCAN completes (about 1.5 m at WALK_MM).
 const BASIC_EXIT_WALK_TICKS := 15
+## Ticks over which an alarming or liquids basic-scanner passenger steps from
+## the booth centre to the airside half (0, 0) for BODY_CHECK / REPACK (0.5 m
+## at WALK_MM).
+const BASIC_HOLD_WALK_TICKS := 6
 ## A returner's arch walk (return_walk_mm()) is drawn by how far it has walked,
 ## in mm from the unpack cell's centre, never by its pace (the late flag can
 ## change on the way): its bags go into the tray from PUT_IN_BEFORE_MM before
@@ -663,15 +667,40 @@ static func in_basic_scan(sim: PassengerSim, p: Passenger) -> bool:
 	return sim.layout.passages.get(p.station, []).size() >= 3
 
 
+static func _in_basic_booth_hold(sim: PassengerSim, p: Passenger) -> bool:
+	if p.stage != Passenger.Stage.SECURITY:
+		return false
+	if (
+		p.security_phase != SecurityRuntime.Phase.SCAN
+		and p.security_phase != SecurityRuntime.Phase.BODY_CHECK
+	):
+		return false
+	if not lane_of(sim, p).is_empty():
+		return false
+	return sim.layout.passages.get(p.station, []).size() >= 3
+
+
 ## Holds a basic-scanner passenger inside the booth centre while Phase.SCAN work
-## remains, then walks smoothly to the exit cell over BASIC_EXIT_WALK_TICKS.
+## remains, then walks smoothly to the exit cell (or to the airside booth half
+## passage[2] when BODY_CHECK / REPACK follows, holding there face-to-face with
+## the officer at (0, -1) until cleared).
 static func _basic_scan_offset(sim: PassengerSim, p: Passenger) -> Vector3:
-	if not in_basic_scan(sim, p):
+	if p.stage != Passenger.Stage.SECURITY or not lane_of(sim, p).is_empty():
 		return Vector3.ZERO
 	var passage: Array = sim.layout.passages.get(p.station, [])
+	if passage.size() < 3:
+		return Vector3.ZERO
+	var hold_at := sim.grid.cell_to_world(passage[2])
+	if (
+		p.security_phase == SecurityRuntime.Phase.BODY_CHECK
+		or p.security_phase == SecurityRuntime.Phase.REPACK
+	):
+		return hold_at - sim.world_position(p)
+	if p.security_phase != SecurityRuntime.Phase.SCAN:
+		return Vector3.ZERO
 	var entry := sim.grid.cell_to_world(passage[0])
 	var exit_at := sim.grid.cell_to_world(passage[passage.size() - 1])
-	var scan_at := (sim.grid.cell_to_world(passage[1]) + sim.grid.cell_to_world(passage[2])) * 0.5
+	var scan_at := (sim.grid.cell_to_world(passage[1]) + hold_at) * 0.5
 	var span := exit_at - entry
 	span.y = 0.0
 	var total_m := span.length()
@@ -681,7 +710,16 @@ static func _basic_scan_offset(sim: PassengerSim, p: Passenger) -> Vector3:
 	var sim_along := (sim.world_position(p) - entry).dot(dir)
 	var scan_along := (scan_at - entry).dot(dir)
 	var drawn_along := minf(sim_along, scan_along)
-	if p.security_work <= BASIC_EXIT_WALK_TICKS:
+	if SecurityRuntime.incident_open(p):
+		var hold_along := (hold_at - entry).dot(dir)
+		if p.security_work <= BASIC_HOLD_WALK_TICKS:
+			var frac := (
+				1.0
+				- clampf(float(p.security_work - 1) / float(BASIC_HOLD_WALK_TICKS - 1), 0.0, 1.0)
+			)
+			var out_along := lerpf(scan_along, hold_along, frac)
+			drawn_along = minf(sim_along, out_along)
+	elif p.security_work <= BASIC_EXIT_WALK_TICKS:
 		var frac := (
 			1.0 - clampf(float(p.security_work - 1) / float(BASIC_EXIT_WALK_TICKS - 1), 0.0, 1.0)
 		)
@@ -699,7 +737,7 @@ static func _basic_scan_offset(sim: PassengerSim, p: Passenger) -> Vector3:
 static func in_booth_passage(sim: PassengerSim, p: Passenger) -> bool:
 	if in_booth(sim.grid, p.at):
 		return true
-	if in_basic_scan(sim, p):
+	if _in_basic_booth_hold(sim, p):
 		var drawn := sim.world_position(p) + _basic_scan_offset(sim, p)
 		if in_booth(sim.grid, sim.grid.world_to_cell(drawn)):
 			return true

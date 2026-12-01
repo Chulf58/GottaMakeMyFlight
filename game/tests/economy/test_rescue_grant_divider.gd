@@ -134,8 +134,9 @@ func test_a_door_below_an_airside_pocket_does_not_open_it_to_a_desk() -> void:
 	var door := BuildEdit.place_wall(Vector2i(15, ReferenceTerminal.DIVIDER_Y), 0, 3)
 	assert_bool(_world.grid.apply(door).ok).is_true()
 	var strip: Array[Vector2i] = []
-	for y in range(3, 8):
+	for y in range(3, 7):
 		strip.append(Vector2i(17, y))
+	strip.append_array([Vector2i(16, 7), Vector2i(16, 8)])
 	_bare(strip)
 	var hall: Array[Vector2i] = []
 	for x in range(ReferenceTerminal.FLOOR_MIN.x, 15):

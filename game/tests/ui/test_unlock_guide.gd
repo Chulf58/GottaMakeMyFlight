@@ -1,3 +1,4 @@
+# gdlint:disable = max-public-methods
 class_name TestUnlockGuide
 extends GdUnitTestSuite
 ## The new-tier dialog and the "New" marks (decision new-unlock-tier-phone-ring-
@@ -289,3 +290,42 @@ func test_a_new_game_marks_nothing_seen() -> void:
 	_build_world()
 	_earn(20)
 	assert_bool(_guide.is_new(BuildMode.Tool.CAFE_ROOM)).is_true()
+
+
+func test_runway_unlock_copy_points_to_top_bar_runway_and_offers() -> void:
+	var with_runway := _guide.body_for([2])
+	assert_str(with_runway).contains("New builds unlocked")
+	assert_str(with_runway).contains("build bar below")
+	assert_str(with_runway).contains("Runway at the top")
+
+	var without_runway := _guide.body_for([4])
+	assert_str(without_runway).is_equal("New builds unlocked! Pick them up in the build bar below.")
+	assert_str(without_runway).not_contains("Runway at the top")
+
+	var runway_line := UnlockFamilies.Words.new().line(UnlockFamilies.RUNWAY, "")
+	assert_str(runway_line).contains("Runway at the top")
+	assert_str(runway_line).contains("Offers")
+
+
+func test_tier_3_runway_chip_and_unlock_families_include_remote_stand() -> void:
+	assert_str(UnlockFamilies.family_of(BuildMode.Tool.REMOTE_STAND)).is_equal(
+		UnlockFamilies.RUNWAY
+	)
+	assert_str(UnlockFamilies.family_of(BuildMode.Tool.BUS_GATE_DESK)).is_equal(
+		UnlockFamilies.RUNWAY
+	)
+	var tier2_chips := _guide._family_chips([2])
+	for chip: Dictionary in tier2_chips:
+		if str(chip.get("demo", "")) == "unlock_runway":
+			assert_str(str(chip.get("tooltip", ""))).not_contains("Remote stand")
+	var tier3_chips := _guide._family_chips([3])
+	var found_runway := false
+	for chip: Dictionary in tier3_chips:
+		if str(chip.get("demo", "")) == "unlock_runway":
+			found_runway = true
+			var tip := str(chip.get("tooltip", ""))
+			assert_str(tip).contains("Runway at the top")
+			assert_str(tip).contains("Remote stand")
+			assert_str(tip).contains("Bus gate")
+			assert_str(tip).contains("Offers")
+	assert_bool(found_runway).is_true()

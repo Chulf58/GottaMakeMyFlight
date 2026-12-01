@@ -193,11 +193,14 @@ func test_game_menu_day_night_toggle_persists_and_translates() -> void:
 
 
 func test_terminal_walls_and_doors_disable_shadows_while_furniture_and_roof_keep_them() -> void:
-	var grid := BuildGrid.new(Vector2i(10, 10))
+	var grid := BuildGrid.new(Vector2i(14, 10))
 	for y in range(2, 7):
 		for x in range(2, 8):
 			grid.apply(BuildEdit.paint_floor(Vector2i(x, y), BuildGrid.FLOOR_TILE, 1))
 	EnclosureKit.close_floor(grid)
+	# Outdoor unenclosed paving strip holding outdoor furniture that keeps Sun shadows.
+	for x in range(9, 13):
+		grid.apply(BuildEdit.paint_floor(Vector2i(x, 4), BuildGrid.FLOOR_TILE, 1))
 	var glass_edge := Vector3i(3, 2, BuildGrid.Side.NORTH)
 	var entrance_id := (
 		grid.apply(BuildEdit.place_object(&"entrance_door", Vector2i(4, 6), 2)).object_id
@@ -212,6 +215,9 @@ func test_terminal_walls_and_doors_disable_shadows_while_furniture_and_roof_keep
 	)
 	var desk_id := grid.apply(BuildEdit.place_object(&"checkin_desk", Vector2i(3, 4), 0)).object_id
 	var seat_id := grid.apply(BuildEdit.place_object(&"seat_row", Vector2i(5, 4), 0)).object_id
+	var outdoor_seat_id := (
+		grid.apply(BuildEdit.place_object(&"seat_row", Vector2i(9, 4), 0)).object_id
+	)
 
 	var view := auto_free(BuildView.new()) as BuildView
 	view.wall_kind_source = func(cell: Vector2i, side: int) -> int:
@@ -238,14 +244,26 @@ func test_terminal_walls_and_doors_disable_shadows_while_furniture_and_roof_keep
 				GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			)
 
+	# Indoor furniture disables angled Sun shadow casting and receives contact-shadow blobs.
 	for furn_id: int in [desk_id, seat_id]:
 		var furn_node := view.object_node(furn_id)
 		assert_object(furn_node).is_not_null()
-		var has_shadow := false
-		for mi in furn_node.find_children("*", "MeshInstance3D", true, false):
-			if (mi as MeshInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
-				has_shadow = true
-		assert_bool(has_shadow).is_true()
+		var meshes := furn_node.find_children("*", "MeshInstance3D", true, false)
+		assert_int(meshes.size()).is_greater(0)
+		for mi in meshes:
+			assert_int((mi as MeshInstance3D).cast_shadow).is_equal(
+				GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			)
+	assert_int(ContactShadow.batch_count(view)).is_equal(2)
+
+	# Outdoor furniture keeps full angled Sun shadow casting and gets no contact blob.
+	var outdoor_node := view.object_node(outdoor_seat_id)
+	assert_object(outdoor_node).is_not_null()
+	var outdoor_shadow := false
+	for mi in outdoor_node.find_children("*", "MeshInstance3D", true, false):
+		if (mi as MeshInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
+			outdoor_shadow = true
+	assert_bool(outdoor_shadow).is_true()
 
 	var roof := auto_free(RoofView.new()) as RoofView
 	add_child(roof)

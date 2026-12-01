@@ -173,3 +173,118 @@ static func flights_summary(flights: FlightSim) -> Array[Dictionary]:
 	for id in flights.flight_ids():
 		out.append({"id": id, "state": enum_name(FlightSim.State.keys(), flights.state_of(id))})
 	return out
+
+
+## Calendar day, 24h clock text, and tick within the current day.
+static func clock_summary(clock: SimClock) -> Dictionary:
+	if clock == null:
+		return {"day": 0, "clock_text": "06:00", "day_tick": 0}
+	var epoch := SimClock.epoch_of(clock)
+	return {
+		"day": GameCalendar.day_of(clock.tick, epoch),
+		"clock_text": GameCalendar.clock_text(clock.tick, epoch),
+		"day_tick": GameCalendar.tick_of_day(clock.tick, epoch),
+	}
+
+
+## Airport star rating (stars, half_stars, quality_percent) or {} without AirportRating.
+static func rating_summary(rating: AirportRating) -> Dictionary:
+	if rating == null:
+		return {}
+	var parts := rating.parts()
+	var stars_val := float(parts["stars"])
+	return {
+		"stars": stars_val,
+		"half_stars": roundi(stars_val * 2.0),
+		"quality_percent": AirportRating.quality_percent(stars_val),
+		"has_data": rating.has_data(),
+		"base_stars": float(parts["base_stars"]),
+		"adjustment": float(parts["adjustment"]),
+		"warning": rating.warning(),
+		"low_days": rating.low_days(),
+	}
+
+
+## Demo mode switch, tier/land/day caps, and whether the day cap has been reached.
+static func demo_summary(clock: SimClock) -> Dictionary:
+	var active := DemoMode.is_demo()
+	var day := GameCalendar.day_of(clock.tick, SimClock.epoch_of(clock)) if clock != null else 0
+	return {
+		"active": active,
+		"sandbox_allowed": DemoMode.is_sandbox_allowed(),
+		"max_playable_tier": DemoMode.MAX_PLAYABLE_TIER if active else BuildUnlocks.TIERS.size(),
+		"max_extra_land_plots": DemoMode.MAX_EXTRA_LAND_PLOTS if active else -1,
+		"max_day": DemoMode.MAX_DEMO_DAY if active else -1,
+		"day_cap_reached": active and day >= DemoMode.MAX_DEMO_DAY,
+	}
+
+
+## Current unlock tier, unlocked tool count and names, or {} without BuildUnlocks.
+static func unlocks_summary(unlocks: BuildUnlocks) -> Dictionary:
+	if unlocks == null:
+		return {}
+	var unlocked_ids: Array[String] = []
+	for tier_data: Dictionary in BuildUnlocks.TIERS:
+		for tool: BuildMode.Tool in tier_data["tools"]:
+			if unlocks.allows(tool):
+				unlocked_ids.append(enum_name(BuildMode.Tool.keys(), tool))
+	return {
+		"tier": unlocks.tier(),
+		"max_tier": BuildUnlocks.TIERS.size(),
+		"unlock_all": unlocks.is_unlock_all(),
+		"cafe_open": unlocks.cafe_open(),
+		"made_total": unlocks.made_total(),
+		"unlocked_count": unlocked_ids.size(),
+		"unlocked_ids": unlocked_ids,
+	}
+
+
+## Active and pending incidents, or {} without IncidentDirector.
+static func incidents_summary(director: IncidentDirector) -> Dictionary:
+	if director == null:
+		return {}
+	var active: Array[Dictionary] = []
+	var pending: Array[Dictionary] = []
+	for inc: Dictionary in director.incidents():
+		var state := str(inc.get("state", ""))
+		var entry := {
+			"id": int(inc.get("id", 0)),
+			"kind": str(inc.get("kind", "")),
+			"state": state,
+			"roll_day": int(inc.get("roll_day", 0)),
+			"fire_tick": int(inc.get("fire_tick", 0)),
+			"place": str(inc.get("place", "")),
+			"outcome": str(inc.get("outcome", "")),
+		}
+		var raw_cell: Variant = inc.get("cell", IncidentSnapshot.NO_CELL)
+		if raw_cell is Vector2i and raw_cell != IncidentSnapshot.NO_CELL:
+			entry["cell"] = cell(raw_cell as Vector2i)
+		if state == IncidentCatalogue.ACTIVE or state == IncidentCatalogue.ACCEPTED:
+			active.append(entry)
+		elif (
+			state
+			in [
+				IncidentCatalogue.SCHEDULED,
+				IncidentCatalogue.ANNOUNCED,
+				IncidentCatalogue.OFFERED,
+			]
+		):
+			pending.append(entry)
+	return {
+		"enabled": director.is_enabled(),
+		"forced_kind": director.forced_kind,
+		"active": active,
+		"pending": pending,
+	}
+
+
+## Active airport goals progress and completed ids, or {} without AirportGoals.
+static func goals_summary(goals: AirportGoals) -> Dictionary:
+	if goals == null:
+		return {}
+	var completed := goals.completed_ids()
+	return {
+		"active": goals.active_goals(),
+		"completed": completed,
+		"completed_count": completed.size(),
+	}

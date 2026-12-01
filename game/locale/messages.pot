@@ -9447,3 +9447,359 @@ msgstr ""
 #: ui/staff_panel_roster.gd
 msgid "Leaving · {activity}"
 msgstr ""
+
+#: build/unlock_families.gd
+msgid "Runway: click Runway at the top to extend it, then accept bigger planes in Offers."
+msgstr ""
+
+#: ui/unlock_guide.gd
+msgid "New builds unlocked! Pick them up in the build bar below, and open Runway at the top."
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "New flight"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Longer runway"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Bigger planes"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Higher fares"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Notice"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Prepare staff"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Ready"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Happy pax"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Bags loaded"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Top bar: Runway"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Shop & earn"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Reward"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Bonus coins"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Risk"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "If it fails"
+msgstr ""
+
+#: ui/big_firsts.gd
+msgid "Your starter Oslo flight leaves at {time}. Open Planner (P) to check gates and times."
+msgstr ""
+
+#: ui/big_firsts.gd
+msgid "Your starter Oslo flight is scheduled today. Open Planner (P) to check gates and times."
+msgstr ""
+
+#: ui/big_firsts.gd
+msgid "Airlines send new flight contracts here. Click Offers at the top to review and accept them."
+msgstr ""
+
+#: ui/big_firsts.gd
+msgid "Your longer runway can now land bigger planes that bring more passengers."
+msgstr ""
+
+#: ui/big_firsts.gd
+msgid "Open Offers at the top to see new airline contracts for larger planes."
+msgstr ""
+
+#: ui/big_firsts.gd
+msgid "Major events affect terminal traffic or rewards. Read the notice and prepare your staff."
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Open Operations"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Place Check-in desk"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Agent staffs desk"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Place Scanner"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Officer screens bags"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Open Staff bar"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Click Hire"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Staff walk to desks"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Click Planner (P)"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Check gate & time"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Board at Gate A"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Top bar: Offers"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Accept a flight"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Daily flights added"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "576 m runway ready"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Bigger planes land"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "More flyers & fares"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Accept bigger plane"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Larger flights land"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Notice arrives"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Watch floor & queues"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Keep terminal clear"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Open Food & Drink"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Build a Cafe"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Food boosts mood"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Place Security lane"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Faster queue flow"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Belt to Bag room"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Cart loads plane"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Facilities & Decor"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Add seats or lounge"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Calmer passengers"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Shops & Landside"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Place Kiosk or Curb"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Extra shop income"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Smooth boarding"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Green bonus card"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Bonus cash paid"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Queues back up"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Flyers run late"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Rating drops"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Hire"
+msgstr ""
+
+#: ui/chip_demo_view.gd
+msgid "Build"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Click to see reward details"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Click to see risk details"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Reward: +{amount} money"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Reward: Extra fees"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Reward: {summary}"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Risk: -0.5 star"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Risk: -{amount} {unit}"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Risk: Longer queues"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Risk: Extra queues"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Risk: {summary}"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "today at {time}"
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "{airline} wants a one-off Medium Jet charter {when} ({pax} passengers)."
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "We will cover your Medium Runway upgrade."
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Reward: Free Medium Runway upgrade plus {bonus} money bonus on departure."
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Reward: {bonus} money bonus on departure plus passenger fares."
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "If it fails: Expect {pax} passengers at once, so prep check-in, security, and gate seats."
+msgstr ""
+
+#: ui/incident_panel.gd
+msgid "Big Jet Showcase"
+msgstr ""
+
+#: ui/intro_dialogue.gd
+msgid "Click to see what to watch for"
+msgstr ""
+
+#: ui/intro_dialogue.gd
+msgid "Click to see how"
+msgstr ""
+
+#: ui/intro_dialogue.gd
+msgid "Place Check-in Desks from Operations and hire Check-in Agents on the Staff bar."
+msgstr ""
+
+#: ui/intro_dialogue.gd
+msgid "Place a Security Scanner after check-in and hire an Officer to screen passengers."
+msgstr ""
+
+#: ui/intro_dialogue.gd
+msgid "Open Staff on the bottom bar to hire Check-in Agents, Security Officers, and Gate Staff."
+msgstr ""
+
+#: ui/unlock_guide.gd
+msgid "Runway & stands: click Runway at the top to extend it, build {pieces} in Operations, then accept bigger planes in Offers."
+msgstr ""

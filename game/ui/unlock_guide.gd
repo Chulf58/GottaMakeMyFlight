@@ -219,7 +219,12 @@ func close_for_modal() -> void:
 
 
 ## The dialog's crisp intro beat for the listed tiers.
-func body_for(_tiers: Array) -> String:
+func body_for(tiers: Array) -> String:
+	if UnlockFamilies.grouped(tiers).has(UnlockFamilies.RUNWAY):
+		return tr(
+			# gdlint:ignore = max-line-length
+			"New builds unlocked! Pick them up in the build bar below, and open Runway at the top."
+		)
 	return tr("New builds unlocked! Pick them up in the build bar below.")
 
 
@@ -423,6 +428,18 @@ func _family_chips(tiers: Array) -> Array[Dictionary]:
 		var pieces := ""
 		if family == UnlockFamilies.OTHER:
 			pieces = ListWords.join(PackedStringArray(UnlockFamilies._names(groups[family])))
+		var tooltip := words.line(family, pieces)
+		if family == UnlockFamilies.RUNWAY and not (groups[family] as Array).is_empty():
+			var airside_pieces := ListWords.join(
+				PackedStringArray(UnlockFamilies._names(groups[family]))
+			)
+			tooltip = (
+				tr(
+					# gdlint:ignore = max-line-length
+					"Runway & stands: click Runway at the top to extend it, build {pieces} in Operations, then accept bigger planes in Offers."
+				)
+				. format({"pieces": airside_pieces})
+			)
 		(
 			chips
 			. append(
@@ -431,7 +448,7 @@ func _family_chips(tiers: Array) -> Array[Dictionary]:
 					"label": _family_label(family),
 					"demo": _family_demo(family),
 					"tint": FAMILY_TINTS.get(family, Color(0.24, 0.48, 0.78, 1.0)),
-					"tooltip": words.line(family, pieces),
+					"tooltip": tooltip,
 				}
 			)
 		)

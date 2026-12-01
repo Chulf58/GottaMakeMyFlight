@@ -175,8 +175,11 @@ func test_break_room_seat_claim_no_double_seating_fallback_and_demolish() -> voi
 	]
 	for _i in 120:
 		_w.step()
-	for id in ids:
+	for id in ids.slice(0, 3):
 		_w.staff.get_member(id).energy = StaffMember.TIRED_THRESHOLD
+	for _i in 30:
+		_w.step()
+	_w.staff.get_member(ids[3]).energy = StaffMember.TIRED_THRESHOLD
 
 	var settled := false
 	for _t in 800:

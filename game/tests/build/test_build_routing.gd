@@ -42,8 +42,13 @@ func test_scanner_passage_runs_entry_through_footprint_to_exit() -> void:
 	var placed := grid.apply(BuildEdit.place_object(&"security_scanner", Vector2i(2, 2), 0))
 	var expected: Array[Vector2i] = [Vector2i(2, 4), Vector2i(2, 3), Vector2i(2, 2), Vector2i(2, 1)]
 	assert_array(grid.passage_cells(placed.object_id)).is_equal(expected)
-	grid.apply(BuildEdit.place_wall(Vector2i(2, 2), BuildGrid.Side.NORTH))
-	assert_array(grid.passage_cells(placed.object_id)).is_empty()
+	# Live edits refuse a wall between the scanner exit and its officer's spot; a
+	# snapshot with one in place still empties the passage.
+	var snap := grid.to_snapshot()
+	(snap["h_walls"] as Array)[2 * grid.size.x + 2] = BuildGrid.WallKind.PLAIN
+	var blocked := BuildGrid.new()
+	assert_bool(blocked.from_snapshot(snap)).is_true()
+	assert_array(blocked.passage_cells(placed.object_id)).is_empty()
 
 
 func test_scanner_is_listed_as_a_security_object() -> void:
