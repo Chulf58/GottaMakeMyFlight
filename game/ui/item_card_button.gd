@@ -182,14 +182,14 @@ func _make_custom_tooltip(_for_text: String) -> Object:
 func card_screen_position(card_size: Vector2) -> Vector2i:
 	var viewport := get_viewport()
 	var layer := viewport.get_visible_rect().size if viewport != null else card_size
-	var menu := _find_build_menu()
-	var has_menu := is_instance_valid(menu) and menu.is_node_ready()
-	var menu_scale := menu.scale if has_menu else Vector2.ONE
-	var bar_w := 0.0 if not has_menu else menu.bar().get_combined_minimum_size().x * menu_scale.x
-	var tray_open := has_menu and (menu.is_tray_open() or menu.staff_open)
-	var stack_top := _menu_stack_top(menu, layer, menu_scale) if has_menu else 0.0
+	var clearance := BottomDocks.menu_clearance(_find_build_menu(), layer, true)
 	var at := BottomDocks.right_corner_position(
-		get_tree(), layer, card_size, bar_w, tray_open, stack_top
+		get_tree(),
+		layer,
+		card_size,
+		clearance["bar_w"],
+		clearance["tray_open"],
+		clearance["stack_top"]
 	)
 	return Vector2i(at.round())
 
@@ -202,14 +202,6 @@ func _find_build_menu() -> BuildMenu:
 			return menu
 		node = node.get_parent()
 	return null
-
-
-static func _menu_stack_top(menu: BuildMenu, layer: Vector2, menu_scale: Vector2) -> float:
-	var unscaled_top := menu.stack_top()
-	if menu_scale.is_equal_approx(Vector2.ONE):
-		return unscaled_top
-	var screen_y := (layer.y - unscaled_top) * menu_scale.y
-	return maxf(0.0, layer.y - screen_y)
 
 
 func _place_card() -> void:

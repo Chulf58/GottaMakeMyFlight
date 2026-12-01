@@ -12,12 +12,13 @@ extends CanvasLayer
 ## shows and hides it), which steps aside while the inspect card shows. Under
 ## the clock panel, the right rail (AlertStack): alert cards, which clear
 ## themselves and jump the camera when clicked, and the flight result card.
-## Bottom-left: the followed passenger's inspect card (PassengerInspect:
-## live status, its thoughts, and a pin where a clicked thought happened), or
-## the followed vehicle's story, kept left of BuildMenu's centre column and
-## growing upward when it wraps. Bottom-right: a collapsed
-## Debug panel (a 300-passenger batch, a starter terminal on the Toon doors B
-## and C, the batch seed and their status). Clicking a passenger while no
+## Bottom-left: the followed vehicle's story, kept left of BuildMenu's centre
+## column and growing upward when it wraps. Bottom-right: the followed
+## passenger or selected built-item inspect card (PassengerInspect: live
+## status, its thoughts, and a pin where a clicked thought happened) and a
+## collapsed Debug panel (a 300-passenger batch, a starter terminal on the
+## Toon doors B and C, the batch seed and their status). Clicking a passenger
+## while no
 ## build tool is active follows it: the selection is a stable passenger id,
 ## and the camera follows PassengerViews.follow_anchor, never a pooled node.
 ## Clicking a car or taxi on the landside (LandsideViews) follows it instead
@@ -700,6 +701,8 @@ func refresh() -> void:
 		if _goals_card.staff_panel == null:
 			_goals_card.staff_panel = get_node_or_null("../StaffPanel") as StaffPanel
 		_goals_card.sync()
+	# Before inspect and rail, so inspect clamps below the chip and the rail hangs under it.
+	_refresh_quiet_chip()
 	_follow_label.text = follow_text()
 	_inspect.refresh()
 	if staff == null:
@@ -718,8 +721,6 @@ func refresh() -> void:
 	# point 6); a desk, room or car-park card leaves the list showing. Step aside
 	# before _alerts.refresh() so the late-runner alert card sees the current visibility.
 	_departures_board.step_aside(_inspect.shows_passenger())
-	# Before the rail, so it hangs under the chip on the frame the chip shows.
-	_refresh_quiet_chip()
 	if _alerts.flights != flights:
 		_alerts.flights = flights
 	if _alerts.offer_desk != offer_desk:

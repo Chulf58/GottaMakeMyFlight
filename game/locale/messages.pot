@@ -9374,6 +9374,12 @@ msgstr ""
 msgid "Fun: bored"
 msgstr ""
 
+#: ui/runway_card.gd
+msgid "Next: {runway}, ${price}, works take {days} day"
+msgid_plural "Next: {runway}, ${price}, works take {days} days"
+msgstr[0] ""
+msgstr[1] ""
+
 #: build/unlock_families.gd
 msgid "Runway: click Runway at the top to extend it, then accept bigger planes in Offers."
 msgstr ""

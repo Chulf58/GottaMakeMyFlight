@@ -11,6 +11,7 @@ const UI_SCALE := 1.25
 var _port: SubViewport
 var _mode: BuildMode
 var _menu: BuildMenu
+var _saved_root: Dictionary = {}
 
 
 func before() -> void:
@@ -30,6 +31,17 @@ func before() -> void:
 
 func after() -> void:
 	_port.free()
+
+
+func after_test() -> void:
+	if _saved_root.is_empty():
+		return
+	var root := get_tree().root
+	root.size = _saved_root["size"]
+	root.content_scale_mode = _saved_root["mode"]
+	root.content_scale_aspect = _saved_root["aspect"]
+	root.content_scale_factor = _saved_root["scale"]
+	_saved_root.clear()
 
 
 func _tray_tools() -> Array:
@@ -212,3 +224,54 @@ func test_an_item_with_no_info_has_no_hover_card() -> void:
 	assert_str(bare.tooltip_text).is_empty()
 	assert_object(bare._make_custom_tooltip("")).is_null()
 	bare.free()
+
+
+func test_ultrawide_canvas_items_stretch_places_tooltip_in_bottom_right() -> void:
+	var root := get_tree().root
+	_saved_root = {
+		"size": root.size,
+		"mode": root.content_scale_mode,
+		"aspect": root.content_scale_aspect,
+		"scale": root.content_scale_factor,
+	}
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	root.content_scale_factor = UI_SCALE
+	root.size = Vector2i(3426, 1353)
+
+	var mode: BuildMode = auto_free(BuildMode.new())
+	mode.grid_size = Vector2i(20, 20)
+	root.add_child(mode)
+	mode.set_process(false)
+	var menu: BuildMenu = auto_free(BuildMenu.new())
+	menu.build_mode = mode
+	root.add_child(menu)
+	mode.set_tool(BuildMode.Tool.NONE)
+	menu.press_category(1)
+	await await_idle_frame()
+	await await_idle_frame()
+
+	var card := menu.card(BuildMode.Tool.DESK) as ItemCardButton
+	var popup: PopupPanel = auto_free(PopupPanel.new())
+	root.add_child(popup)
+	popup.add_child(card._make_custom_tooltip(card.tooltip_text))
+	await await_idle_frame()
+	await await_idle_frame()
+
+	var layout := root.get_visible_rect().size
+	var popup_r := Rect2(Vector2(popup.position), Vector2(popup.size))
+	print(
+		(
+			"ULTRAWIDE root.size=%s visible=%s scale=%.2f final_scale=%s popup_r=%s"
+			% [
+				root.size,
+				layout,
+				root.content_scale_factor,
+				root.get_final_transform().get_scale(),
+				popup_r
+			]
+		)
+	)
+	assert_float(popup_r.end.x).is_equal_approx(layout.x - float(HudLayout.MARGIN), 1.5)
+	assert_float(popup_r.end.y).is_equal_approx(layout.y - float(HudLayout.MARGIN), 1.5)
+	assert_bool(Rect2(Vector2.ZERO, layout).encloses(popup_r)).is_true()

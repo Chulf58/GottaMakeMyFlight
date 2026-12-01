@@ -172,24 +172,16 @@ static func _build_asphalt_mesh(len_m: float) -> ArrayMesh:
 	return out
 
 
-## Takes the new size when the works end at `tick` and drops their booking once
-## it has been held long enough (RunwayWorks): HOLD_TICKS after the works end,
-## and not before `flown_until`, the tick the last flight that may have met the
-## works departs (FlightSim, from each flight's own starts; NO_TICK for none).
-## True when either happened.
-func settle(tick: int, flown_until := RunwayWorks.NO_TICK) -> bool:
-	var changed := false
+## Takes the new size when the works end at `tick` and clears the works
+## cleanly. True when the upgrade settled.
+func settle(tick: int) -> bool:
 	if works.scheduled() and tick >= works.finish:
 		var built := works.target
-		works.target = ""
+		works.clear()
 		size = built
 		works_done.emit(built)
-		changed = true
-	var held := works.start != RunwayWorks.NO_TICK and not works.scheduled()
-	if held and tick >= maxi(works.finish + RunwayWorks.HOLD_TICKS, flown_until):
-		works.clear()
-		changed = true
-	return changed
+		return true
+	return false
 
 
 ## JSON-safe state for a save: the size and the works.

@@ -1,29 +1,35 @@
 class_name BuildSession
 extends Node
-## Build mode as the player lives it (decision
-## build-mode-auto-pause-restored-while-offers-planner-stay-unpaused,
-## 9e86b858, partial override of ea4411e6): it lasts while a build tray is
-## open or a build tool is picked. BuildMenu says when (set_building). While
-## active it acquires a yielding hold on SimClock.holds so entering build mode
-## pauses the clock and closing it releases the hold; Space or a speed key can
-## still unpause manually while building (the hold yields without ending build
-## mode). Undo history persists across build sessions and sim ticks; only a
-## load (abandon()) ends the session and drops the history.
+## Build mode as the player lives it: it lasts while a build tray is open or a
+## build tool, mover, template, or starter kit is active. BuildMenu says when
+## (set_building). Build mode is always paused: entering acquires a hold on
+## SimClock.holds, closing releases it, and any unpause or speed change (Space,
+## Shift+1/2/3, or Play/1x/2x/3x) drops the hold and exits build mode cleanly.
+## Undo history persists across build sessions and sim ticks; only a load
+## (abandon()) ends the session and drops the history.
 
 signal changed(active: bool)
+signal yielded
 
 ## Processes ahead of every default-priority node, SimClock included.
 const PROCESS_PRIORITY := -1000
 
 @export var build_mode: BuildMode
 ## Paused while building; null leaves the clock alone.
-@export var clock: SimClock
+@export var clock: SimClock:
+	set(value):
+		if clock == value:
+			return
+		_unwatch_clock()
+		clock = value
+		_watch_clock()
 
 ## True from the moment build mode starts until it ends.
 var active := false
 
 var _hold_pending := false
 var _hold := ClockHolds.NONE
+var _watched_holds: ClockHolds
 
 
 func _init() -> void:
@@ -36,8 +42,8 @@ func _process(_delta: float) -> void:
 	sync()
 
 
-## Starts or ends build mode. Starting acquires a yielding hold on the clock;
-## ending releases it. Undo history stays intact until abandon().
+## Starts or ends build mode. Starting acquires a hold on the clock; ending
+## releases it. Undo history stays intact until abandon().
 func set_building(on: bool) -> void:
 	if on == active:
 		return
@@ -48,15 +54,6 @@ func set_building(on: bool) -> void:
 		_hold_pending = false
 		_release_clock()
 	changed.emit(active)
-
-
-## Re-acquires the yielding pause hold while building is active (for example
-## after Space or a speed key yielded and the player picks a new category,
-## card, tool, or sub-tool).
-func ensure_paused() -> void:
-	if not active:
-		return
-	_acquire_hold()
 
 
 ## Ends build mode after a load and clears the undo history for the new world.
@@ -70,12 +67,15 @@ func abandon() -> void:
 
 
 ## Re-syncs deferred holds (when clock or tree membership arrived after
-## set_building(true)) and clears _hold once it yielded to the player.
+## set_building(true)) and ends build mode if its hold was dropped externally.
 func sync() -> void:
 	if not active or clock == null:
 		return
 	if _hold != ClockHolds.NONE and not clock.holds.has(_hold):
 		_hold = ClockHolds.NONE
+		set_building(false)
+		yielded.emit()
+		return
 	if _hold_pending and is_inside_tree() and _hold == ClockHolds.NONE:
 		_hold_pending = false
 		_hold = clock.holds.acquire(self, true)
@@ -85,6 +85,29 @@ func sync() -> void:
 func _exit_tree() -> void:
 	_hold_pending = false
 	_release_clock()
+
+
+func _watch_clock() -> void:
+	if clock == null:
+		return
+	_watched_holds = clock.holds
+	if not _watched_holds.hold_yielded.is_connected(_on_hold_yielded):
+		_watched_holds.hold_yielded.connect(_on_hold_yielded)
+
+
+func _unwatch_clock() -> void:
+	if _watched_holds != null and _watched_holds.hold_yielded.is_connected(_on_hold_yielded):
+		_watched_holds.hold_yielded.disconnect(_on_hold_yielded)
+	_watched_holds = null
+
+
+func _on_hold_yielded(token: int) -> void:
+	if not active or token == ClockHolds.NONE or token != _hold:
+		return
+	_hold = ClockHolds.NONE
+	_hold_pending = false
+	set_building(false)
+	yielded.emit()
 
 
 func _acquire_hold() -> void:

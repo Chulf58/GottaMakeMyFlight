@@ -98,6 +98,8 @@ var selected_id := 0:
 var follow_anchor := Node3D.new()
 
 var _ring := MeshInstance3D.new()
+var _contact_shadows: MultiMeshInstance3D
+var _messes: MessViews
 var _pool: Array[Array] = [[], [], [], [], [], []]
 ## Member id -> node.
 var _nodes: Dictionary = {}
@@ -144,6 +146,8 @@ func _ready() -> void:
 	_ring.mesh = torus
 	_ring.visible = false
 	add_child(_ring)
+	_contact_shadows = ContactShadow.make_batch("ContactShadows")
+	add_child(_contact_shadows)
 	for scene in CHARACTERS:
 		var probe := scene.instantiate()
 		var player := probe.get_node("AnimationPlayer") as AnimationPlayer
@@ -161,10 +165,10 @@ func _ready() -> void:
 		staff.member_trained.connect(_on_member_trained)
 		if staff.sim != null:
 			staff.sim.grid.graph_changed.connect(_on_graph_changed)
-			var messes := MessViews.new()
-			messes.name = "MessViews"
-			messes.sim = staff.sim
-			add_child(messes)
+			_messes = MessViews.new()
+			_messes.name = "MessViews"
+			_messes.sim = staff.sim
+			add_child(_messes)
 		sync(true)
 
 
@@ -557,6 +561,7 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 		if not seen.has(id):
 			_release(id)
 	_sync_follow_anchor()
+	_sync_contact_shadows(false)
 
 
 ## Places every node between its last two tick positions.
@@ -670,6 +675,49 @@ func draw() -> void:
 		player.speed_scale = 0.0 if paused else base * clock.speed
 		_layout_chat_bubble(node, id, m, cam, unit)
 	_sync_follow_anchor()
+	_sync_contact_shadows(true)
+
+
+func _sync_contact_shadows(build_batch: bool) -> void:
+	var grid := _grid()
+	var floor_y := grid.origin.y if grid != null else 0.0
+	var entries: Array[Dictionary] = []
+	for id in _nodes:
+		var node: Node3D = _nodes[id]
+		var pos := node.position
+		if not build_batch and _cur.has(id):
+			pos = (_cur[id] as Vector3) + Vector3(0.0, float(_cur_lift.get(id, 0.0)), 0.0)
+		var indoor := grid != null and grid.is_indoor(grid.world_to_cell(pos))
+		var refresh_props := (
+			node.has_meta(StaffHandProps.PROP_META)
+			and not bool(node.get_meta(&"_cs_props_cached", false))
+		)
+		if refresh_props:
+			node.set_meta(&"_cs_props_cached", true)
+		ContactShadow.set_indoor_shadow(node, indoor, refresh_props)
+		if not build_batch or not indoor or not node.visible:
+			continue
+		var m := staff.get_member(id) if staff != null else null
+		var bv: Dictionary = _break_views.get(id, {})
+		var seated := (
+			m != null and m.state == StaffMember.State.ON_BREAK and bool(bv.get("seated", false))
+		)
+		var elevated := pos.y > floor_y + ContactShadow.ELEVATED_CUTOFF_M
+		if not seated and not elevated:
+			entries.append(
+				ContactShadow.circle_entry(
+					Vector3(pos.x, floor_y + ContactShadow.CONTACT_Y, pos.z),
+					ContactShadow.CHAR_DIAMETER
+				)
+			)
+	if _messes != null:
+		for child in _messes.get_children():
+			if child is Node3D:
+				var mnode := child as Node3D
+				var m_in := grid != null and grid.is_indoor(grid.world_to_cell(mnode.position))
+				ContactShadow.set_indoor_shadow(mnode, m_in)
+	if build_batch:
+		ContactShadow.apply_batch(_contact_shadows, entries)
 
 
 func _sync_follow_anchor() -> void:

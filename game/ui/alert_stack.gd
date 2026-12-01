@@ -52,6 +52,8 @@ signal offers_card_pressed
 signal alert_raised(key: StringName)
 ## reset() has dropped every card and notice; a poster of notices posts again.
 signal reset_done
+## The alert history tray opened or closed.
+signal tray_toggled(open: bool)
 
 const SETTING_KEY := "alert_cards"
 ## The group the rail joins, so the Offers panel (a sibling layer) can find it.
@@ -434,6 +436,8 @@ func is_tray_open() -> bool:
 func set_tray_open(value: bool) -> void:
 	_tray.visible = value
 	_tray_button.set_pressed_no_signal(value)
+	_layout_dirty = true
+	tray_toggled.emit(value)
 	_layout_cards()
 
 
@@ -759,10 +763,10 @@ func _layout_cards() -> void:
 	var tray_open := _tray.visible
 	# The cards' top from the rail's own top, not from the column's laid-out
 	# position, which lags a frame behind a move.
-	var sep := float(get_theme_constant("separation"))
-	var top := global_position.y + _header.get_combined_minimum_size().y + sep
+	var stack_sep := float(get_theme_constant("separation"))
+	var top := global_position.y + _header.get_combined_minimum_size().y + stack_sep
 	var room := _stop_y() - top
-	sep = float(_cards.get_theme_constant("separation"))
+	var sep := float(_cards.get_theme_constant("separation"))
 	var heights: Array[float] = []
 	var used := 0.0
 	for card in drawable:
@@ -786,7 +790,11 @@ func _layout_cards() -> void:
 	_more.visible = _hidden > 0
 	if tray_open:
 		var content := _tray_lines.get_combined_minimum_size().y
-		var tray_room := maxf(_stop_y() - _tray_scroll.global_position.y, 0.0)
+		var tray_top := global_position.y + _header.get_combined_minimum_size().y + 2.0 * stack_sep
+		var tray_chrome := maxf(
+			0.0, _tray.get_combined_minimum_size().y - _tray_scroll.custom_minimum_size.y
+		)
+		var tray_room := maxf(_stop_y() - tray_top - tray_chrome, 0.0)
 		_tray_scroll.custom_minimum_size.y = minf(content, tray_room)
 
 

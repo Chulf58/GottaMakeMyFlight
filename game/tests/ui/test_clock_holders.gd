@@ -1,13 +1,11 @@
 class_name TestClockHolders
 extends GdUnitTestSuite
-## BuildSession and OfferPanel take yielding holds on ClockHolds while active
-## or open, and modal dialogs (UnlockGuide) hold the clock with non-yielding
-## exclusive turns (decision offer-panel-restores-clockholds-auto-pause-while-open,
-## effc9074, and build-mode-auto-pause-restored-while-offers-planner-stay-unpaused,
-## 9e86b858): closing one never starts the clock under another, in either order;
+## BuildSession and OfferPanel take holds on ClockHolds while active or open,
+## and modal dialogs (UnlockGuide) hold the clock with non-yielding exclusive
+## turns: closing one never starts the clock under another, in either order;
 ## the last to close gives the player's own pause and speed; a resume or a new
-## speed yields build mode and the sheet's hold but not the dialog's; and the
-## dialog and the sheet take the exclusive turn one after the other.
+## speed ends BuildSession and yields the sheet's hold but not the dialog's;
+## and the dialog and the sheet take the exclusive turn one after the other.
 
 var _port: SubViewport
 var _clock: SimClock
@@ -104,18 +102,16 @@ func test_build_mode_then_offers_ending_build_mode_first_stays_paused() -> void:
 	assert_int(_clock.holds.count()).is_equal(0)
 
 
-func test_resuming_while_both_hold_yields_build_hold_and_runs_under_the_sheet() -> void:
+func test_resuming_while_both_hold_exits_build_mode_and_runs_under_the_sheet() -> void:
 	_press_speed(1)
 	_start_building()
 	_panel.open()
 	_press_speed(2)
-	_session.sync()
-	assert_bool(_session.active).is_true()
+	assert_bool(_session.active).is_false()
 	assert_bool(_panel.is_open()).is_true()
 	assert_bool(_clock.paused).is_false()
 	assert_int(_ticks_after(0.11)).is_equal(4)
 	_panel.close()
-	_session.set_building(false)
 	assert_bool(_clock.paused).is_false()
 	assert_int(_clock.speed).is_equal(2)
 	assert_int(_clock.holds.count()).is_equal(0)
@@ -249,10 +245,11 @@ func test_yielding_does_not_drop_plain_holds_while_an_exclusive_modal_holds_the_
 	assert_int(_clock.holds.count()).is_equal(2)
 	_guide.dismiss()
 	assert_bool(_clock.holds.has_exclusive()).is_false()
+	assert_bool(_session.active).is_true()
 	assert_bool(_clock.paused).is_true()
 	assert_int(_clock.holds.count()).is_equal(1)
-	# Control: once the modal is gone, resuming yields BuildSession's hold.
+	# Control: once the modal is gone, resuming exits BuildSession and releases its hold.
 	_clock.set_paused(false)
-	_session.sync()
+	assert_bool(_session.active).is_false()
 	assert_bool(_clock.paused).is_false()
 	assert_int(_clock.holds.count()).is_equal(0)

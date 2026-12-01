@@ -22,12 +22,9 @@ const PLANNER_TOGGLE_GROUP := &"left_column_planner_toggle"
 ## rows (such as Hints) dynamically.
 const TOGGLE_ROW_GROUP := &"left_column_toggles"
 const META_SLOT := &"left_column_slot"
-## A card that grows up from the bottom-left (PassengerInspect, FollowCard):
+## A card that grows up from the bottom-left (FollowCard):
 ## while one shows over the column, the column's cards stop a GAP above it.
 const FLOOR_GROUP := BottomDocks.LEFT_FLOOR_GROUP
-## Minimum height of a folded ChecklistCard (title + "+N more" + panel padding)
-## so bottom-left floor cards still stop cleanly below an expanded LeftColumn.
-const CHECKLIST_MIN_H := 72.0
 ## What the list leaves the card under it when the card shows: the card's padding,
 ## its title, one line and a "+N more" line.
 const CARD_RESERVE := 136.0
@@ -174,8 +171,8 @@ static func follow(card: Control) -> void:
 
 
 ## The height a card at `top` may take in a layer `layer` big: down to a GAP above
-## the Templates dock (BottomDocks) and any bottom-left floor card (PassengerInspect,
-## FollowCard) under the column.
+## the Templates dock (BottomDocks) and any bottom-left floor card (FollowCard)
+## under the column.
 static func room_below(top: float, layer: Vector2, bar_width: float) -> float:
 	var tree := Engine.get_main_loop() as SceneTree
 	var bottom := BottomDocks.left_floor_y(tree, top, layer, bar_width)
@@ -205,52 +202,3 @@ static func list_room(tree: SceneTree, layer: Vector2, bar_width: float) -> floa
 	if need > 0.0:
 		room -= need + HudLayout.GAP
 	return maxf(0.0, room)
-
-
-## Minimum screen y the left column occupies after elastic panels (DeparturesPanel,
-## StaffHintCard) shrink/fold as far as they can: toggles, DeparturesPanel header,
-## folded checklist or non-folding AirportGoalsCard, and HintCard, plus GAPs.
-## Bottom-left cards (PassengerInspect) cap their upward growth at this line.
-static func min_bottom(tree: SceneTree) -> float:
-	var y := list_top(tree)
-	if tree == null:
-		return y
-	for node in tree.get_nodes_in_group(LIST_GROUP):
-		var list := node as Control
-		if list == null or not list.is_visible_in_tree():
-			continue
-		var scroll := list.find_child("RowsScroll", true, false) as Control
-		var scroll_h := scroll.custom_minimum_size.y if scroll != null else 0.0
-		var chrome := maxf(0.0, list.get_combined_minimum_size().y - scroll_h)
-		y += chrome + float(HudLayout.GAP)
-	for node in tree.get_nodes_in_group(CARD_GROUP):
-		var card := node as Control
-		if card == null or not card.is_visible_in_tree():
-			continue
-		var checklist := card.get_node_or_null("Checklist") as Control
-		var card_h := (
-			_checklist_min_height(card, checklist)
-			if checklist != null
-			else card.get_combined_minimum_size().y
-		)
-		y += card_h + float(HudLayout.GAP)
-	for node in tree.get_nodes_in_group(HINT_GROUP):
-		var hint := node as Control
-		if hint == null or not hint.is_visible_in_tree():
-			continue
-		y += hint.get_combined_minimum_size().y + float(HudLayout.GAP)
-	return y
-
-
-static func _checklist_min_height(card: Control, checklist: Control) -> float:
-	var style := card.get_theme_stylebox("panel")
-	var pad_y := style.get_minimum_size().y if style != null else 0.0
-	var title := checklist.get_node_or_null("ChecklistTitle") as Control
-	var more := checklist.get_node_or_null("ChecklistMore") as Control
-	var sep := float(checklist.get_theme_constant("separation"))
-	var folded_h := (
-		pad_y
-		+ (title.get_combined_minimum_size().y if title != null else 0.0)
-		+ (sep + more.get_combined_minimum_size().y if more != null else 0.0)
-	)
-	return minf(card.get_combined_minimum_size().y, maxf(CHECKLIST_MIN_H, folded_h))

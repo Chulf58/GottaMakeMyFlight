@@ -1,18 +1,17 @@
 class_name RunwayCard
 extends CanvasLayer
-## The runway upgrade card (Runway R9; ruling runway-upgrade-works-wait-for-a-
-## timetable-gap-passengers-per-plane-class): a button in the centred top row
+## The runway upgrade card (Runway R9): a button in the centred top row
 ## (TopRow's middle slot, between the Build mode sign and Offers) opens a cream
 ## card with the runway's size and length, the next
 ## size with its price and how long the works take, the Upgrade button, and
 ## either what stops the upgrade (RunwayWorks.problem(): the build tier with the
-## stars and passengers the game has, the money, or no quiet stretch) or, once
+## stars and passengers the game has, or the money) or, once
 ## bought, when the works start and end. Look follows the HUD theme of
 ## OfferPanel.
 ##
-## Buying asks RunwayWorks.buy(), which books the works in the first clear
-## stretch of the timetable; the card rebuilds when the size changes, the money
-## changes, a tier opens, the works are booked and a game minute passes. It
+## Buying asks RunwayWorks.buy(), which starts the works right away without
+## blocking flights; the card rebuilds when the size changes, the money
+## changes, a tier opens, the works are started and a game minute passes. It
 ## closes on Esc, when a build tool is picked and on a load.
 
 const SHEET_W := TopRow.SHEET_W
@@ -62,19 +61,27 @@ static func size_line(size: String) -> String:
 static func next_line(next: String) -> String:
 	if next == "":
 		return ""
+	var total_ticks := RunwayWorks.ticks(next)
+	var values := {"runway": size_line(next), "price": PriceTable.runway_price(next)}
+	if total_ticks % GameCalendar.TICKS_PER_DAY == 0:
+		@warning_ignore("integer_division")
+		var days := total_ticks / GameCalendar.TICKS_PER_DAY
+		values["days"] = days
+		var tpl := TranslationServer.translate_plural(
+			"Next: {runway}, ${price}, works take {days} day",
+			"Next: {runway}, ${price}, works take {days} days",
+			days
+		)
+		return tpl.format(values)
 	@warning_ignore("integer_division")
-	var hours := RunwayWorks.ticks(next) / (GameCalendar.TICKS_PER_MINUTE * 60)
-	return (
-		TranslationServer
-		. translate_plural(
-			"Next: {runway}, ${price}, works take {hours} hour",
-			"Next: {runway}, ${price}, works take {hours} hours",
-			hours
-		)
-		. format(
-			{"runway": size_line(next), "price": PriceTable.runway_price(next), "hours": hours}
-		)
+	var hours := total_ticks / (GameCalendar.TICKS_PER_MINUTE * 60)
+	values["hours"] = hours
+	var tpl := TranslationServer.translate_plural(
+		"Next: {runway}, ${price}, works take {hours} hour",
+		"Next: {runway}, ${price}, works take {hours} hours",
+		hours
 	)
+	return tpl.format(values)
 
 
 func _ready() -> void:
@@ -260,8 +267,7 @@ func _on_upgrade() -> void:
 		_problem.visible = true
 
 
-## The card re-plans the timetable to name a start for the works, so a closed
-## sheet leaves it be: every wallet change would otherwise cost a plan.
+## Rebuilds only when the sheet is open so closed-sheet wallet changes are free.
 func _on_changed(_value: Variant = null) -> void:
 	if _sheet.visible:
 		_refresh()

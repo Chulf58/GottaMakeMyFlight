@@ -66,10 +66,13 @@ var _cart_bag_pool: Array[Node3D] = []
 var _rest := Transform3D.IDENTITY
 ## The tick sync() last recorded, or -1.
 var _last_tick := -1
+var _contact_shadows: MultiMeshInstance3D
 
 
 func _ready() -> void:
 	_rest = mount_transform(END_SCENE, REST_MOUNT)
+	_contact_shadows = ContactShadow.make_batch("ContactShadows")
+	add_child(_contact_shadows)
 	if clock != null:
 		clock.ticked.connect(_on_ticked)
 	if save_game != null:
@@ -359,6 +362,7 @@ func sync() -> void:
 		if not drawn.has(id):
 			_release(id)
 	_sync_shuttles()
+	_sync_contact_shadows(false)
 
 
 func _desk_stack_indices() -> Dictionary:
@@ -508,6 +512,35 @@ func draw() -> void:
 			before.basis.slerp(after.basis, alpha), before.origin.lerp(after.origin, alpha)
 		)
 	_sync_parked_carts()
+	_sync_contact_shadows(true)
+
+
+func _sync_contact_shadows(build_batch: bool) -> void:
+	var grid: BuildGrid = sim.grid if sim != null else null
+	var floor_y := grid.origin.y if grid != null else 0.0
+	var entries: Array[Dictionary] = []
+	for id in _nodes:
+		var node: Node3D = _nodes[id]
+		var pos: Vector3 = node.position if build_batch else (_cur[id] as Transform3D).origin
+		var indoor := grid != null and grid.is_indoor(grid.world_to_cell(pos))
+		ContactShadow.set_indoor_shadow(node, indoor)
+	for id in _shuttle_nodes:
+		var cart: Node3D = _shuttle_nodes[id]
+		var xf: Transform3D = cart.transform if build_batch else (_shuttle_cur[id] as Transform3D)
+		var pos := xf.origin
+		var indoor := grid != null and grid.is_indoor(grid.world_to_cell(pos))
+		var bag_cnt := shuttle_bag_count(id)
+		var refresh_cart := int(cart.get_meta(&"_cs_bag_cnt", -1)) != bag_cnt
+		if refresh_cart:
+			cart.set_meta(&"_cs_bag_cnt", bag_cnt)
+		ContactShadow.set_indoor_shadow(cart, indoor, refresh_cart)
+		if build_batch and indoor and cart.visible:
+			var yaw := atan2(xf.basis.z.x, xf.basis.z.z)
+			ContactShadow.append_furniture_entries(
+				entries, BaggageSim.CART_DEF, pos, yaw, floor_y + ContactShadow.CONTACT_Y
+			)
+	if build_batch:
+		ContactShadow.apply_batch(_contact_shadows, entries)
 
 
 func _sync_parked_carts() -> void:
@@ -589,6 +622,7 @@ func _release_shuttle(id: int) -> void:
 		_shuttle_bag_nodes.erase(id)
 	var node: Node3D = _shuttle_nodes[id]
 	node.visible = false
+	node.set_meta(&"_cs_bag_cnt", -1)
 	_shuttle_pool.append(node)
 	_shuttle_nodes.erase(id)
 	_shuttle_prev.erase(id)

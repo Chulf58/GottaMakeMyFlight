@@ -32,13 +32,22 @@ func after_test() -> void:
 	_port.free()
 
 
-## Loads day 0's offers at `minutes`, all of `size`, and opens the sheet on them.
-func _open(minutes: Array, size := PlaneClasses.SMALL) -> void:
+## Loads day 0's offers at `minutes`, all of `size` (or per-index `sizes`), and
+## opens the sheet on them.
+func _open(minutes: Array, size := PlaneClasses.SMALL, sizes: Array = []) -> void:
 	var offers := TestOfferBoard.day_records(0, minutes)
-	for offer: Dictionary in offers:
-		offer["plane_size"] = size
-		offer["booked_passengers"] = 40 if size == PlaneClasses.MEDIUM else 6
-		var base_fee := 25 if size == PlaneClasses.MEDIUM else 50
+	for i in offers.size():
+		var offer: Dictionary = offers[i]
+		var s: String = sizes[i] if i < sizes.size() else size
+		offer["plane_size"] = s
+		if s == PlaneClasses.LARGE:
+			offer["airline"] = OfferBoard.TIER_AIRLINES[1][0]
+			offer["booked_passengers"] = 60
+		elif s == PlaneClasses.MEDIUM:
+			offer["booked_passengers"] = 40
+		else:
+			offer["booked_passengers"] = 6
+		var base_fee := 30 if s == PlaneClasses.LARGE else (25 if s == PlaneClasses.MEDIUM else 50)
 		offer["fee_per_passenger"] = OfferBoard.apply_peak_bonus(
 			base_fee, int(offer["departure_minute"])
 		)
@@ -88,23 +97,38 @@ func test_a_runway_size_change_rewrites_the_cards_while_the_sheet_is_open() -> v
 	assert_int(_planning_changes).is_equal(1)
 
 
-## Works booked from 03:00 on day 1 hold the runway till 05:00, when the 07:00 flight
-## lands, so its card stops saying it fits.
-func test_runway_works_rewrite_the_cards_while_the_sheet_is_open() -> void:
+## Non-blocking runway works do not close the runway or falsely block offers,
+## and once they finish the larger runway refreshes the cards.
+func test_runway_works_do_not_block_offers_and_finish_refreshes_cards() -> void:
 	_sim.runway.size = PlaneClasses.MEDIUM
 	_sim.tick = GameCalendar.tick_at(1, 3 * 60, 0)
-	_open([420, 720, 1200])
+	_open(
+		[420, 720, 1200],
+		PlaneClasses.SMALL,
+		[PlaneClasses.SMALL, PlaneClasses.LARGE, PlaneClasses.SMALL]
+	)
 	assert_str(_panel.fit_text("O0N1")).is_equal(OfferPanel.FITS_TEXT)
+	assert_str(_panel.fit_text("O0N2")).is_equal(FlightFit.RUNWAY_TEXT % PlaneClasses.LARGE)
 	var changes_before := _planning_changes
 	assert_bool(_sim.start_works(PlaneClasses.LARGE)).is_true()
 	await _frame()
 	print(
 		(
-			"works %d..%d: 07:00 says '%s'"
-			% [_sim.runway.works.start, _sim.runway.works.finish, _panel.fit_text("O0N1")]
+			"works %d..%d: 07:00='%s' 12:00='%s'"
+			% [
+				_sim.runway.works.start,
+				_sim.runway.works.finish,
+				_panel.fit_text("O0N1"),
+				_panel.fit_text("O0N2"),
+			]
 		)
 	)
-	assert_str(_panel.fit_text("O0N1")).is_not_equal(OfferPanel.FITS_TEXT)
+	assert_str(_panel.fit_text("O0N1")).is_equal(OfferPanel.FITS_TEXT)
+	assert_str(_panel.fit_text("O0N2")).is_equal(FlightFit.RUNWAY_TEXT % PlaneClasses.LARGE)
+	assert_int(_planning_changes - changes_before).is_equal(0)
+	_sim.on_tick(_sim.runway.works.finish)
+	await _frame()
+	assert_str(_panel.fit_text("O0N2")).is_equal(OfferPanel.FITS_TEXT)
 	assert_int(_planning_changes - changes_before).is_equal(1)
 
 

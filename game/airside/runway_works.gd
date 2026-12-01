@@ -1,50 +1,35 @@
 class_name RunwayWorks
 extends RefCounted
-## The works that grow the runway one size (decision runway-upgrade-works-wait-
-## for-a-timetable-gap-passengers-per-plane-class and runway-and-taxi-technical-
-## design-movement-plan-analytic-bookings-planned-pauses, section 7). A bought
-## upgrade books the runway into the first stretch of the timetable that is
-## clear of every booking for the whole works (FlightPlans.works_start), about
-## 1 game hour for a medium runway and 2 for a large one, so no flight is lost.
-## The stretch is then a fixed booking for every plan (fixed_bookings()): an
-## offer that would use the runway during it is refused, and no plane already
-## planned changes. When the works end the runway takes the new size (Runway.
-## settle()). While the airport is closed nothing flies, so FlightSim applies
-## the size at once and books nothing.
+## The works that grow the runway one size: a bought upgrade starts right away
+## without blocking the runway (1 game day for a medium runway, 2 for a large
+## one), so daily flights keep landing and taking off normally while the visible
+## props stand beside the runway (TaxiwayWorksView). When the works end the
+## runway takes the new size (Runway.settle()). While the airport is closed
+## nothing flies, so FlightSim applies the size at once and books nothing.
 ##
 ## One instance per Runway holds the state, which is saved with it: the size the
-## works build ("" for none), and the tick they start and end. After the size
-## switches, the booking is held HOLD_TICKS longer, and until every live flight
-## whose first state came before the works ended has departed (Runway.settle()):
-## a plane that met the works and was planned around them may still be flying,
-## and dropping the booking would re-plan it. A flight with a longer taxi pair
-## (TaxiTimes) holds it longer than HOLD_TICKS; it is read from the flights'
-## own starts, so ending or moving a contract never shortens it.
+## works build ("" for none), and the tick they start and end.
 ##
 ## The static functions are the player's side: problem() says why the upgrade
-## cannot be bought, buy() takes the money and books the works.
+## cannot be bought, buy() takes the money and starts the works.
 
 ## The English msgids of the card's refusals. Tests and FlightSim's push_error
 ## compare with these; problem() and buy() return TranslationServer.translate()
 ## of the same literals, because the POT extractor reads only literals.
 const LARGEST_TEXT := "The runway is already the largest size"
 const BOOKED_TEXT := "Runway works are already booked"
-const NO_GAP_TEXT := "The timetable leaves no quiet stretch for the works"
-const HELD_TEXT := "The last runway works are still held in the timetable"
 
-## Ticks the works take, by the size they build: 1 and 2 game hours.
-const TICKS := {PlaneClasses.MEDIUM: 1200, PlaneClasses.LARGE: 2400}
-## The ticks a flight at TaxiTimes.BASE takes from its first state to DEPARTED
-## (FlightSim.PHASE_TICKS added up), a test pins it: the least the booking is
-## held after the works end.
-const HOLD_TICKS := 3980
+## Ticks the works take, by the size they build: 1 and 2 game days.
+const TICKS := {
+	PlaneClasses.MEDIUM: GameCalendar.TICKS_PER_DAY,
+	PlaneClasses.LARGE: GameCalendar.TICKS_PER_DAY * 2,
+}
 const SAVE_KEYS := ["target", "start", "finish"]
 const NO_TICK := -1
 
 ## The size the works build, "" when none are booked or under way.
 var target := ""
-## The first and last tick of the works, NO_TICK for none. They stay after the
-## works end, until the booking is dropped.
+## The first and last tick of the works, NO_TICK for none.
 var start := NO_TICK
 var finish := NO_TICK
 
@@ -95,21 +80,16 @@ static func size_word(size: String) -> String:
 
 ## Why the runway of `flights` cannot be upgraded now, or "": the largest runway
 ## has none, works already booked, the build tier not reached (the unlock text,
-## with the stars and passengers the game has), a short wallet, or a timetable
-## with no stretch for the works.
+## with the stars and passengers the game has), or a short wallet.
 static func problem(flights: FlightSim, unlocks: BuildUnlocks, wallet: Wallet) -> String:
 	var next := next_size(flights.runway.size)
 	var text := ""
 	if flights.runway.works.scheduled():
 		text = TranslationServer.translate("Runway works are already booked")
-	if text == "" and flights.runway.works.start != NO_TICK:
-		text = TranslationServer.translate("The last runway works are still held in the timetable")
 	if text == "" and next == "":
 		text = TranslationServer.translate("The runway is already the largest size")
 	if text == "":
 		text = _means_problem(next, unlocks, wallet)
-	if text == "" and flights.works_start(next) < 0:
-		text = TranslationServer.translate("The timetable leaves no quiet stretch for the works")
 	return text
 
 
@@ -125,7 +105,7 @@ static func _means_problem(next: String, unlocks: BuildUnlocks, wallet: Wallet) 
 	return ""
 
 
-## Books the upgrade and takes its price, or returns what problem() says and
+## Starts the upgrade and takes its price, or returns what problem() says and
 ## changes nothing.
 static func buy(flights: FlightSim, unlocks: BuildUnlocks, wallet: Wallet) -> String:
 	var refusal := problem(flights, unlocks, wallet)
@@ -133,7 +113,7 @@ static func buy(flights: FlightSim, unlocks: BuildUnlocks, wallet: Wallet) -> St
 		return refusal
 	var next := next_size(flights.runway.size)
 	if not flights.start_works(next):
-		return TranslationServer.translate("The timetable leaves no quiet stretch for the works")
+		return TranslationServer.translate("Runway works are already booked")
 	if not wallet.spend(PriceTable.runway_price(next), Wallet.Category.BUILD):
 		push_error("RunwayWorks.buy: the wallet refused the price it had just afforded")
 	return ""
@@ -162,11 +142,12 @@ static func schedule_text(works: RunwayWorks, now: int, epoch: int) -> String:
 	)
 
 
-## "at 22:05", "tomorrow at 00:05" or "on Day 4 at 00:05" (the HUD's day number).
+## "at 22:05", "tomorrow at 00:05" or "on Day 4 at 00:05" (the HUD's day number,
+## used for both past and later days).
 static func when_text(tick: int, now: int, epoch: int) -> String:
 	var ahead := GameCalendar.day_of(tick, epoch) - GameCalendar.day_of(now, epoch)
 	var time := GameCalendar.clock_text(tick, epoch)
-	if ahead <= 0:
+	if ahead == 0:
 		return TranslationServer.translate("at {time}").format({"time": time})
 	if ahead == 1:
 		return TranslationServer.translate("tomorrow at {time}").format({"time": time})
@@ -194,13 +175,10 @@ func scheduled() -> bool:
 	return target != ""
 
 
-## The works as a fixed booking for GroundPlanner.plan_all(): one while the
-## works are booked, under way or held, none otherwise.
+## Non-blocking runway works take no exclusive GroundPlanner booking, so daily
+## flights keep operating normally during construction.
 func fixed_bookings() -> Array[Dictionary]:
-	var out: Array[Dictionary] = []
-	if start != NO_TICK:
-		out.append(GroundPlanner.works_booking(float(start), float(finish - start)))
-	return out
+	return []
 
 
 func to_snapshot() -> Dictionary:
@@ -221,8 +199,8 @@ func from_snapshot(data: Dictionary) -> bool:
 	return true
 
 
-## "" when `data` is exactly SAVE_KEYS and either holds no works, or the ticks
-## of held works, or booked works of a size that takes ticks(target) from start.
+## "" when `data` is exactly SAVE_KEYS and either holds no works, or booked
+## works of a size that takes ticks(target) from start.
 func snapshot_problem(data: Dictionary) -> String:
 	var shape := _shape_problem(data)
 	if shape != "":
@@ -231,9 +209,8 @@ func snapshot_problem(data: Dictionary) -> String:
 	var to := int(data["finish"])
 	var size: String = data["target"]
 	var none := from == NO_TICK and to == NO_TICK
-	var held := from >= 0 and to > from
 	if size == "":
-		return "" if none or held else "held works need a start and a later finish, or neither"
+		return "" if none else "idle works need start and finish of -1"
 	if not TICKS.has(size):
 		return "target must be one of %s or empty" % [TICKS.keys()]
 	if from < 0 or to != from + ticks(size):
