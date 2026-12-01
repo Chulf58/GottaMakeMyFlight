@@ -253,9 +253,98 @@ func test_sidewalk_edge_walk_stays_on_sidewalk_clear_of_props_to_map_edge() -> v
 	for pt in berth_walk:
 		assert_float(absf(pt.z - site.road_z)).is_greater(1.0)
 
-	# (c) OutsideWalks.to_road_from remains intact for callers needing road_z.
+	# (c) East-going sidewalk walk detours clear of the baked east Road signpost
+	# obstacle (x=[13.667, 14.473], z=[-60.333, -59.527]) and all dressing props.
+	var east_walk := OutsideWalks.to_sidewalk_edge(
+		land.sim, land.landside.definition.berth_get_out(2)
+	)
+	assert_float(east_walk[east_walk.size() - 1].x).is_equal_approx(max_x, 0.01)
+	var signpost := Rect2(13.667, -60.333, 14.473 - 13.667, -59.527 - (-60.333))
+	for i in range(1, east_walk.size()):
+		var a := Vector2(east_walk[i - 1].x, east_walk[i - 1].z)
+		var b := Vector2(east_walk[i].x, east_walk[i].z)
+		for sample_i in 41:
+			var p2 := a.lerp(b, float(sample_i) / 40.0)
+			assert_bool(signpost.has_point(p2)).is_false()
+			for prop in props:
+				var p_pos: Vector3 = prop["pos"]
+				var p_half: Vector2 = prop["half"]
+				var prop_rect := Rect2(
+					p_pos.x - p_half.x, p_pos.z - p_half.y, p_half.x * 2.0, p_half.y * 2.0
+				)
+				assert_bool(prop_rect.has_point(p2)).is_false()
+
+	# (d) OutsideWalks.to_road_from remains intact for callers needing road_z.
 	var road_walk := OutsideWalks.to_road_from(land.sim, door_pos)
 	assert_float(road_walk[road_walk.size() - 1].z).is_equal_approx(site.road_z, 0.01)
+
+
+func test_bus_counts_as_two_reserved_berths_and_leave_snapshot_continues_identically() -> void:
+	var sim: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(sim.use_definition(LandsideTestWorld.STARTER)).is_true()
+	assert_bool(sim.build_curb(0)).is_true()
+	sim.add_vehicle(LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int])
+	assert_bool(sim.can_spawn_pickup_vehicle()).is_true()
+	sim.add_vehicle(LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.PICKUP, [] as Array[int])
+	# 2 (BUS) + 1 (CAR) = 3 == base_cap (4 - 1), so further spawning gates on headway.
+	assert_bool(sim.can_spawn_pickup_vehicle()).is_false()
+
+	# A queued BUS in range blocks _merge_clear on a dwelling berth car.
+	var merge_sim: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(merge_sim.use_definition(LandsideTestWorld.STARTER)).is_true()
+	var d_id := merge_sim.add_vehicle(
+		LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP, [] as Array[int]
+	)
+	var d_car := merge_sim.get_vehicle(d_id)
+	d_car.lane = LandsideVehicle.Lane.BERTH
+	d_car.stop = 0
+	d_car.pos_mm = merge_sim.paths.berth_stand[0]
+	d_car.stage = LandsideVehicle.Stage.DWELL
+	var q_id := merge_sim.add_vehicle(
+		LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+	)
+	var q_bus := merge_sim.get_vehicle(q_id)
+	q_bus.lane = LandsideVehicle.Lane.ROAD_IN
+	q_bus.stage = LandsideVehicle.Stage.QUEUE
+	q_bus.pos_mm = merge_sim.paths.axis_to_bus_in(merge_sim._berth_mm[0] - 5000)
+	merge_sim._rederive()
+	assert_bool(merge_sim._merge_clear(d_car)).is_false()
+
+	# Bus Stage.LEAVE round-trips cleanly both before and after bay_join (berth 2, bay 1).
+	for after_join in [false, true]:
+		_main = SaveTestKit.boot(self, 77710 + int(after_join))
+		SaveTestKit.start_airport(_main)
+		var land: LandsideSim = _main.get_node("LandsideSim")
+		assert_bool(land.build_curb(0)).is_true()
+		SaveTestKit.step(_main)
+		var bus_id := land.add_vehicle(
+			LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+		)
+		var bus := land.get_vehicle(bus_id)
+		bus.lane = LandsideVehicle.Lane.BERTH
+		bus.stop = 2
+		bus.stage = LandsideVehicle.Stage.LEAVE
+		bus.pos_mm = land.paths.bay_join[1] + 500 if after_join else land.paths.bay_stand[1] + 500
+		land._rederive()
+		assert_bool(SaveTestKit.save_game(_main).save_to_file(_save_path)).is_true()
+
+		_loaded = SaveTestKit.boot(self, 77720 + int(after_join))
+		assert_bool(SaveTestKit.save_game(_loaded).load_from_file(_save_path)).is_true()
+		var l_land: LandsideSim = _loaded.get_node("LandsideSim")
+		for _t in 15:
+			SaveTestKit.step(_main)
+			SaveTestKit.step(_loaded)
+		var ref_bus := land.get_vehicle(bus_id)
+		var loaded_bus := l_land.get_vehicle(bus_id)
+		assert_object(ref_bus).is_not_null()
+		assert_object(loaded_bus).is_not_null()
+		assert_int(loaded_bus.lane).is_equal(ref_bus.lane)
+		assert_int(loaded_bus.stage).is_equal(ref_bus.stage)
+		assert_int(loaded_bus.pos_mm).is_equal(ref_bus.pos_mm)
+		_loaded.free()
+		_loaded = null
+		_main.free()
+		_main = null
 
 
 func test_save_game_v56_round_trip_with_bus_and_suv_pickup() -> void:

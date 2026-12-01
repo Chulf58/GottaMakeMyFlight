@@ -96,37 +96,103 @@ func test_every_airport_bus_on_a_bay_path_keeps_its_corners_on_the_asphalt() -> 
 	var paths := LandsidePaths.new(STARTER)
 	var checked := 0
 	var off: Array[String] = []
+	checked += _check_bus_polyline("bus_road_in", paths.bus_road_in, off)
+	checked += _check_bus_polyline("bus_road_out", paths.bus_road_out, off)
 	for k in paths.bay_path.size():
-		var points := paths.bay_path[k]
-		for mm in range(paths.bay_split[k], paths.bay_join[k] + 1, STEP_MM):
-			var at := LandsideDefinition.point_at(points, mm)
-			var fwd := LandsideDefinition.heading_at(points, mm)
-			var side := Vector3(fwd.z, 0.0, -fwd.x)
-			for s in [-1.425, 1.857]:
-				for f in [-6.654, 6.654]:
-					var corner: Vector3 = at + side * s + fwd * f
-					if absf(corner.x) > ROAD_END_X:
-						continue
-					checked += 1
-					var top := _map.top(corner)
-					if (
-						not (top[1] in ["Road", "Road_Ext", "Road_Ext_Dashes"])
-						or float(top[0]) >= ROAD_TOP
-					):
-						off.append(
-							(
-								"bay %d %d mm corner (%.2f, %.2f) on %s %.3f"
-								% [k, mm, corner.x, corner.z, top[1], top[0]]
-							)
-						)
+		checked += _check_bus_polyline("bay %d" % k, paths.bay_path[k], off)
 	print(
 		(
-			"bus bay corners checked %d, off asphalt %d, first: %s"
+			"bus full corners checked %d, off asphalt %d, first: %s"
 			% [checked, off.size(), off.slice(0, 8)]
 		)
 	)
 	assert_array(off).is_empty()
-	assert_int(checked).is_greater(700)
+	assert_int(checked).is_greater(10000)
+
+
+func test_airport_bus_never_overlaps_dwell_berth_cars() -> void:
+	var paths := LandsidePaths.new(STARTER)
+	var overlaps: Array[String] = []
+	for k in paths.bay_path.size():
+		var points := paths.bay_path[k]
+		var total := paths.bay_end[k]
+		for mm in range(0, total + 1, STEP_MM):
+			var bus_poly := _bus_footprint(points, mm)
+			for j in STARTER.berth_count():
+				@warning_ignore("integer_division")
+				if j / 2 == k:
+					continue
+				var at := STARTER.berth_position(j)
+				var suv_poly: Array[Vector2] = [
+					Vector2(at.x - 2.6, at.z - 1.202),
+					Vector2(at.x + 2.6, at.z - 1.202),
+					Vector2(at.x + 2.6, at.z + 1.202),
+					Vector2(at.x - 2.6, at.z + 1.202),
+				]
+				if _polys_overlap(bus_poly, suv_poly):
+					overlaps.append("bay %d %d mm overlaps berth %d SUV" % [k, mm, j])
+	assert_array(overlaps).is_empty()
+
+
+func _check_bus_polyline(label: String, points: PackedVector3Array, off: Array[String]) -> int:
+	var checked := 0
+	var total := LandsideDefinition.length_mm(points)
+	for mm in range(0, total + 1, STEP_MM):
+		var at := LandsideDefinition.point_at(points, mm)
+		var fwd := LandsideDefinition.heading_at(points, mm)
+		var side := Vector3(fwd.z, 0.0, -fwd.x)
+		for s in [-1.467, 1.857]:
+			for f in [-6.650, 6.657]:
+				var corner: Vector3 = at + side * s + fwd * f
+				if absf(corner.x) > ROAD_END_X:
+					continue
+				checked += 1
+				var top := _map.top(corner)
+				if (
+					not (top[1] in ["Road", "Road_Ext", "Road_Ext_Dashes"])
+					or float(top[0]) >= ROAD_TOP
+				):
+					off.append(
+						(
+							"%s %d mm corner (%.2f, %.2f) on %s %.3f"
+							% [label, mm, corner.x, corner.z, top[1], top[0]]
+						)
+					)
+	return checked
+
+
+static func _bus_footprint(points: PackedVector3Array, mm: int) -> Array[Vector2]:
+	var at := LandsideDefinition.point_at(points, mm)
+	var fwd := LandsideDefinition.heading_at(points, mm)
+	var side := Vector3(fwd.z, 0.0, -fwd.x)
+	var out: Array[Vector2] = []
+	for pair in [[-1.467, -6.650], [1.857, -6.650], [1.857, 6.657], [-1.467, 6.657]]:
+		var c := at + side * float(pair[0]) + fwd * float(pair[1])
+		out.append(Vector2(c.x, c.z))
+	return out
+
+
+static func _polys_overlap(a: Array[Vector2], b: Array[Vector2]) -> bool:
+	for poly in [a, b]:
+		for i in poly.size():
+			var p1: Vector2 = poly[i]
+			var p2: Vector2 = poly[(i + 1) % poly.size()]
+			var axis := Vector2(-(p2.y - p1.y), p2.x - p1.x)
+			var a_min := INF
+			var a_max := -INF
+			for p in a:
+				var d := p.dot(axis)
+				a_min = minf(a_min, d)
+				a_max = maxf(a_max, d)
+			var b_min := INF
+			var b_max := -INF
+			for p in b:
+				var d := p.dot(axis)
+				b_min = minf(b_min, d)
+				b_max = maxf(b_max, d)
+			if a_max <= b_min or b_max <= a_min:
+				return false
+	return true
 
 
 ## The control: the old straight diagonal taper, rebuilt here from the berth

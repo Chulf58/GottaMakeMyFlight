@@ -315,7 +315,7 @@ static func _booking_problem(b: ArrivalBooking, last: int, next_id: int) -> Stri
 		return "its id or party is out of order"
 	if b.variant not in [0, 1] or b.arrival < 0 or b.arrival >= ArrivalTypes.Type.size():
 		return "its variant or arrival type is out of range"
-	if b.kind < 0 or b.kind >= LandsideVehicle.Kind.size():
+	if b.kind not in [LandsideVehicle.Kind.TAXI, LandsideVehicle.Kind.CAR]:
 		return "its vehicle kind is out of range"
 	if (
 		b.intent not in [LandsideVehicle.Intent.DROP, LandsideVehicle.Intent.PARK]

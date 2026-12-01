@@ -115,12 +115,7 @@ static func to_sidewalk_edge(sim: PassengerSim, here: Vector3) -> Array[Vector3]
 	var start := grid.world_to_cell(here)
 	if not grid.in_bounds(start) and here.z >= site.grid_origin.z + grid.size.y - 0.5:
 		var walk: Array[Vector3] = [here]
-		var sw_here := Vector3(here.x, sw_y, sw_z)
-		if here.distance_to(sw_here) >= 0.05:
-			walk.append(sw_here)
-		var sw_edge := Vector3(edge_x, sw_y, sw_z)
-		if walk[walk.size() - 1].distance_to(sw_edge) >= 0.05:
-			walk.append(sw_edge)
+		_append_sidewalk_run(walk, here.x, edge_x, sw_y, sw_z)
 		return walk
 	var walk: Array[Vector3] = []
 	var door := _entrance_at(sim, start)
@@ -139,20 +134,41 @@ static func to_sidewalk_edge(sim: PassengerSim, here: Vector3) -> Array[Vector3]
 		walk = [here]
 		for cell in SiteRoutes.corners(cells):
 			walk.append(SiteRoutes.ground(grid, site, cell))
-		walk.append(SiteRoutes.ground(grid, site, cells[cells.size() - 1]))
 	if walk.is_empty():
 		return walk
 	if walk.size() >= 2 and absf(walk[walk.size() - 1].z - site.road_z) < 0.05:
 		walk.pop_back()
 	var tail := walk[walk.size() - 1]
-	var sw_join := Vector3(tail.x, sw_y, sw_z)
-	if tail.distance_to(sw_join) >= 0.05:
-		walk.append(sw_join)
 	var exit_x := min_x if absf(tail.x - min_x) <= absf(max_x - tail.x) else max_x
+	_append_sidewalk_run(walk, tail.x, exit_x, sw_y, sw_z)
+	return walk
+
+
+static func _append_sidewalk_run(
+	walk: Array[Vector3], from_x: float, exit_x: float, sw_y: float, sw_z: float
+) -> void:
+	const SIGNPOST_WEST_X := 13.3
+	const SIGNPOST_EAST_X := 14.8
+	const SIGNPOST_DETOUR_Z := -59.35
+	var sw_join := Vector3(from_x, sw_y, sw_z)
+	if walk[walk.size() - 1].distance_to(sw_join) >= 0.05:
+		walk.append(sw_join)
+	var lo_x := minf(from_x, exit_x)
+	var hi_x := maxf(from_x, exit_x)
+	if lo_x < SIGNPOST_EAST_X and hi_x > SIGNPOST_WEST_X:
+		var enter_x := clampf(SIGNPOST_WEST_X if from_x < exit_x else SIGNPOST_EAST_X, lo_x, hi_x)
+		var leave_x := clampf(SIGNPOST_EAST_X if from_x < exit_x else SIGNPOST_WEST_X, lo_x, hi_x)
+		for pt: Vector3 in [
+			Vector3(enter_x, sw_y, sw_z),
+			Vector3(enter_x, sw_y, SIGNPOST_DETOUR_Z),
+			Vector3(leave_x, sw_y, SIGNPOST_DETOUR_Z),
+			Vector3(leave_x, sw_y, sw_z),
+		]:
+			if walk[walk.size() - 1].distance_to(pt) >= 0.05:
+				walk.append(pt)
 	var sw_edge := Vector3(exit_x, sw_y, sw_z)
 	if walk[walk.size() - 1].distance_to(sw_edge) >= 0.05:
 		walk.append(sw_edge)
-	return walk
 
 
 ## The walk from exit `exit_door`'s cell to the door of a plane drawn with

@@ -153,12 +153,15 @@ func _plate_suv_taxi_pipeline() -> void:
 	var ok := _prove_in_frame("suv_taxi_zoom/suv", _aabb_of(suv_node))
 	ok = _prove_in_frame("suv_taxi_zoom/taxi", _aabb_of(taxi_node)) and ok
 	ok = _prove_visible("suv_taxi_zoom/suv", suv_node) and ok
+	ok = _prove_visible("suv_taxi_zoom/taxi", taxi_node) and ok
 	var img := await _grab()
 	_keep(img, "suv_taxi_pipeline_zoom.png" if ok else "suv_taxi_pipeline_zoom_INVALID.png")
 
 	await _aim("suv_taxi_overview", Vector3(-6.0, 0.0, -56.0), 38.0, 0.0)
 	ok = _prove_in_frame("suv_taxi_overview/suv", _aabb_of(suv_node))
 	ok = _prove_in_frame("suv_taxi_overview/pipe", _aabb_of(pipe_node)) and ok
+	ok = _prove_visible("suv_taxi_overview/suv", suv_node) and ok
+	ok = _prove_visible("suv_taxi_overview/pipe", pipe_node) and ok
 	img = await _grab()
 	_keep(img, "suv_taxi_pipeline_overview.png" if ok else "suv_taxi_pipeline_overview_INVALID.png")
 
@@ -176,16 +179,45 @@ func _plate_sidewalk_walker() -> void:
 	_pax._set_stage(p, Passenger.Stage.TO_ROAD_EXIT)
 	_views.snap()
 	var pv: PassengerViews = _main.get_node_or_null("PassengerViews")
-	if pv != null:
-		pv.sync()
+	if pv == null:
+		_invalid("sidewalk_walker: PassengerViews missing")
+		return
+	pv.snap()
+	var walker_node := pv.node_for(p.id)
+	if walker_node == null:
+		_invalid("sidewalk_walker: walker node not drawn")
+		return
+	var before_x := walker_node.global_position.x
+	for _i in 15:
+		_tick()
+	pv.draw()
+	walker_node = pv.node_for(p.id)
+	if walker_node == null:
+		_invalid("sidewalk_walker: walker node disappeared while stepping")
+		return
+	var after_x := walker_node.global_position.x
+	var moved_west := before_x - after_x
+	print(
+		(
+			"SIDEWALK walker x before=%.2f after=%.2f moved_west=%.2f z=%.2f"
+			% [before_x, after_x, moved_west, walker_node.global_position.z]
+		)
+	)
+	if (
+		moved_west <= 0.5
+		or absf(walker_node.global_position.z - PassengerArrivals.SIDEWALK_Z) > 0.15
+	):
+		_invalid("sidewalk_walker: expected west progress along SIDEWALK_Z")
+		return
 
-	var walker_box := AABB(here - Vector3(0.4, 0.0, 0.4), Vector3(0.8, 1.8, 0.8))
-	await _aim("sidewalk_zoom", here, 16.0, 0.0, TycoonCamera.AngleStep.LOW)
-	var ok := _prove_in_frame("sidewalk_zoom/walker", walker_box)
+	await _aim("sidewalk_zoom", walker_node.global_position, 16.0, 0.0, TycoonCamera.AngleStep.LOW)
+	var ok := _prove_in_frame("sidewalk_zoom/walker", _aabb_of(walker_node))
+	ok = _prove_visible("sidewalk_zoom/walker", walker_node) and ok
 	var img := await _grab()
 	_keep(img, "sidewalk_walker_zoom.png" if ok else "sidewalk_walker_zoom_INVALID.png")
 
 	await _aim("sidewalk_overview", Vector3(-24.0, 0.0, -59.5), 40.0, 0.0)
-	ok = _prove_in_frame("sidewalk_overview/walker", walker_box)
+	ok = _prove_in_frame("sidewalk_overview/walker", _aabb_of(walker_node))
+	ok = _prove_visible("sidewalk_overview/walker", walker_node) and ok
 	img = await _grab()
 	_keep(img, "sidewalk_walker_overview.png" if ok else "sidewalk_walker_overview_INVALID.png")

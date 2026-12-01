@@ -35,12 +35,19 @@ const BERTH_STRAIGHT_MM := 100
 ## step is the taper's length over one more than the number of entries; the
 ## taper ends on the straight run, with all the sideways way covered.
 const BERTH_TAPER: Array[float] = [0.39, 0.56, 0.68, 0.76, 0.83, 0.88, 0.93, 0.97]
-## Airport bus curb-bay approach: longer approach and quadratic early taper so
-## the 13.3 m bus body stays on the asphalt through every pull-in and pull-out.
-const BUS_APPROACH_MM := 8000
-const BUS_STRAIGHT_MM := 100
-const BUS_SIDEWAYS_MAX_M := 1.2
-const BUS_TAPER: Array[float] = [0.210, 0.395, 0.556, 0.691, 0.802, 0.889, 0.951, 0.988]
+## Airport bus road and curb-bay geometry: swept bus_road_in / bus_road_out at
+## BUS_PASS_Z (-52.2 m) so passing buses keep >= 2 m lateral clearance from
+## parked berth cars, and symmetric S-curves into BUS_BAY_Z (-55.6 m) so all
+## 4 corners of the 13.3 m bus stay on asphalt everywhere.
+const BUS_PASS_Z := -52.2
+const BUS_BAY_Z := -55.6
+const BUS_CURVE_STEPS := 12
+const BUS_APPROACH_M := 15.0
+const BUS_FORECOURT_SPLIT_X := 41.0
+const BUS_FORECOURT_PASS_X := 31.0
+const BUS_FORECOURT_JOIN_X := -26.0
+const BUS_FORECOURT_OUT_X := -36.0
+const BUS_STAND_HALF_M := 0.2
 ## A slot is on the deck whose aisle height is this close to its own.
 const DECK_TOLERANCE := 0.5
 ## A walk out of a car park climbs or drops at most this much between two of
@@ -50,6 +57,11 @@ const WALK_STEP_M := 0.4
 var definition: LandsideDefinition
 ## How far along road_in, carried on past its end, road_out starts.
 var out_mm := 0
+## Swept westbound lanes for Kind.BUS (identical to definition.road_in/out on
+## straight test layouts without a forecourt kink).
+var bus_road_in := PackedVector3Array()
+var bus_road_out := PackedVector3Array()
+var bus_out_mm := 0
 ## Per berth: its path and the path's length, where on it the car stands,
 ## where it leaves the road line going in (also its distance along road_in),
 ## where it is back on the road line coming out and that point's distance
@@ -69,6 +81,7 @@ var bay_stand: Array[int] = []
 var bay_split: Array[int] = []
 var bay_join: Array[int] = []
 var bay_join_mm: Array[int] = []
+var bay_join_axis: Array[int] = []
 var bay_slack: Array[int] = []
 var bay_mm: Array[int] = []
 ## Per lot spot, per slot: its path, the path's length, where the car stands
@@ -83,11 +96,17 @@ var turn_end: Array[int] = []
 ## Active LandsideLotSpot per pad index (defaults to definition.lots[i], updated
 ## by LandsideSim when a pad is built with a chosen kind).
 var lots: Array[LandsideLotSpot] = []
+var _bus_curve_start_mm := 0
+var _bus_curve_end_mm := 0
+var _bus_axis_delta_mm := 0
+var _bus_out_curve_end_mm := 0
+var _bus_out_delta_mm := 0
 
 
 func _init(with_definition: LandsideDefinition) -> void:
 	definition = with_definition
 	out_mm = LandsideDefinition.mm_along(definition.road_in, definition.road_out[0])
+	_build_bus_roads()
 	for i in definition.berth_count():
 		_add_berth(i)
 	@warning_ignore("integer_division")
@@ -127,7 +146,7 @@ static func deck_of(lot: LandsideLotSpot, slot: Vector3) -> int:
 func path(lane: LandsideVehicle.Lane, lot: int, stop: int, is_bus := false) -> PackedVector3Array:
 	match lane:
 		LandsideVehicle.Lane.ROAD_OUT:
-			return definition.road_out
+			return bus_road_out if is_bus else definition.road_out
 		LandsideVehicle.Lane.ACCESS:
 			return lots[lot].access
 		LandsideVehicle.Lane.LOT_EXIT:
@@ -137,7 +156,59 @@ func path(lane: LandsideVehicle.Lane, lot: int, stop: int, is_bus := false) -> P
 			return bay_path[stop / 2] if is_bus else berth_path[stop]
 		LandsideVehicle.Lane.SLOT:
 			return slot_path[lot][stop] if stop >= 0 else turn_path[lot]
-	return definition.road_in
+	return bus_road_in if is_bus else definition.road_in
+
+
+func bus_in_to_axis(mm: int) -> int:
+	if _bus_axis_delta_mm == 0 or mm <= _bus_curve_start_mm:
+		return mm
+	if mm >= _bus_curve_end_mm:
+		return mm + _bus_axis_delta_mm
+	return (
+		mm
+		+ roundi(
+			(
+				float(_bus_axis_delta_mm)
+				* float(mm - _bus_curve_start_mm)
+				/ float(_bus_curve_end_mm - _bus_curve_start_mm)
+			)
+		)
+	)
+
+
+func axis_to_bus_in(axis_mm: int) -> int:
+	if _bus_axis_delta_mm == 0 or axis_mm <= _bus_curve_start_mm:
+		return axis_mm
+	var end_axis := _bus_curve_end_mm + _bus_axis_delta_mm
+	if axis_mm >= end_axis:
+		return axis_mm - _bus_axis_delta_mm
+	return (
+		_bus_curve_start_mm
+		+ roundi(
+			(
+				float(_bus_curve_end_mm - _bus_curve_start_mm)
+				* float(axis_mm - _bus_curve_start_mm)
+				/ float(end_axis - _bus_curve_start_mm)
+			)
+		)
+	)
+
+
+func road_out_axis(mm: int, is_bus: bool) -> int:
+	if not is_bus or _bus_out_delta_mm == 0 or mm <= 0:
+		return mm
+	if mm >= _bus_out_curve_end_mm:
+		return mm + _bus_out_delta_mm
+	return mm + roundi(float(_bus_out_delta_mm) * float(mm) / float(_bus_out_curve_end_mm))
+
+
+func axis_to_road_out(axis_mm: int, is_bus: bool) -> int:
+	if not is_bus or _bus_out_delta_mm == 0 or axis_mm <= 0:
+		return axis_mm
+	var end_axis := _bus_out_curve_end_mm + _bus_out_delta_mm
+	if axis_mm >= end_axis:
+		return axis_mm - _bus_out_delta_mm
+	return roundi(float(_bus_out_curve_end_mm) * float(axis_mm) / float(end_axis))
 
 
 ## A berth or slot path's length in mm; the turn round's for no slot.
@@ -271,6 +342,50 @@ func _add_berth(index: int) -> void:
 	berth_slack.append(maxi((join - stand) - (join_mm - b), 0))
 
 
+func _build_bus_roads() -> void:
+	var road_in := definition.road_in
+	var road_out := definition.road_out
+	if (
+		road_in.size() < 2
+		or road_out.size() < 2
+		or absf(road_in[0].z - road_in[road_in.size() - 1].z) <= 1.0
+	):
+		bus_road_in = road_in.duplicate()
+		bus_road_out = road_out.duplicate()
+		bus_out_mm = out_mm
+		return
+	var y := road_in[0].y
+	var pts_in := PackedVector3Array([road_in[0], Vector3(BUS_FORECOURT_SPLIT_X, y, road_in[0].z)])
+	_append_scurve(
+		pts_in,
+		Vector3(BUS_FORECOURT_SPLIT_X, y, road_in[0].z),
+		Vector3(BUS_FORECOURT_PASS_X, y, BUS_PASS_Z),
+		BUS_CURVE_STEPS
+	)
+	_append(pts_in, Vector3(BUS_FORECOURT_JOIN_X, y, BUS_PASS_Z))
+	bus_road_in = pts_in
+	var out_end := road_out[road_out.size() - 1]
+	bus_road_out = PackedVector3Array([Vector3(BUS_FORECOURT_OUT_X, y, out_end.z), out_end])
+	_bus_curve_start_mm = roundi((road_in[0].x - BUS_FORECOURT_SPLIT_X) * 1000.0)
+	_bus_curve_end_mm = LandsideDefinition.mm_along(
+		bus_road_in, Vector3(BUS_FORECOURT_PASS_X, y, BUS_PASS_Z)
+	)
+	var forecourt_z := road_in[road_in.size() - 1].z
+	var road_pass_mm := LandsideDefinition.mm_along(
+		road_in, Vector3(BUS_FORECOURT_PASS_X, y, forecourt_z)
+	)
+	_bus_axis_delta_mm = road_pass_mm - _bus_curve_end_mm
+	bus_out_mm = (
+		LandsideDefinition.length_mm(bus_road_in)
+		+ roundi(Vector3(BUS_FORECOURT_JOIN_X, y, BUS_PASS_Z).distance_to(bus_road_out[0]) * 1000.0)
+	)
+	if road_out.size() >= 2:
+		var out_straight := road_out[road_out.size() - 2]
+		_bus_out_curve_end_mm = LandsideDefinition.mm_along(bus_road_out, out_straight)
+		var road_out_straight_mm := LandsideDefinition.mm_along(road_out, out_straight)
+		_bus_out_delta_mm = road_out_straight_mm - _bus_out_curve_end_mm
+
+
 func _add_bay(bay_index: int) -> void:
 	var b0 := bay_index * 2
 	var b1 := b0 + 1
@@ -281,45 +396,91 @@ func _add_bay(bay_index: int) -> void:
 		bay_split.append(0)
 		bay_join.append(0)
 		bay_join_mm.append(0)
+		bay_join_axis.append(0)
 		bay_slack.append(0)
 		bay_mm.append(0)
 		return
 	var road := definition.road_in
 	var center := (definition.berth_position(b0) + definition.berth_position(b1)) * 0.5
 	var b := LandsideDefinition.mm_along(road, center)
-	var road_pt := LandsideDefinition.point_on(road, b)
-	var full_side := center - road_pt
-	var side_dist := full_side.length()
-	var at := (
-		road_pt + full_side.normalized() * minf(side_dist, BUS_SIDEWAYS_MAX_M)
-		if side_dist > 0.001
-		else center
-	)
-	var dir := LandsideDefinition.heading_at(road, b)
-	var straight := dir * (BUS_STRAIGHT_MM / 1000.0)
-	var split := maxi(b - BUS_APPROACH_MM, 0)
-	var join_mm := mini(b + BUS_APPROACH_MM, out_mm)
-	var sideways := at - road_pt
-	var taper_in := b - BUS_STRAIGHT_MM - split
-	var taper_out := join_mm - b - BUS_STRAIGHT_MM
-	var points := _prefix(road, split)
-	_append_all(points, _taper(road, sideways, split, taper_in, false, BUS_TAPER))
-	_append(points, at - straight)
-	_append(points, at)
+	if _bus_axis_delta_mm == 0:
+		var split_flat := maxi(b - 8000, 0)
+		var join_mm_flat := mini(b + 8000, out_mm)
+		var points_flat := _prefix(road, split_flat)
+		_append(points_flat, center)
+		var stand_flat := LandsideDefinition.length_mm(points_flat)
+		_append(points_flat, LandsideDefinition.point_on(road, join_mm_flat))
+		var join_flat := LandsideDefinition.length_mm(points_flat)
+		_append(points_flat, definition.road_out[0])
+		bay_path.append(points_flat)
+		bay_end.append(LandsideDefinition.length_mm(points_flat))
+		bay_stand.append(stand_flat)
+		bay_split.append(split_flat)
+		bay_join.append(join_flat)
+		bay_join_mm.append(join_mm_flat)
+		bay_join_axis.append(join_mm_flat)
+		bay_slack.append(maxi((join_flat - stand_flat) - (join_mm_flat - b), 0))
+		bay_mm.append(b)
+		return
+	var y := road[0].y
+	var cx := center.x
+	var points: PackedVector3Array
+	var split: int
+	if cx + BUS_APPROACH_M > BUS_FORECOURT_PASS_X:
+		var start_east := Vector3(BUS_FORECOURT_SPLIT_X, y, road[0].z)
+		split = _bus_curve_start_mm
+		points = _prefix(bus_road_in, split)
+		_append_scurve(points, start_east, Vector3(cx + BUS_STAND_HALF_M, y, BUS_BAY_Z), 16)
+	else:
+		var start_pass := Vector3(cx + BUS_APPROACH_M, y, BUS_PASS_Z)
+		split = LandsideDefinition.mm_along(bus_road_in, start_pass)
+		points = _prefix(bus_road_in, split)
+		_append_scurve(
+			points, start_pass, Vector3(cx + BUS_STAND_HALF_M, y, BUS_BAY_Z), BUS_CURVE_STEPS
+		)
+	_append(points, Vector3(cx, y, BUS_BAY_Z))
 	var stand := LandsideDefinition.length_mm(points)
-	_append(points, at + straight)
-	_append_all(points, _taper(road, sideways, b + BUS_STRAIGHT_MM, taper_out, true, BUS_TAPER))
-	_append(points, LandsideDefinition.point_on(road, join_mm))
-	var join := LandsideDefinition.length_mm(points)
-	_append(points, definition.road_out[0])
+	_append(points, Vector3(cx - BUS_STAND_HALF_M, y, BUS_BAY_Z))
+	var join: int
+	var join_mm: int
+	var join_axis: int
+	if cx - BUS_APPROACH_M < BUS_FORECOURT_JOIN_X:
+		_append_scurve(points, Vector3(cx - BUS_STAND_HALF_M, y, BUS_BAY_Z), bus_road_out[0], 16)
+		join = LandsideDefinition.length_mm(points)
+		join_mm = bus_out_mm
+		join_axis = out_mm
+	else:
+		var join_pt := Vector3(cx - BUS_APPROACH_M, y, BUS_PASS_Z)
+		_append_scurve(
+			points, Vector3(cx - BUS_STAND_HALF_M, y, BUS_BAY_Z), join_pt, BUS_CURVE_STEPS
+		)
+		join = LandsideDefinition.length_mm(points)
+		join_mm = LandsideDefinition.mm_along(bus_road_in, join_pt)
+		join_axis = bus_in_to_axis(join_mm)
+		_append(points, Vector3(BUS_FORECOURT_JOIN_X, y, BUS_PASS_Z))
+		_append_scurve(
+			points, Vector3(BUS_FORECOURT_JOIN_X, y, BUS_PASS_Z), bus_road_out[0], BUS_CURVE_STEPS
+		)
 	bay_path.append(points)
 	bay_end.append(LandsideDefinition.length_mm(points))
 	bay_stand.append(stand)
 	bay_split.append(split)
 	bay_join.append(join)
 	bay_join_mm.append(join_mm)
-	bay_slack.append(maxi((join - stand) - (join_mm - b), 0))
+	bay_join_axis.append(join_axis)
+	bay_slack.append(maxi((join - stand) - (join_axis - b), 0))
 	bay_mm.append(b)
+
+
+static func _append_scurve(
+	points: PackedVector3Array, from: Vector3, to: Vector3, steps: int
+) -> void:
+	for i in range(1, steps + 1):
+		var t := float(i) / float(steps)
+		var s := 0.5 - 0.5 * cos(t * PI)
+		_append(
+			points, Vector3(lerpf(from.x, to.x, t), lerpf(from.y, to.y, t), lerpf(from.z, to.z, s))
+		)
 
 
 func _set_lot_paths(spot: int, lot: LandsideLotSpot) -> void:
