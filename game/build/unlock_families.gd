@@ -4,8 +4,9 @@ extends RefCounted
 ## unlock dialog (decision new-unlock-tier-phone-ring-and-a-short-per-family-
 ## dialog-onc). The families come from BuildUnlocks.TIERS: each tool of an
 ## opened tier belongs to the family FAMILY_OF names (any other tool is
-## "other"), and a runway size that opens with the tier (RUNWAY_TIERS) adds
-## "runway". A family is a line only when the tiers bring something in it.
+## "other", while airside stand/bus-gate tools belong to "runway"), and a runway
+## size that opens with the tier (RUNWAY_TIERS) also adds "runway". A family is
+## a line only when the tiers bring something in it.
 
 const FOOD := &"food"
 const SECURITY := &"security"
@@ -60,6 +61,8 @@ const FAMILY_OF := {
 	BuildMode.Tool.FOUNTAIN: COMFORT,
 	BuildMode.Tool.STATUE: COMFORT,
 	BuildMode.Tool.AWARD_TROPHY: COMFORT,
+	BuildMode.Tool.BUS_GATE_DESK: RUNWAY,
+	BuildMode.Tool.REMOTE_STAND: RUNWAY,
 }
 
 

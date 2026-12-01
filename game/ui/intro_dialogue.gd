@@ -514,9 +514,12 @@ func _make_chip(entry: Dictionary) -> Button:
 	var tip_text := str(entry.get("tip", entry.get("tooltip", "")))
 	var demo_id := str(entry.get("demo", ""))
 	var raw_hover := str(entry.get("hover", ""))
-	var closed_hover := (
-		raw_hover if raw_hover != "" and raw_hover != tip_text else tr("Click to see how")
+	var default_hover := (
+		tr("Click to see what to watch for")
+		if demo_id != "" and ChipDemoView.demo_mode(demo_id) == ChipDemoView.Mode.WATCH_FOR
+		else tr("Click to see how")
 	)
+	var closed_hover := raw_hover if raw_hover != "" and raw_hover != tip_text else default_hover
 	var pill := Button.new()
 	pill.name = "Chip"
 	pill.theme = BuildMenu.HUD_THEME
