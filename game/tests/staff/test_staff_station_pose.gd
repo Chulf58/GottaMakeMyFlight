@@ -999,7 +999,7 @@ func test_basic_scanner_alarm_covers_wand_patdown_and_both_modes() -> void:
 	var officer_node := _views.node_for(officer_id)
 	var sk := _skeleton_of(officer_node)
 	assert_that(StaffSpots.spot_of(_world.grid, scanner)).is_equal(
-		_world.grid.get_object(scanner)["anchor"] + Vector2i(1, 0)
+		_world.grid.get_object(scanner)["anchor"] + Vector2i(0, -1)
 	)
 
 	var by_kind := {}

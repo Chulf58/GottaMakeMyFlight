@@ -112,10 +112,13 @@ func test_a_capped_search_skips_a_candidate_on_an_existing_spot() -> void:
 	var first := _desk_edit(baseline)
 	print("baseline ok %s first desk %s facing %d" % [baseline.ok, first.cell, first.facing])
 	assert_bool(baseline.ok).is_true()
-	# A legacy scanner whose spot is that desk's own staff spot.
+	# A legacy scanner whose spot is that desk's own staff spot (facing 1 keeps its
+	# interaction cell west of the entrance door).
 	var spot := StaffSpots.cell_of(DESK, first.cell, first.facing)
-	var anchor := spot - StaffSpots.LAYOUT[SCANNER]["spot"]
-	var legacy := _with_legacy(grid, [[SCANNER, anchor, 0]])
+	var scanner_facing := 1
+	var spot_off := BuildObjectDef.rotate_offset(StaffSpots.LAYOUT[SCANNER]["spot"], scanner_facing)
+	var anchor := spot - spot_off
+	var legacy := _with_legacy(grid, [[SCANNER, anchor, scanner_facing]])
 	var held: int = legacy.object_ids().max()
 	assert_vector(StaffSpots.spot_of(legacy, held)).is_equal(spot)
 	# The control: BuildGrid refuses that desk, for the spot.

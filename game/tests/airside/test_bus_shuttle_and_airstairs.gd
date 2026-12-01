@@ -244,7 +244,7 @@ func _accept_offer(
 func _accept_remote(id: String, start_min: int, pax := 120) -> Dictionary:
 	var a_max := String(_flights.gate_grounds().get("A", {}).get("max_class", ""))
 	if a_max == PlaneClasses.LARGE:
-		if not _flights.accept_contract(_medium_terms("BLK" + id, start_min - 45, 24)):
+		if not _flights.accept_contract(_medium_terms("BLK" + id, start_min + 45, 24)):
 			return {}
 	if not _flights.accept_contract(_large_remote_terms(id, start_min, pax)):
 		return {}
@@ -527,7 +527,7 @@ func test_doors_closed_grace_lets_on_bus_make_it_and_misses_terminal_stragglers(
 func test_journey_forecast_bus_cycle_margin_triggers_earlier_lateness() -> void:
 	_pax.auto_schedule = false
 	var start_min := 755
-	assert_bool(_flights.accept_contract(_medium_terms("REGCMP", start_min - 45, 24))).is_true()
+	assert_bool(_flights.accept_contract(_medium_terms("REGCMP", start_min + 45, 24))).is_true()
 	assert_bool(_flights.accept_contract(_large_remote_terms("REMCMP", start_min, 48))).is_true()
 	var reg_c := _flights.contract_of("REGCMP")
 	var rem_c := _flights.contract_of("REMCMP")
@@ -546,7 +546,7 @@ func test_journey_forecast_bus_cycle_margin_triggers_earlier_lateness() -> void:
 	assert_int(margin).is_greater(40)
 
 	var target := _flights.doors_close_tick(rem_occ) - margin + 10
-	for _s in 1500:
+	for _s in 2400:
 		if _flights.tick >= target - 25:
 			break
 		SaveTestKit.step(_main)
@@ -583,7 +583,7 @@ func test_save_game_round_trip_mid_bus_trip_and_prev_version_rejected() -> void:
 	var start_min := 765
 	var a_max := String(_flights.gate_grounds().get("A", {}).get("max_class", ""))
 	if a_max == PlaneClasses.LARGE:
-		_accept_offer(0, start_min - 45, PlaneClasses.MEDIUM, 24, "Gotta Air", 25)
+		_accept_offer(0, start_min + 45, PlaneClasses.MEDIUM, 24, "Gotta Air", 25)
 	var rem_contract := _accept_offer(
 		1 if a_max == PlaneClasses.LARGE else 0, start_min, PlaneClasses.LARGE, 48, "Polar Jet", 30
 	)
@@ -813,7 +813,7 @@ func test_snapshot_links_rescue_grant_and_late_count_on_bus_guards() -> void:
 	var start_min := 765
 	var a_max := String(_flights.gate_grounds().get("A", {}).get("max_class", ""))
 	if a_max == PlaneClasses.LARGE:
-		_accept_offer(0, start_min - 45, PlaneClasses.MEDIUM, 24, "Gotta Air", 25)
+		_accept_offer(0, start_min + 45, PlaneClasses.MEDIUM, 24, "Gotta Air", 25)
 	var rem_contract := _accept_offer(
 		1 if a_max == PlaneClasses.LARGE else 0, start_min, PlaneClasses.LARGE, 48, "Polar Jet", 30
 	)
