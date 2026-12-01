@@ -194,6 +194,7 @@ var _badges_drawn: Array[Dictionary] = []
 ## crown stands over the badge (VipMarker.layout()). Rebuilt every frame.
 var _badge_lifts := {}
 var _checked_bags: CheckedSuitcaseViews
+var _pre_draw_shadows := false
 
 
 func _ready() -> void:
@@ -244,12 +245,18 @@ func _ready() -> void:
 	add_child(_late_marks)
 	_contact_shadows = ContactShadow.make_batch("ContactShadows")
 	add_child(_contact_shadows)
+	RenderingServer.frame_pre_draw.connect(_on_frame_pre_draw)
 	if clock != null:
 		clock.ticked.connect(_on_ticked)
 	if save_game != null:
 		save_game.loaded.connect(_on_loaded)
 	if build_view == null and build_mode != null:
 		build_view = build_mode.get_node_or_null("BuildView") as BuildView
+
+
+func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_on_frame_pre_draw):
+		RenderingServer.frame_pre_draw.disconnect(_on_frame_pre_draw)
 
 
 func _process(_delta: float) -> void:
@@ -569,6 +576,7 @@ func draw() -> void:
 	if _checked_bags != null:
 		_checked_bags.draw(_nodes, _turns, alpha, sim, _props, now)
 	_sync_contact_shadows(true)
+	_pre_draw_shadows = true
 
 
 func _sync_contact_shadows(build_batch: bool) -> void:
@@ -576,6 +584,12 @@ func _sync_contact_shadows(build_batch: bool) -> void:
 	ContactShadow.sync_passengers(
 		grid, _nodes, _cur, _props, _checked_bags, ghosts, _contact_shadows, build_batch
 	)
+
+
+func _on_frame_pre_draw() -> void:
+	if _pre_draw_shadows:
+		_pre_draw_shadows = false
+		_sync_contact_shadows(true)
 
 
 func _sync_fidget_frames(now: float) -> void:

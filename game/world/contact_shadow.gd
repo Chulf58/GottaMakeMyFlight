@@ -13,6 +13,7 @@ const FURNITURE_OUTSET := 0.24
 const FURNITURE_FEATHER := 0.20
 const FLOOR_MESH_Y_CUTOFF := 0.25
 const ELEVATED_CUTOFF_M := 0.05
+const FLOOR_BAG_CUTOFF_M := 0.20
 const META_INDOOR := &"_cs_indoor"
 const META_MESHES := &"_cs_meshes"
 const ROUND_FURNITURE := {
@@ -33,6 +34,13 @@ static var _quad_mesh: PlaneMesh
 static var _material: ShaderMaterial
 ## def_id -> Array of {"center": Vector2, "size": Vector2, "feather": float, "alpha": float}
 static var _furniture_specs: Dictionary = {}
+static var _circle_pos: Array[Vector3] = []
+static var _circle_diam: Array[float] = []
+static var _last_circle_count := 0
+static var _char_basis := Basis.from_scale(Vector3(CHAR_DIAMETER, 1.0, CHAR_DIAMETER))
+static var _char_custom := Color(CHAR_DIAMETER, CHAR_DIAMETER, CHAR_DIAMETER * 0.5, 1.0)
+static var _bag_basis := Basis.from_scale(Vector3(BAG_DIAMETER, 1.0, BAG_DIAMETER))
+static var _bag_custom := Color(BAG_DIAMETER, BAG_DIAMETER, BAG_DIAMETER * 0.5, 1.0)
 
 
 static func make_batch(batch_name: String = "ContactShadows") -> MultiMeshInstance3D:
@@ -138,6 +146,14 @@ static func batch_count(owner: Node, batch_name: String = "ContactShadows") -> i
 	if mmi == null or not mmi.visible or mmi.multimesh == null:
 		return 0
 	return mmi.multimesh.visible_instance_count
+
+
+static func last_circle_positions(diameter: float) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for i in _last_circle_count:
+		if is_equal_approx(_circle_diam[i], diameter):
+			out.append(_circle_pos[i])
+	return out
 
 
 ## Toggles cast_shadow on all non-excluded MeshInstance3D descendants of `node`
@@ -274,7 +290,7 @@ static func sync_passengers(
 	build_batch: bool,
 ) -> void:
 	var floor_y := grid.origin.y if grid != null else 0.0
-	var entries: Array[Dictionary] = []
+	var count := 0
 	for id in nodes:
 		var node: Node3D = nodes[id]
 		var pos: Vector3 = node.position if build_batch else (cur.get(id, node.position) as Vector3)
@@ -287,9 +303,9 @@ static func sync_passengers(
 			and not bool(node.get_meta(&"seated", false))
 			and pos.y <= floor_y + ELEVATED_CUTOFF_M
 		):
-			entries.append(circle_entry(Vector3(pos.x, floor_y + CONTACT_Y, pos.z), CHAR_DIAMETER))
-		_sync_passenger_bags(
-			id, pos, indoor, grid, floor_y, props, checked_bags, entries, build_batch
+			count = _push_circle(count, Vector3(pos.x, floor_y + CONTACT_Y, pos.z), CHAR_DIAMETER)
+		count = _sync_passenger_bags(
+			id, pos, indoor, grid, floor_y, props, checked_bags, build_batch, count
 		)
 	if ghosts != null:
 		for ghost in ghosts.get_children():
@@ -298,7 +314,47 @@ static func sync_passengers(
 				var g_in := grid != null and grid.is_indoor(grid.world_to_cell(gnode.position))
 				set_indoor_shadow(gnode, g_in)
 	if build_batch:
-		apply_batch(batch, entries)
+		_apply_circle_batch(batch, count)
+
+
+static func _push_circle(count: int, pos: Vector3, diameter: float) -> int:
+	if count < _circle_pos.size():
+		_circle_pos[count] = pos
+		_circle_diam[count] = diameter
+	else:
+		_circle_pos.append(pos)
+		_circle_diam.append(diameter)
+	return count + 1
+
+
+static func _apply_circle_batch(mmi: MultiMeshInstance3D, count: int) -> void:
+	_last_circle_count = count
+	if mmi == null or mmi.multimesh == null:
+		return
+	var mm := mmi.multimesh
+	if count == 0:
+		mm.visible_instance_count = 0
+		mmi.visible = false
+		return
+	if mm.instance_count < count:
+		mm.instance_count = maxi(count * 2, 16)
+	for i in count:
+		var diam := _circle_diam[i]
+		var basis: Basis
+		var custom: Color
+		if diam == CHAR_DIAMETER:
+			basis = _char_basis
+			custom = _char_custom
+		elif diam == BAG_DIAMETER:
+			basis = _bag_basis
+			custom = _bag_custom
+		else:
+			basis = Basis.from_scale(Vector3(diam, 1.0, diam))
+			custom = Color(diam, diam, diam * 0.5, 1.0)
+		mm.set_instance_transform(i, Transform3D(basis, _circle_pos[i]))
+		mm.set_instance_custom_data(i, custom)
+	mm.visible_instance_count = count
+	mmi.visible = true
 
 
 static func _sync_passenger_bags(
@@ -309,9 +365,9 @@ static func _sync_passenger_bags(
 	floor_y: float,
 	props: CarryOnProps,
 	checked_bags: CheckedSuitcaseViews,
-	entries: Array[Dictionary],
 	build_batch: bool,
-) -> void:
+	count: int,
+) -> int:
 	var bag_node := checked_bags.node_for(id) if checked_bags != null else null
 	if bag_node != null:
 		var is_roller := bool(bag_node.get_meta(&"is_roller", false))
@@ -328,12 +384,14 @@ static func _sync_passenger_bags(
 			and bag_node.visible
 			and is_roller
 			and bpos != Vector3.ZERO
-			and bpos.y <= floor_y + 0.15
+			and bpos.y <= floor_y + FLOOR_BAG_CUTOFF_M
 		):
-			entries.append(circle_entry(Vector3(bpos.x, floor_y + CONTACT_Y, bpos.z), BAG_DIAMETER))
-	var held: Dictionary = props._held.get(id, {}) if props != null else {}
+			count = _push_circle(count, Vector3(bpos.x, floor_y + CONTACT_Y, bpos.z), BAG_DIAMETER)
+	if props == null or not props._held.has(id):
+		return count
+	var held: Dictionary = props._held[id]
 	if held.is_empty():
-		return
+		return count
 	var tray := held.get("tray") as Node3D
 	if tray != null:
 		var tpos := tray.position if build_batch else pax_pos
@@ -343,8 +401,10 @@ static func _sync_passenger_bags(
 			else (grid != null and grid.is_indoor(grid.world_to_cell(tpos)))
 		)
 		set_indoor_shadow(tray, tray_in)
-	var bags: Array = held.get("bags", [])
-	var homes: Array = held.get("homes", [])
+	if not held.has("bags"):
+		return count
+	var bags: Array = held["bags"]
+	var homes: Array = held["homes"] if held.has("homes") else []
 	for i in bags.size():
 		var bag_rec := bags[i] as Dictionary
 		var bnode := bag_rec.get("node") as Node3D
@@ -371,9 +431,10 @@ static func _sync_passenger_bags(
 			and bnode.visible
 			and (is_floor or is_pull)
 			and cpos != Vector3.ZERO
-			and cpos.y <= floor_y + 0.18
+			and cpos.y <= floor_y + FLOOR_BAG_CUTOFF_M
 		):
-			entries.append(circle_entry(Vector3(cpos.x, floor_y + CONTACT_Y, cpos.z), BAG_DIAMETER))
+			count = _push_circle(count, Vector3(cpos.x, floor_y + CONTACT_Y, cpos.z), BAG_DIAMETER)
+	return count
 
 
 static func _relative_transform(node: Node3D, root: Node3D) -> Transform3D:

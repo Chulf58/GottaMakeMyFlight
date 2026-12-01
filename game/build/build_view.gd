@@ -376,6 +376,8 @@ static func _sync_arch_badge(arch_node: Node3D, fast_track: bool) -> void:
 			label.rotation.y = PI
 		badge.add_child(label)
 	arch_node.add_child(badge)
+	if ContactShadow.is_node_indoor(arch_node):
+		ContactShadow.set_indoor_shadow(arch_node, true, true)
 
 
 ## Edges (WallCutaway.wall_edges form) drawn as stubs right now.
@@ -474,12 +476,7 @@ func _sync_all_arch_badges() -> void:
 		return
 	var lanes := _grid.recognised_lanes()
 	for arch_id: int in _arch_nodes:
-		var arch_node: Node3D = _arch_nodes[arch_id]
-		var had_badge := arch_node.get_node_or_null("FastTrackBadge") != null
-		_sync_arch_badge(arch_node, lanes.is_fast_track(arch_id))
-		var has_badge := arch_node.get_node_or_null("FastTrackBadge") != null
-		if has_badge and not had_badge and ContactShadow.is_node_indoor(arch_node):
-			ContactShadow.set_indoor_shadow(arch_node, true, true)
+		_sync_arch_badge(_arch_nodes[arch_id], lanes.is_fast_track(arch_id))
 
 
 func _draw_floors() -> void:
@@ -589,7 +586,7 @@ func _sync_objects(enc_dirty: bool) -> Array[bool]:
 			var existing_id := StringName(existing_rec["def"])
 			if not BuildCatalog.is_any_door(existing_id):
 				var edef := BuildCatalog.get_def(existing_id)
-				ContactShadow.set_indoor_shadow(node, _is_record_indoor(existing_rec, edef))
+				ContactShadow.set_indoor_shadow(node, _is_record_indoor(existing_rec, edef), true)
 	for object_id in live:
 		if _object_nodes.has(object_id):
 			continue
