@@ -8,9 +8,11 @@ extends GdUnitTestSuite
 func test_deboarding_phase_lengths_and_at_stand_shortening() -> void:
 	assert_int(FlightSim.PHASE_TICKS[FlightSim.State.AT_STAND]).is_equal(20)
 	assert_int(FlightSim.PHASE_TICKS[FlightSim.State.DEBOARDING]).is_equal(100)
-	assert_int(FlightSim.MEDIUM_DEBOARDING_TICKS).is_equal(240)
-	assert_int(FlightSim.LARGE_DEBOARDING_TICKS).is_equal(400)
+	assert_int(FlightSim.MEDIUM_DEBOARDING_TICKS).is_equal(420)
+	assert_int(FlightSim.LARGE_DEBOARDING_TICKS).is_equal(660)
 	assert_int(FlightSim.CHARTER_DEBOARDING_TICKS).is_equal(60)
+	assert_int(FlightSim.CHARTER_MEDIUM_DEBOARDING_TICKS).is_equal(240)
+	assert_int(FlightSim.CHARTER_LARGE_DEBOARDING_TICKS).is_equal(400)
 	assert_int(FlightSim.PHASE_TICKS[FlightSim.State.BOARDING]).is_equal(1200)
 	assert_int(FlightSim.LARGE_BOARDING_TICKS).is_equal(1800)
 	assert_int(FlightSim.CHARTER_BOARDING_TICKS).is_equal(380)
@@ -35,9 +37,9 @@ func test_pushback_departure_stays_anchored_for_every_contract_class() -> void:
 		assert_int(starts[FlightSim.State.PUSHBACK]).is_equal(expected_pushback)
 		var expected_deboard := 100
 		if size == PlaneClasses.MEDIUM:
-			expected_deboard = 240
+			expected_deboard = 420
 		elif size == PlaneClasses.LARGE:
-			expected_deboard = 400
+			expected_deboard = 660
 		var expected_board := 1800 if size == PlaneClasses.LARGE else 1200
 		assert_int(starts[FlightSim.State.BOARDING] - starts[FlightSim.State.DEBOARDING]).is_equal(
 			expected_deboard
@@ -47,21 +49,52 @@ func test_pushback_departure_stays_anchored_for_every_contract_class() -> void:
 			. is_equal(expected_board)
 		)
 
-	var charter := TestFlightContracts.terms("CH", minute)
-	charter["plane_size"] = PlaneClasses.SMALL
-	charter["booked_passengers"] = 8
-	charter["first_day"] = 0
-	charter[FlightContract.TAXI_KEY] = TaxiTimes.BASE
-	charter[FlightContract.ONE_OFF_DAY_KEY] = 0
-	var c_starts := FlightTimetable.starts_for(charter, 0, 0)
-	assert_int(c_starts[FlightSim.State.PUSHBACK]).is_equal(expected_pushback)
-	assert_int(c_starts[FlightSim.State.BOARDING] - c_starts[FlightSim.State.DEBOARDING]).is_equal(
-		60
-	)
-	(
-		assert_int(c_starts[FlightSim.State.DOORS_CLOSED] - c_starts[FlightSim.State.BOARDING])
-		. is_equal(380)
-	)
+	var charter_deboards := {
+		PlaneClasses.SMALL: 60,
+		PlaneClasses.MEDIUM: 240,
+		PlaneClasses.LARGE: 400,
+	}
+	for size: String in sizes:
+		var charter := TestFlightContracts.terms("CH_%s" % size, minute)
+		charter["plane_size"] = size
+		charter["booked_passengers"] = PlaneClasses.passenger_range(size)[1]
+		charter["first_day"] = 0
+		charter[FlightContract.TAXI_KEY] = TaxiTimes.BASE
+		charter[FlightContract.ONE_OFF_DAY_KEY] = 0
+		var c_starts := FlightTimetable.starts_for(charter, 0, 0)
+		assert_int(c_starts[FlightSim.State.PUSHBACK]).is_equal(expected_pushback)
+		(
+			assert_int(c_starts[FlightSim.State.BOARDING] - c_starts[FlightSim.State.DEBOARDING])
+			. is_equal(charter_deboards[size])
+		)
+		(
+			assert_int(c_starts[FlightSim.State.DOORS_CLOSED] - c_starts[FlightSim.State.BOARDING])
+			. is_equal(380)
+		)
+
+
+func test_issue_lead_covers_every_class_and_charter_at_max_taxi_in() -> void:
+	var max_taxi := [TaxiTimes.MAX_IN, TaxiTimes.BASE[1]]
+	for is_charter in [false, true]:
+		for size: String in PlaneClasses.ORDER:
+			var contract := TestFlightContracts.terms("IL_%s" % size, 720)
+			contract["plane_size"] = size
+			contract["booked_passengers"] = PlaneClasses.passenger_range(size)[1]
+			contract["first_day"] = 0
+			contract[FlightContract.TAXI_KEY] = max_taxi
+			if is_charter:
+				contract[FlightContract.ONE_OFF_DAY_KEY] = 0
+			var expected_lead := (
+				FlightTimetable.ISSUE_LEAD_TICKS
+				+ FlightTimetable.departure_offset(
+					TaxiTimes.BASE,
+					FlightTimetable.boarding_ticks_of(contract),
+					FlightTimetable.deboarding_ticks_of(contract)
+				)
+			)
+			assert_int(FlightTimetable.issue_lead(contract)).is_equal(expected_lead)
+			var starts := FlightTimetable.starts_for(contract, 0, 0)
+			assert_int(FlightTimetable.issue_tick(contract, 0, 0)).is_less_equal(starts[0])
 
 
 func test_arriving_passengers_are_deterministic_and_starter_shows_six_to_ten() -> void:

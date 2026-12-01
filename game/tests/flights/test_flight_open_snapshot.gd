@@ -52,8 +52,8 @@ func _saved(world: Array) -> Dictionary:
 	return JSON.parse_string(text)
 
 
-func test_version_is_16_with_the_opening_tick_start_days_and_ended() -> void:
-	assert_int(FlightSim.SAVE_VERSION).is_equal(16)
+func test_version_is_17_with_the_opening_tick_start_days_and_ended() -> void:
+	assert_int(FlightSim.SAVE_VERSION).is_equal(17)
 	var data: Dictionary = _saved(_opened_world(OPENED + 100))["flights"]
 	assert_int(int(data["save_version"])).is_equal(FlightSim.SAVE_VERSION)
 	assert_int(int(data["opened_tick"])).is_equal(OPENED)
@@ -96,8 +96,7 @@ func test_an_open_save_with_skipped_days_round_trips_and_plays_out_the_same() ->
 	_log.clear()
 	_run(source[0], end)
 	assert_array(after_load).is_equal(_log)
-	var am_first := GameCalendar.tick_at(0, 520, 0) - FlightTimetable.departure_offset()
-	var issued := 4 * 28800 + am_first - FlightTimetable.ISSUE_LEAD_TICKS
+	var issued := FlightTimetable.issue_tick(source[1].contract_of("AM"), 4, 0)
 	assert_bool(_log.has("%d add AM-d4" % issued)).is_true()
 	assert_str(JSON.stringify(loaded[1].to_snapshot())).is_equal(
 		JSON.stringify(source[1].to_snapshot())

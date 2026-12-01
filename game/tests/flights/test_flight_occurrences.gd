@@ -40,7 +40,7 @@ func test_the_last_departure_of_the_day_runs_under_its_departure_day() -> void:
 		18000
 		- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
 	)
-	var issued := 18000 - FlightTimetable.issue_lead()
+	var issued := 18000 - FlightTimetable.issue_lead(TestFlightContracts.terms("LAST", 1260))
 	var ended := (
 		first
 		+ FlightTimetable.reserved_ticks(
@@ -106,7 +106,7 @@ func test_only_issued_canonical_ids_are_answered() -> void:
 ## time order, and the save does not grow.
 func test_several_days_run_without_growing_state() -> void:
 	_sim.accept_contract(TestFlightContracts.terms("AM", 515))
-	_sim.accept_contract(TestFlightContracts.terms("PM", 895))
+	_sim.accept_contract(TestFlightContracts.terms("PM", 915))
 	_run_to(GameCalendar.TICKS_PER_DAY)
 	var day_one_size := JSON.stringify(_sim.to_snapshot()).length()
 	_run_to(4 * GameCalendar.TICKS_PER_DAY)

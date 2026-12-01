@@ -20,7 +20,7 @@ var _pm_first := (
 )
 var _pm_issue := (
 	GameCalendar.tick_at(0, 860, 0)
-	- FlightTimetable.departure_offset()
+	- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
 	- FlightTimetable.ISSUE_LEAD_TICKS
 )
 
@@ -84,7 +84,7 @@ func test_an_offer_accepted_while_closed_starts_at_its_first_slot_that_leaves_th
 	var issue := (
 		GameCalendar.TICKS_PER_DAY
 		+ GameCalendar.tick_at(0, 515, 0)
-		- FlightTimetable.departure_offset()
+		- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
 		- FlightTimetable.ISSUE_LEAD_TICKS
 	)
 	_run_to(issue - 1)
@@ -141,7 +141,7 @@ func test_skipped_days_leave_no_departed_flights_in_history() -> void:
 ## occurrence is the first whose preparation window is ahead, issued at once.
 func test_an_offer_accepted_after_opening_starts_as_before() -> void:
 	_sim.open_airport()
-	_run_to(50)
+	_run_to(25)
 	assert_bool(_sim.accept_contract(TestFlightContracts.terms("AM", 515))).is_true()
 	assert_array(_added).is_equal(["AM-d0"])
 	assert_int(_sim.state_start("AM-d0", FlightSim.State.SCHEDULED)).is_equal(_am_first)
@@ -194,20 +194,20 @@ func test_a_gate_full_all_day_never_opens_without_a_starter() -> void:
 	)
 	@warning_ignore("integer_division")
 	var held := medium_reserved / GameCalendar.TICKS_PER_MINUTE
-	assert_int(held).is_equal(206)
+	assert_int(held).is_equal(215)
 	var first := FlightContract.FIRST_DEPARTURE_MINUTE
 	var last := FlightContract.LAST_DEPARTURE_MINUTE
-	@warning_ignore("integer_division")
-	var count := (last - first) / held + 1
-	assert_int(count).is_equal(5)
-	# The next slot would depart after 21:00, in the quiet night.
-	assert_int(first + count * held).is_greater(last)
+	# Space 4 medium contracts with 60-min gaps (< 131-min small starter hold)
+	# across 07:00..20:45 so no starter slot fits anywhere in the day.
+	var step := held + 60
+	var count := 4
+	assert_int(first + (count - 1) * step).is_less_equal(last)
 	for offers: int in [count, count - 1]:
 		var sim: FlightSim = auto_free(FlightSim.new())
 		var ids: Array[String] = []
 		for i in offers:
 			ids.append("S%d" % i)
-			var minute := first + held * i
+			var minute := first + step * i
 			assert_bool(sim.accept_contract(TestFlightContracts.terms(ids[i], minute))).is_true()
 		var gate: AirportGate = auto_free(AirportGate.new())
 		gate.flights = sim

@@ -8,7 +8,7 @@ extends RefCounted
 ## and walks them out the nearest entrance to the road.
 
 const DEBOARD_FINISH_MARGIN_TICKS := 10
-const DEBOARD_HOLD_CAP_TICKS := 90
+const DEBOARD_HOLD_CAP_TICKS := 240
 const ARRIVAL_NO_ROUTE_TIMEOUT_TICKS := 1200
 const ARRIVAL_MAX_LIFETIME_TICKS := 6000
 const PARK_PICKUP_SHARE := 30

@@ -143,7 +143,7 @@ func test_a_clash_at_a_gate_counts_each_contract_s_own_gate_hold() -> void:
 ## longer hold makes, and the same two fit gate C.
 func test_the_sim_refuses_a_clash_that_only_the_long_pair_makes() -> void:
 	# With today's pair A's hold after departure and B's before it fit the gap.
-	var second_min := 810
+	var second_min := 820
 	var gap := (second_min - TEN) * GameCalendar.TICKS_PER_MINUTE
 	var reach := (
 		FlightSim.PHASE_TICKS[FlightSim.State.DOORS_CLOSED]
