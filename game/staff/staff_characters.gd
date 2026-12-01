@@ -342,33 +342,6 @@ func post_yaw(station: int, slot: StaffMember.Slot = StaffMember.Slot.PRIMARY) -
 	return atan2(front.x, front.y)
 
 
-func _on_duty_yaw(m: StaffMember, member_pos: Vector3) -> float:
-	if (
-		m.role == StaffMember.Role.SECURITY
-		and staff.sim != null
-		and staff.sim.layout.security_lanes.lane(m.station).is_empty()
-	):
-		var rec := staff.sim.security.record_of(m.station)
-		var admitted: Array = rec.get("admitted", [])
-		if not admitted.is_empty():
-			var pax := staff.sim.get_passenger(int(admitted[0]))
-			if (
-				pax != null
-				and (
-					pax.security_phase == SecurityRuntime.Phase.BODY_CHECK
-					or pax.security_phase == SecurityRuntime.Phase.REPACK
-				)
-			):
-				var pax_pos := (
-					staff.sim.world_position(pax) + SecurityLooks.target_offset(staff.sim, pax)
-				)
-				var dx := pax_pos.x - member_pos.x
-				var dz := pax_pos.z - member_pos.z
-				if dx * dx + dz * dz > 0.0001:
-					return atan2(dx, dz)
-	return post_yaw(m.station, m.slot)
-
-
 func _is_basic_scanner_duty(m: StaffMember) -> bool:
 	if m.state != StaffMember.State.ON_DUTY or m.role != StaffMember.Role.SECURITY:
 		return false
@@ -425,7 +398,8 @@ func _step_basic_scanner_post(m: StaffMember, snap: bool, fresh: bool) -> Dictio
 		if passing != null:
 			watch_pax = passing
 			var prev_sign := int(prev_st.get("side_sign", 0))
-			var side_info := _choose_scanner_sidestep(grid, m, spot, facing, prev_sign)
+			var exit_step := _scanner_passing_step(passing, spot)
+			var side_info := _choose_scanner_sidestep(grid, m, spot, facing, prev_sign, exit_step)
 			var side_step: Vector2i = side_info["step"]
 			target_off = Vector3(side_step.x, 0.0, side_step.y) * float(side_info["dist"])
 			chosen_sign = int(side_info["sign"])
@@ -465,7 +439,13 @@ func _step_basic_scanner_post(m: StaffMember, snap: bool, fresh: bool) -> Dictio
 		"yaw": cur_yaw,
 		"side_sign": chosen_sign,
 	}
-	return {"pos": cur_pos, "yaw": cur_yaw, "moving": step_len > 0.002, "step_len": step_len}
+	return {
+		"pos": cur_pos,
+		"yaw": cur_yaw,
+		"offset": cur_off,
+		"moving": step_len > 0.002,
+		"step_len": step_len,
+	}
 
 
 func _passing_scanner_passenger(
@@ -483,6 +463,10 @@ func _passing_scanner_passenger(
 		var scan_cell := grid.world_to_cell(scan_pos)
 		if scan_cell == beside or scan_cell == spot or scan_exit_pax.security_work <= 12:
 			return scan_exit_pax
+	var hold_vec := grid.cell_to_world(beside) - base_pos
+	hold_vec.y = 0.0
+	var hold_dist := hold_vec.length()
+	var hold_dir := hold_vec / hold_dist if hold_dist > 0.001 else Vector3.ZERO
 	for pid in staff.sim.passenger_ids():
 		var p := staff.sim.get_passenger(pid)
 		if p == null or not p.cleared or p.is_done():
@@ -492,18 +476,54 @@ func _passing_scanner_passenger(
 		if p.at == spot or p.at == beside or p_cell == spot or p_cell == beside:
 			return p
 		if not p.path.is_empty() and p.path[0] == spot:
-			var rel := p_world - base_pos
+			var drawn_world := p_world
+			if hold_dir != Vector3.ZERO and (p.body_resolved or p.bag_resolved):
+				var elapsed := maxi(staff.sim.tick - p.stage_tick, 0)
+				var lag_m := maxf(0.0, hold_dist - float(elapsed) * (PassengerSim.WALK_MM / 1000.0))
+				if lag_m > 0.0:
+					drawn_world += hold_dir * lag_m
+					var drawn_cell := grid.world_to_cell(drawn_world)
+					if (
+						drawn_cell == beside
+						or drawn_cell == spot
+						or (drawn_world - base_pos).dot(hold_dir) > 0.0
+					):
+						return p
+			var rel := drawn_world - base_pos
 			rel.y = 0.0
 			if rel.length() < SCANNER_PASS_CLEAR_M:
 				return p
 	return null
 
 
+static func _scanner_passing_step(passing: Passenger, spot: Vector2i) -> Vector2i:
+	if passing == null or passing.path.size() < 2:
+		return Vector2i.ZERO
+	if passing.path[0] == spot:
+		return passing.path[1] - spot
+	var idx := passing.path.find(spot)
+	if idx >= 0 and idx + 1 < passing.path.size():
+		return passing.path[idx + 1] - spot
+	return Vector2i.ZERO
+
+
 func _choose_scanner_sidestep(
-	grid: BuildGrid, m: StaffMember, spot: Vector2i, facing: int, prev_sign: int
+	grid: BuildGrid,
+	m: StaffMember,
+	spot: Vector2i,
+	facing: int,
+	prev_sign: int,
+	exit_step := Vector2i.ZERO,
 ) -> Dictionary:
 	var best := {}
 	var order := [1, -1] if prev_sign != -1 else [-1, 1]
+	if exit_step != Vector2i.ZERO:
+		var pos_step := BuildObjectDef.rotate_offset(Vector2i(1, 0), facing)
+		var lateral := pos_step.x * exit_step.x + pos_step.y * exit_step.y
+		if lateral > 0:
+			order = [-1, 1]
+		elif lateral < 0:
+			order = [1, -1]
 	for sign_val in order:
 		var step := BuildObjectDef.rotate_offset(Vector2i(sign_val, 0), facing)
 		var edge := BuildGrid.SIDE_STEP.find(step)
@@ -743,10 +763,18 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 			_poses.erase(id)
 			StaffHandProps.hide_all(node)
 			StaffChatBubbles.hide(node)
+		var scanner_moving := bool(scanner_pose.get("moving", false))
+		var scanner_sidestepped := (
+			(scanner_pose.get("offset", Vector3.ZERO) as Vector3).length_squared() > 0.0001
+		)
 		var inside := StaffArchTuck.in_arch_passage(staff.sim.grid, m)
 		StaffArchTuck.update(_tucks.get_or_add(id, {}), inside, tick_now)
 		var look_yaw := float(_cur_yaw.get(id, node.rotation.y))
-		var eval := StaffStationPose.evaluate(m, staff, now, pose_ctx, look_yaw)
+		var eval := (
+			[StaffStationPose.Mode.NONE, Vector3.ZERO, false, StaffStationPose.SubMode.NONE]
+			if scanner_moving or scanner_sidestepped
+			else StaffStationPose.evaluate(m, staff, now, pose_ctx, look_yaw)
+		)
 		_update_rush_state(id, m, eval, pose_ctx, tick_now, snap)
 		var cleaner_busy := (
 			m.role == StaffMember.Role.CLEANER
@@ -758,7 +786,7 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 			and not m.is_moving()
 			and not cleaner_busy
 			and not inside
-			and not bool(scanner_pose.get("moving", false))
+			and not scanner_moving
 		)
 		var extra := {
 			"tick_now": tick_now,
@@ -769,7 +797,21 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 			"can_fidget": can_fidget,
 			"has_served": bool(_served_once.get(id, false)),
 		}
-		var reacted := StaffReactionPoses.evaluate_member(m, now, pose_ctx, eval, extra)
+		if scanner_moving:
+			_poses.erase(id)
+		var reacted := (
+			[
+				StaffStationPose.Mode.NONE,
+				Vector3.ZERO,
+				false,
+				StaffStationPose.SubMode.NONE,
+				false,
+				StaffStationPose.Mode.IDLE_FIDGET,
+				StaffStationPose.SubMode.NONE,
+			]
+			if scanner_moving
+			else StaffReactionPoses.evaluate_member(m, now, pose_ctx, eval, extra)
+		)
 		var look := StaffStationPose.compute_look_deg(now, look_yaw, reacted[1], reacted[2])
 		var pose_rec: Dictionary = _poses.get_or_add(id, {})
 		(
@@ -1142,7 +1184,7 @@ func _pose(node: Node3D, m: StaffMember, moved: Vector3) -> void:
 		elif moved.length() > 0.001:
 			node.rotation.y = atan2(moved.x, moved.z)
 	elif m.state == StaffMember.State.ON_DUTY:
-		node.rotation.y = _on_duty_yaw(m, _cur.get(m.id, Vector3.ZERO) as Vector3)
+		node.rotation.y = post_yaw(m.station, m.slot)
 	elif m.is_moving():
 		clip = "walk"
 		base = (PassengerSim.WALK_MM * SimClock.TICK_RATE / 1000.0) / CLIP_WALK_MPS[m.role]

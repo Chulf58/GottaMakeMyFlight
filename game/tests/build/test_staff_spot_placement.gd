@@ -33,7 +33,7 @@ func _expect_spot_refusal(result: BuildResult, blocker := -1) -> void:
 		assert_int(result.blocking_object_id).is_equal(blocker)
 
 
-func test_the_spot_is_behind_the_desk_and_beside_the_scanner_at_every_facing() -> void:
+func test_the_spot_is_behind_the_desk_and_at_the_scanner_exit_at_every_facing() -> void:
 	for facing in 4:
 		var desk := StaffSpots.cell_of(DESK, Vector2i(5, 5), facing)
 		var scanner := StaffSpots.cell_of(SCANNER, Vector2i(5, 5), facing)

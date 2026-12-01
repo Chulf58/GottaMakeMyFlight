@@ -667,6 +667,19 @@ static func in_basic_scan(sim: PassengerSim, p: Passenger) -> bool:
 	return sim.layout.passages.get(p.station, []).size() >= 3
 
 
+static func _in_basic_booth_hold(sim: PassengerSim, p: Passenger) -> bool:
+	if p.stage != Passenger.Stage.SECURITY:
+		return false
+	if (
+		p.security_phase != SecurityRuntime.Phase.SCAN
+		and p.security_phase != SecurityRuntime.Phase.BODY_CHECK
+	):
+		return false
+	if not lane_of(sim, p).is_empty():
+		return false
+	return sim.layout.passages.get(p.station, []).size() >= 3
+
+
 ## Holds a basic-scanner passenger inside the booth centre while Phase.SCAN work
 ## remains, then walks smoothly to the exit cell (or to the airside booth half
 ## passage[2] when BODY_CHECK / REPACK follows, holding there face-to-face with
@@ -724,7 +737,7 @@ static func _basic_scan_offset(sim: PassengerSim, p: Passenger) -> Vector3:
 static func in_booth_passage(sim: PassengerSim, p: Passenger) -> bool:
 	if in_booth(sim.grid, p.at):
 		return true
-	if in_basic_scan(sim, p):
+	if _in_basic_booth_hold(sim, p):
 		var drawn := sim.world_position(p) + _basic_scan_offset(sim, p)
 		if in_booth(sim.grid, sim.grid.world_to_cell(drawn)):
 			return true

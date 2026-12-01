@@ -455,3 +455,138 @@ func test_scanner_officer_stays_centered_for_checks_and_resets_on_snap() -> void
 	)
 	views.free()
 	sec.world.free_all()
+
+
+func test_scanner_officer_suppresses_station_and_wave_poses_while_stepping() -> void:
+	var sec := SecurityTestWorld.make(false, 21)
+	sec.world.auto_staff = false
+	var officer_id := StaffTestKit.seat(sec.world.staff, sec.station, StaffMember.Slot.PRIMARY)
+	var views := _make_views(sec.world)
+	views.sync(true)
+	var spot := StaffSpots.spot_of(sec.world.grid, sec.station)
+	var spot_world := sec.world.grid.cell_to_world(spot)
+
+	var p1 := _spawn_scanner_pax(sec.world, sec.station, 0, false, false)
+	var p2_spawned := false
+	var step_out_walk_ticks := 0
+	var return_walk_ticks := 0
+	var prev_lat := 0.0
+	var saw_max_lat := false
+	for _t in 260:
+		sec.world.step()
+		views.draw()
+		if (
+			not p2_spawned
+			and p1.stage == Passenger.Stage.SECURITY
+			and p1.security_phase == SecurityRuntime.Phase.SCAN
+		):
+			p2_spawned = true
+			var p2 := _spawn_scanner_pax(sec.world, sec.station, 0, false, false)
+			p2.at = sec.world.grid.interaction_cell(sec.station) + Vector2i(0, 3)
+			p2.clear_path()
+		var lat := absf(views.tick_position(officer_id, true).x - spot_world.x)
+		if lat > 0.55:
+			saw_max_lat = true
+		var clip := _clip(views.node_for(officer_id))
+		if clip == "walk":
+			assert_int(views.station_pose_mode(officer_id)).is_equal(StaffStationPose.Mode.NONE)
+			assert_float(views.station_pose_weight(officer_id)).is_equal(0.0)
+			if not saw_max_lat and lat > prev_lat:
+				step_out_walk_ticks += 1
+			elif saw_max_lat and lat < prev_lat:
+				return_walk_ticks += 1
+		prev_lat = lat
+		if saw_max_lat and return_walk_ticks > 0 and lat < 0.001:
+			break
+
+	assert_int(step_out_walk_ticks).is_greater(2)
+	assert_int(return_walk_ticks).is_greater(2)
+	# Once returned and idle, station/wave pose resumes normally.
+	var resumed := false
+	for _t in 20:
+		sec.world.step()
+		views.draw()
+		if (
+			views.station_pose_mode(officer_id)
+			in [
+				StaffStationPose.Mode.REACTION_WAVE,
+				StaffStationPose.Mode.SECURITY_SCAN,
+			]
+		):
+			resumed = true
+			break
+	assert_bool(resumed).is_true()
+	views.free()
+	sec.world.free_all()
+
+
+func test_scanner_officer_steps_opposite_lateral_passenger_exit() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(12, 14))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(5, 13), 2)
+	PassengerTestWorld.place(grid, &"exit_door", Vector2i(11, 4), 1)
+	var scanner := PassengerTestWorld.place(grid, &"security_scanner", Vector2i(5, 5), 0)
+	var spot := StaffSpots.spot_of(grid, scanner)
+	assert_bool(grid.apply(BuildEdit.place_wall(spot, BuildGrid.Side.NORTH)).ok).is_true()
+	var world := PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(3000, 6000), 23)
+	world.auto_staff = false
+	var officer_id := StaffTestKit.seat(world.staff, scanner, StaffMember.Slot.PRIMARY)
+	var views := _make_views(world)
+	views.sync(true)
+	var spot_world := grid.cell_to_world(spot)
+
+	var p := _spawn_scanner_pax(world, scanner, 0, false, true)
+	var saw_lateral_exit := false
+	var cleared_min_dx := INF
+	var cleared_max_dx := -INF
+	for _t in 240:
+		world.step()
+		views.draw()
+		if p.cleared and p.path.size() >= 2 and p.path[0] == spot:
+			if p.path[1] == spot + Vector2i(1, 0):
+				saw_lateral_exit = true
+			var dx := views.tick_position(officer_id, true).x - spot_world.x
+			cleared_min_dx = minf(cleared_min_dx, dx)
+			cleared_max_dx = maxf(cleared_max_dx, dx)
+		if p.cleared and p.at.x >= 8:
+			break
+
+	assert_bool(saw_lateral_exit).is_true()
+	assert_float(cleared_min_dx).is_less(-0.55)
+	assert_float(cleared_max_dx).is_less(0.001)
+	views.free()
+	world.free_all()
+
+
+func test_scanner_officer_waits_for_late_post_check_passenger_before_returning() -> void:
+	var sec := SecurityTestWorld.make(false, 25)
+	sec.world.auto_staff = false
+	var officer_id := StaffTestKit.seat(sec.world.staff, sec.station, StaffMember.Slot.PRIMARY)
+	var views := _make_views(sec.world)
+	views.sync(true)
+	var spot_world := sec.world.grid.cell_to_world(StaffSpots.spot_of(sec.world.grid, sec.station))
+
+	var p := _spawn_scanner_pax(sec.world, sec.station, 1, false, true)
+	p.late = true
+	var ticks_since_clear := -1
+	var lat_at_6 := 0.0
+	for _t in 300:
+		p.late = true
+		sec.world.step()
+		views.draw()
+		if sec.cleared.has(p.id):
+			if ticks_since_clear < 0:
+				ticks_since_clear = 0
+			else:
+				ticks_since_clear += 1
+			if ticks_since_clear == 6:
+				lat_at_6 = absf(views.tick_position(officer_id, true).x - spot_world.x)
+				break
+
+	assert_int(ticks_since_clear).is_equal(6)
+	assert_float(lat_at_6).is_greater(0.45)
+	for _t in 30:
+		sec.world.step()
+		views.draw()
+	assert_float(views.node_for(officer_id).position.distance_to(spot_world)).is_less(0.001)
+	views.free()
+	sec.world.free_all()

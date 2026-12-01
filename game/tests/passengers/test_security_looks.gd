@@ -291,6 +291,35 @@ func test_the_basic_scanner_carries_the_bags_and_repacks_in_place() -> void:
 	assert_float(bag_z).is_greater(officer_z + 0.3)
 
 
+func test_in_booth_passage_stays_true_during_basic_scanner_body_check() -> void:
+	var w := _make(false)
+	var views := _views[-1]
+	var props := views.carry_on_props()
+	var sim := w.world.sim
+	var ids := w.send_all([[2, false, true]])
+	var p := w.world.passenger(ids[0])
+	var passage: Array = sim.layout.passages[w.station]
+	var body_ticks := 0
+	for _i in 1500:
+		w.world.step()
+		views.draw()
+		if (
+			p.stage == Passenger.Stage.SECURITY
+			and p.security_phase == SecurityRuntime.Phase.BODY_CHECK
+		):
+			body_ticks += 1
+			assert_that(p.at).is_equal(passage[3])
+			assert_bool(SecurityLooks.in_booth(sim.grid, p.at)).is_false()
+			assert_bool(SecurityLooks.in_booth_passage(sim, p)).is_true()
+			assert_bool(SecurityLooks.carry_front(sim, p)).is_true()
+			assert_float(props.front_weight_of(p.id)).is_greater(0.99)
+			assert_float(props.tuck_of(p.id)).is_greater(0.99)
+		if w.cleared.has(p.id):
+			break
+	assert_bool(w.cleared.has(p.id)).is_true()
+	assert_int(body_ticks).is_greater(10)
+
+
 ## Every tick, and halfway between ticks, the drawn passengers in the queue
 ## and the lane stay APART_M apart, and a drawn offset never moves faster than
 ## walking. Control: the queue front was held back on some ticks.
