@@ -171,7 +171,7 @@ func test_nearest_bus_gate_pairing_staggered_reuse_and_clash_refusal() -> void:
 	# Occupy regular gate A at 14:00 ([11:47..15:02]) and 18:10 ([15:57..19:12]).
 	assert_bool(_flights.accept_contract(_medium_terms("REG1", 840))).is_true()
 	assert_str(_flights.contract_of("REG1")["gate"]).is_equal("A")
-	assert_bool(_flights.accept_contract(_medium_terms("REG2", 1120))).is_true()
+	assert_bool(_flights.accept_contract(_medium_terms("REG2", 1130))).is_true()
 	assert_str(_flights.contract_of("REG2")["gate"]).is_equal("A")
 
 	# Remove far bus gate so only _bg_near exists first, then verify staggered vs clash.
@@ -190,10 +190,10 @@ func test_nearest_bus_gate_pairing_staggered_reuse_and_clash_refusal() -> void:
 	assert_str(clash_trial["blocker"]).is_equal(FlightSim.BLOCKER_GATE)
 	assert_bool(_flights.accept_contract(_medium_terms("REM3", 900))).is_false()
 
-	# REM2 at 17:45 (195 min after REM1, overlapping REM1 [TAXI_IN..DEPARTED] and REG2 on A
+	# REM2 at 18:00 (210 min after REM1, overlapping REM1 [TAXI_IN..DEPARTED] and REG2 on A
 	# while [TAXI_IN, DOORS_CLOSED + bus_return] bus spans do not overlap) -> R2 reuses _bg_near.
 	var s1 := FlightTimetable.starts_for(c1, 0, 0)
-	assert_bool(_flights.accept_contract(_medium_terms("REM2", 1075))).is_true()
+	assert_bool(_flights.accept_contract(_medium_terms("REM2", 1080))).is_true()
 	var c2 := _flights.contract_of("REM2")
 	var s2 := FlightTimetable.starts_for(c2, 0, 0)
 	assert_str(c2["stand"]).is_equal("R2")
@@ -218,14 +218,14 @@ func test_nearest_bus_gate_pairing_staggered_reuse_and_clash_refusal() -> void:
 
 
 func test_charters_prefer_regular_gates_and_reject_over_40_pax_on_remote() -> void:
-	# Regular gate A free at 15:00 -> 45-pax charter takes regular gate A.
-	var ch_big_reg := _charter_terms("CHBIG1", 900, 45)
+	# Regular gate A free at 15:30 -> 45-pax charter takes regular gate A.
+	var ch_big_reg := _charter_terms("CHBIG1", 930, 45)
 	assert_bool(_flights.accept_contract(ch_big_reg)).is_true()
 	assert_str(_flights.contract_of("CHBIG1")["gate"]).is_equal("A")
 	assert_str(_flights.contract_of("CHBIG1")["stand"]).is_equal("A")
 
-	# Regular gate A free at 18:30 -> <=40-pax charter also prefers regular gate A first.
-	var ch_small_reg := _charter_terms("CHSML1", 1110, 35)
+	# Regular gate A free at 19:00 -> <=40-pax charter also prefers regular gate A first.
+	var ch_small_reg := _charter_terms("CHSML1", 1140, 35)
 	assert_bool(_flights.accept_contract(ch_small_reg)).is_true()
 	assert_str(_flights.contract_of("CHSML1")["gate"]).is_equal("A")
 	assert_str(_flights.contract_of("CHSML1")["stand"]).is_equal("A")
@@ -489,17 +489,17 @@ func test_unissued_charter_blocks_r1_removal_and_finished_day0_allows_later_days
 
 
 func test_small_bus_hold_tail_skips_busy_bus_gate_and_fit_keeps_remote_grounds() -> void:
-	# Occupy Gate A at 15:00 ([12:47..16:02]) so both SMREM (14:30) and CHTAIL (15:42)
+	# Occupy Gate A at 15:00 ([12:27..16:02]) so both SMREM (14:15) and CHTAIL (15:27)
 	# overflow off A onto Remote Stands without REG1S colliding on taxi.
 	assert_bool(_flights.accept_contract(_medium_terms("REG1S", 900))).is_true()
-	assert_bool(_flights.accept_contract(_small_terms("SMREM", 870))).is_true()
+	assert_bool(_flights.accept_contract(_small_terms("SMREM", 855))).is_true()
 	var sm_c := _flights.contract_of("SMREM")
 	assert_str(sm_c["stand"]).is_equal("R1")
 	assert_str(sm_c["gate"]).is_equal(_bg_near)
 
-	# SMALL charter at 942 overlaps only the tail of SMREM's bus_hold_span on _bg_near:
+	# SMALL charter at 927 overlaps only the tail of SMREM's bus_hold_span on _bg_near:
 	# nearest_free_bus_gate must detect the overlap, skip _bg_near, and pair R2 + _bg_far.
-	var ch_tail := _small_terms("CHTAIL", 942, 6)
+	var ch_tail := _small_terms("CHTAIL", 927, 6)
 	ch_tail[FlightContract.ONE_OFF_DAY_KEY] = GameCalendar.day_of(_flights.tick, _flights.epoch)
 	var sm_starts := FlightTimetable.starts_for(sm_c, 0, _flights.epoch)
 	var sm_bus := BusGatePairing.bus_hold_span(sm_starts)

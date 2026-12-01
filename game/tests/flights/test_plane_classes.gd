@@ -162,9 +162,9 @@ func test_a_plane_view_picks_the_model_from_its_flights_airline_and_class() -> v
 		sim.open_airport()
 		var dep_minute := TestFlightContracts.bootstrap_minute()
 		if case[1] == PlaneClasses.MEDIUM:
-			dep_minute += 10
+			dep_minute += 20
 		elif case[1] == PlaneClasses.LARGE:
-			dep_minute += 45
+			dep_minute += 60
 		var terms := _terms("C1", dep_minute, case[1], case[2], case[0])
 		assert_bool(sim.accept_contract(terms)).is_true()
 		var view := _new_view(sim)

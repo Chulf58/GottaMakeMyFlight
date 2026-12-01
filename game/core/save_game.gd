@@ -185,7 +185,10 @@ signal loaded(ok: bool)
 ## LARGE_BOARDING_TICKS = 1800); version 52 saves are refused (no migration).
 ## 54: Non-blocking 1-day/2-day RunwayWorks (immediate start, no held works or
 ## timetable gap wait); version 53 saves are refused (no migration).
-const SAVE_VERSION := 54
+## 55: FlightSim v17 (MEDIUM_DEBOARDING_TICKS = 420, LARGE_DEBOARDING_TICKS = 660,
+## class-scaled charter deboarding 60/240/400, class-aware issue_lead);
+## version 54 saves are refused (no migration).
+const SAVE_VERSION := 55
 ## Parts a version 2 save may lack: "day_ledger" came after the version.
 const OPTIONAL_PARTS := ["day_ledger"]
 const SAVE_DIR := "user://saves"

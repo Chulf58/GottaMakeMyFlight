@@ -108,7 +108,7 @@ func test_the_sky_tracks_join_the_runway_phases() -> void:
 func test_the_view_flies_the_flight_s_class() -> void:
 	var sim := _sim()
 	sim.open_airport()
-	var terms := TestFlightContracts.terms("LG", 545)
+	var terms := TestFlightContracts.terms("LG", 560)
 	terms["plane_size"] = PlaneClasses.LARGE
 	terms["booked_passengers"] = 60
 	assert_bool(sim.accept_contract(terms)).is_true()
@@ -324,14 +324,14 @@ func test_the_layout_flies_inside_the_ruled_band() -> void:
 func test_an_offer_accepted_late_enters_unseen_on_the_straight_in() -> void:
 	var sim := _sim()
 	sim.open_airport()
-	assert_bool(sim.accept_contract(TestFlightContracts.terms("AM", 507))).is_true()
+	assert_bool(sim.accept_contract(TestFlightContracts.terms("AM", 520))).is_true()
 	var view := _view(sim, _clock())
 	var starts := view.starts_of("AM-d0")
 	var scheduled := starts[FlightSim.State.SCHEDULED]
 	var approach := starts[FlightSim.State.APPROACH]
 	assert_int(scheduled).is_equal(
 		(
-			GameCalendar.tick_at(0, 507, 0)
+			GameCalendar.tick_at(0, 520, 0)
 			- FlightTimetable.departure_offset(
 				TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
 			)

@@ -87,8 +87,8 @@ func test_medium_and_large_contracts_keep_full_scheduled_to_departed_hold() -> v
 		var span := FlightTimetable.gate_hold_span(
 			FlightTimetable.starts_for(sim.contract_of("M1"), 0, 0), size
 		)
-		var expected_span := 4120 if size == PlaneClasses.MEDIUM else 4880
-		var clear_gap := 206 if size == PlaneClasses.MEDIUM else 244
+		var expected_span := 4300 if size == PlaneClasses.MEDIUM else 5140
+		var clear_gap := 215 if size == PlaneClasses.MEDIUM else 257
 		assert_int(span[1] - span[0]).is_equal(expected_span)
 		assert_str(sim.accept_problem(_medium_terms("M2", 600 + clear_gap - 1, size))).contains(
 			"clashes with M1"

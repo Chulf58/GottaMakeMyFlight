@@ -82,25 +82,25 @@ func test_the_contract_is_a_read_only_copy_of_the_terms() -> void:
 	assert_array(_sim.contract_ids()).is_equal(["GMF300"])
 
 
-## 08:30 starts its occurrence at tick 120 (08:30 minus 144 minutes is 06:06).
+## 08:40 starts its occurrence at tick 140 (08:40 minus 153 minutes is 06:07).
 func test_acceptance_after_todays_preparation_start_goes_to_tomorrow() -> void:
 	var start := (
-		GameCalendar.tick_at(0, 510, 0)
+		GameCalendar.tick_at(0, 520, 0)
 		- FlightTimetable.departure_offset(TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS)
 	)
-	assert_int(start).is_equal(120)
+	assert_int(start).is_equal(140)
 	for case in [[start - 1, 0], [start, 0], [start + 1, 1]]:
 		var sim := auto_free(FlightSim.new()) as FlightSim
 		sim.open_airport()
 		sim.on_tick(case[0])
-		assert_bool(sim.accept_contract(terms("GMF400", 510))).is_true()
+		assert_bool(sim.accept_contract(terms("GMF400", 520))).is_true()
 		assert_int(sim.contract_of("GMF400")["first_day"]).is_equal(case[1])
 		# Open, so a first_day of 0 is issued at once and a first_day of 1 is not.
 		assert_int(sim.flight_ids().size()).is_equal(1 - case[1])
 	var late := auto_free(FlightSim.new()) as FlightSim
 	late.open_airport()
 	late.on_tick(start + 1)
-	late.accept_contract(terms("GMF400", 510))
+	late.accept_contract(terms("GMF400", 520))
 	assert_array(late.flight_ids()).is_empty()
 	assert_int(late.state_start("GMF400-d1", FlightSim.State.SCHEDULED)).is_equal(-1)
 
@@ -187,7 +187,7 @@ func test_a_contract_clashing_with_the_bootstrap_flight_is_refused() -> void:
 	assert_bool(_sim.accept_contract(clash_terms)).is_false()
 	var small_held := _minutes(FlightTimetable.reserved_ticks())
 	var clash := 6 * 60 + small_held - 1 + _offset_minutes
-	assert_int(clash).is_equal(11 * 60 + 42)
+	assert_int(clash).is_equal(11 * 60 + 51)
 	assert_bool(_sim.accept_contract(terms("GMF800", clash))).is_false()
 	assert_bool(_sim.accept_contract(terms("GMF800", clash + 1))).is_true()
 

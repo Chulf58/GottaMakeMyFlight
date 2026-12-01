@@ -233,3 +233,36 @@ func test_every_card_line_fits_the_card_text_width() -> void:
 			)
 	label.free()
 	assert_float(widest).is_greater(100.0)
+
+
+func test_closed_airport_note_uses_each_plane_class_lead() -> void:
+	_sim.tick = GameCalendar.tick_at(0, NOON, 0)
+	var medium := TestOfferBoard.record("O0N1", 0, 1200)
+	medium["plane_size"] = PlaneClasses.MEDIUM
+	medium["booked_passengers"] = int(OfferBoard.TIER_SIZES[0][PlaneClasses.MEDIUM][0])
+	medium["fee_per_passenger"] = OfferBoard.apply_peak_bonus(
+		int(OfferBoard.fee_range_for(0, PlaneClasses.MEDIUM)[0]), 1200
+	)
+	var large := TestOfferBoard.record("O0N2", 0, 1260)
+	large["airline"] = OfferBoard.TIER_AIRLINES[1][0]
+	large["plane_size"] = PlaneClasses.LARGE
+	large["booked_passengers"] = int(OfferBoard.TIER_SIZES[1][PlaneClasses.LARGE][0])
+	large["fee_per_passenger"] = OfferBoard.apply_peak_bonus(
+		int(OfferBoard.fee_range_for(1, PlaneClasses.LARGE)[0]), 1260
+	)
+	var small := TestOfferBoard.record("O0N3", 0, 1140)
+	_load([medium, large, small])
+	assert_str(_panel.card_text("O0N1")).contains("First flight 4 h 33 min after opening")
+	assert_str(_panel.card_text("O0N2")).contains("First flight 5 h 15 min after opening")
+	assert_str(_panel.card_text("O0N3")).contains("First flight 4 h 17 min after opening")
+	for offer in [medium, large, small]:
+		var lead := OfferPanel.opening_lead_ticks(offer)
+		assert_int(lead).is_equal(FlightTimetable.issue_lead(offer))
+		var slot := GameCalendar.tick_at(0, int(offer["departure_minute"]), 0)
+		for case in [[slot - lead, 0], [slot - lead + 1, 1]]:
+			var sim := auto_free(FlightSim.new()) as FlightSim
+			sim.tick = case[0]
+			var terms := OfferBoard.terms_of(offer)
+			assert_bool(sim.accept_contract(terms)).is_true()
+			sim.open_airport()
+			assert_int(sim.start_days[offer["id"]]).is_equal(case[1])

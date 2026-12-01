@@ -464,8 +464,9 @@ static func has_fitting_slot(
 			"fee_per_passenger": FEE_MIN,
 			FlightContract.TRAITS_KEY: {},
 		}
+		var effective_min := _offer_min_minute(flights, terms, min_minute)
 		for minute: int in slots:
-			if min_minute >= 0 and minute < min_minute:
+			if effective_min >= 0 and minute < effective_min:
 				continue
 			terms["departure_minute"] = minute
 			if flights.free_gates(terms).is_empty():
@@ -1038,6 +1039,12 @@ static func _fit(offers: Array[Dictionary], flights: FlightSim, min_minute := -1
 		if push_minute >= 0:
 			_set_departure_minute(offer, push_minute)
 			used_minutes[push_minute] = true
+		elif (
+			min_minute >= 0
+			and not ordered.is_empty()
+			and int(offer["departure_minute"]) < _offer_min_minute(flights, offer, min_minute)
+		):
+			_set_departure_minute(offer, ordered[0])
 	for index in range(fit_limit, offers.size()):
 		var offer: Dictionary = offers[index]
 		var slots := slots_of(offer[FlightContract.TRAITS_KEY])
@@ -1138,15 +1145,30 @@ static func _first_unused_minute(ordered: Array[int], used_minutes: Dictionary) 
 ## departure and the window its traits allow (FlightContract.window), not its
 ## other terms. The second look at a gate blocker is taken only when a push slot
 ## is asked for.
+static func _offer_min_minute(flights: FlightSim, offer: Dictionary, min_minute: int) -> int:
+	if min_minute < 0:
+		return -1
+	if flights == null:
+		return min_minute
+	var day := int(offer.get("day", GameCalendar.day_of(flights.tick, flights.epoch)))
+	var min_tick := flights.tick + FlightTimetable.issue_lead(offer)
+	var since_day := min_tick - GameCalendar.day_start(day, flights.epoch)
+	var class_min := (
+		0 if since_day <= 0 else -GameCalendar.floor_div(-since_day, GameCalendar.TICKS_PER_MINUTE)
+	)
+	return maxi(min_minute, class_min)
+
+
 static func _slots_where(
 	flights: FlightSim, offer: Dictionary, cache: Dictionary, fitting: bool, min_minute := -1
 ) -> Array[int]:
 	var traits: Dictionary = offer[FlightContract.TRAITS_KEY]
-	var key := _slot_key(offer, min_minute)
+	var effective_min := _offer_min_minute(flights, offer, min_minute)
+	var key := _slot_key(offer, effective_min)
 	if not cache.has(key):
 		var by_minute := {}
 		for minute in slots_of(traits):
-			if min_minute >= 0 and minute < min_minute:
+			if effective_min >= 0 and minute < effective_min:
 				continue
 			by_minute[minute] = FlightFit.assess(flights, _terms_at(offer, minute), [], false)
 		cache[key] = by_minute

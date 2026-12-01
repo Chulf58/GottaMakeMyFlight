@@ -117,7 +117,7 @@ const STATE_COUNT := 12
 ## How long each state lasts in ticks, SCHEDULED to TAKEOFF. DEPARTED is final.
 ## AT_STAND (20) is brief bridge-docking/marshal settle before DEBOARDING (100 for
 ## small regular, MEDIUM_DEBOARDING_TICKS for medium regular, LARGE_DEBOARDING_TICKS
-## for large regular, CHARTER_DEBOARDING_TICKS for charters).
+## for large regular, CHARTER_*_DEBOARDING_TICKS for charters).
 ## BOARDING is 1200 ticks (60 s) for small/medium, LARGE_BOARDING_TICKS (1800) for
 ## large, CHARTER_BOARDING_TICKS (380) for charters: in the reference terminal the
 ## walk from the farthest gate seat out through the exit and along the apron to the
@@ -133,13 +133,15 @@ const STATE_COUNT := 12
 ## earlier phases earlier while keeping departure anchored.
 const PHASE_TICKS: Array[int] = [100, 120, 140, 1000, 20, 100, 1200, 60, 120, 920, 200]
 ## Scaled deboarding phase for medium regular flights (24-48 booked).
-const MEDIUM_DEBOARDING_TICKS := 240
+const MEDIUM_DEBOARDING_TICKS := 420
 ## Scaled deboarding phase for large regular flights (48-120 booked).
-const LARGE_DEBOARDING_TICKS := 400
+const LARGE_DEBOARDING_TICKS := 660
 ## Widened boarding phase for large regular flights (up to 120 passengers).
 const LARGE_BOARDING_TICKS := 1800
-## Compact deboarding length for same-day one-off charters (net +40 ticks vs old AT_STAND).
+## Class-scaled deboarding lengths for same-day one-off charters (small/medium/large).
 const CHARTER_DEBOARDING_TICKS := 60
+const CHARTER_MEDIUM_DEBOARDING_TICKS := 240
+const CHARTER_LARGE_DEBOARDING_TICKS := 400
 ## Compact boarding length for same-day one-off charters (one_off_day >= 0).
 const CHARTER_BOARDING_TICKS := 380
 const DEFAULT_ID := "GMF101"
@@ -198,7 +200,10 @@ const STARTER_TERMS := {
 ## 16: MEDIUM_DEBOARDING_TICKS = 240, LARGE_DEBOARDING_TICKS = 400, and
 ## LARGE_BOARDING_TICKS = 1800 change contract timetable starts. A version 15
 ## save is refused; there is no migration.
-const SAVE_VERSION := 16
+## 17: MEDIUM_DEBOARDING_TICKS = 420, LARGE_DEBOARDING_TICKS = 660, class-scaled
+## charter deboarding (60/240/400), and class-aware FlightTimetable.issue_lead().
+## A version 16 save is refused; there is no migration.
+const SAVE_VERSION := 17
 const CHARTER_LATE_TEXT := "this charter's departure window has already passed"
 ## The refusal of a flight no taxi pause fits (user ruling a-gate-has-no-size-
 ## planes-use-any-stand-they-fit-neighbours-share-apron-space).

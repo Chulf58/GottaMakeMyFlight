@@ -206,8 +206,8 @@ static func first_flight_note(offer: Dictionary, now: int, taxi: Array, epoch: i
 ## airport opening and its departure to fly the first day's slot: the issue
 ## lead before departure (FlightTimetable.issue_lead() and opening_day), the
 ## same at every gate.
-static func opening_lead_ticks() -> int:
-	return FlightTimetable.issue_lead()
+static func opening_lead_ticks(offer: Dictionary = {}) -> int:
+	return FlightTimetable.issue_lead(offer)
 
 
 ## `ticks` as "2 h 50 min", "45 min" or "3 h", rounded up to a whole minute.
@@ -1111,7 +1111,7 @@ func _note_for(offer: Dictionary) -> String:
 		return ""
 	if flights.opened_tick < 0:
 		return tr("first flight {lead} after opening").format(
-			{"lead": lead_text(opening_lead_ticks())}
+			{"lead": lead_text(opening_lead_ticks(offer))}
 		)
 	var taxi: Array = _fit_taxis.get(offer["id"], TaxiTimes.BASE)
 	return first_flight_note(offer, flights.tick, taxi, flights.epoch)

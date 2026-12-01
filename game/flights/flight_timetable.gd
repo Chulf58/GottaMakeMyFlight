@@ -16,8 +16,8 @@ extends RefCounted
 ## the contract's.
 ##
 ## Issuing is anchored to the departure, not the first state: an occurrence is
-## issued issue_lead() before it departs, which is ISSUE_LEAD_TICKS before the
-## first state of a flight at TaxiTimes.BASE. So which days are issued, and the
+## issued issue_lead(contract) before it departs, which is ISSUE_LEAD_TICKS
+## before the first state of a flight of that class at TaxiTimes.BASE. So which
 ## day a closed airport's contract starts on, never depend on the pair, and a
 ## contract that moves to a gate with other taxi times issues its next day at
 ## the same tick (TaxiTimes.MAX_IN keeps that at or before its first state).
@@ -46,14 +46,22 @@ static func taxi_of(contract: Dictionary) -> Array:
 	return contract[FlightContract.TAXI_KEY]
 
 
-## Deboarding duration in ticks for `contract`: compact charters use
-## FlightSim.CHARTER_DEBOARDING_TICKS, medium regular contracts use
-## FlightSim.MEDIUM_DEBOARDING_TICKS, large regular contracts use
-## FlightSim.LARGE_DEBOARDING_TICKS, and small uses PHASE_TICKS[DEBOARDING].
+## Deboarding duration in ticks for `contract`: class-scaled charters use
+## FlightSim.CHARTER_DEBOARDING_TICKS (small, 60),
+## CHARTER_MEDIUM_DEBOARDING_TICKS (240), and CHARTER_LARGE_DEBOARDING_TICKS
+## (400); regular contracts use PHASE_TICKS[DEBOARDING] (small, 100),
+## MEDIUM_DEBOARDING_TICKS (420), and LARGE_DEBOARDING_TICKS (660).
 static func deboarding_ticks_of(contract: Dictionary) -> int:
+	var size := String(contract.get("plane_size", ""))
 	if FlightContract.is_charter(contract):
-		return FlightSim.CHARTER_DEBOARDING_TICKS
-	match String(contract.get("plane_size", "")):
+		match size:
+			PlaneClasses.MEDIUM:
+				return FlightSim.CHARTER_MEDIUM_DEBOARDING_TICKS
+			PlaneClasses.LARGE:
+				return FlightSim.CHARTER_LARGE_DEBOARDING_TICKS
+			_:
+				return FlightSim.CHARTER_DEBOARDING_TICKS
+	match size:
 		PlaneClasses.MEDIUM:
 			return FlightSim.MEDIUM_DEBOARDING_TICKS
 		PlaneClasses.LARGE:
@@ -113,9 +121,17 @@ static func departure_offset(
 	return offset
 
 
-## Ticks from an occurrence's issue to its departure, the same for every pair.
-static func issue_lead() -> int:
-	return ISSUE_LEAD_TICKS + departure_offset(TaxiTimes.BASE)
+## Ticks from an occurrence's issue to its departure for `contract` (defaulting
+## to small/BASE when empty), the same for every taxi pair.
+static func issue_lead(contract: Dictionary = {}) -> int:
+	if contract.is_empty():
+		return ISSUE_LEAD_TICKS + departure_offset(TaxiTimes.BASE)
+	return (
+		ISSUE_LEAD_TICKS
+		+ departure_offset(
+			TaxiTimes.BASE, boarding_ticks_of(contract), deboarding_ticks_of(contract)
+		)
+	)
 
 
 static func occurrence_id(contract_id: String, day: int) -> String:
@@ -157,7 +173,9 @@ static func opening_day(contract: Dictionary, opened: int, epoch: int) -> int:
 
 
 static func issue_tick(contract: Dictionary, day: int, epoch: int) -> int:
-	return GameCalendar.tick_at(day, int(contract["departure_minute"]), epoch) - issue_lead()
+	return (
+		GameCalendar.tick_at(day, int(contract["departure_minute"]), epoch) - issue_lead(contract)
+	)
 
 
 ## The tick a flight with `starts` is pruned: PRUNE_AFTER_TICKS after it departs.

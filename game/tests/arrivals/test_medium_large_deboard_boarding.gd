@@ -97,7 +97,12 @@ func _waiting_departee(world: PassengerTestWorld, flight_id: String, at: Vector2
 
 
 func _run_turnaround(
-	plane_size: String, booked: int, arriving_count: int, seed_value: int
+	plane_size: String,
+	booked: int,
+	arriving_count: int,
+	seed_value: int,
+	is_charter := false,
+	stop_on_board := false
 ) -> Dictionary:
 	_world = _setup_site_world(seed_value, booked > 48)
 	var sim := _world.sim
@@ -110,6 +115,8 @@ func _run_turnaround(
 		"booked_passengers": booked,
 		"fee_per_passenger": 35,
 	}
+	if is_charter:
+		terms[FlightContract.ONE_OFF_DAY_KEY] = 0
 	assert_str(_world.flights.accept_problem(terms)).is_empty()
 	assert_bool(_world.flights.accept_contract(terms)).is_true()
 	var contract := _world.flights.contract_of(terms["id"])
@@ -136,6 +143,8 @@ func _run_turnaround(
 	var last_deplane_tick := -1
 	var first_board_tick := -1
 	var overlap_ticks := 0
+	var counted_arrivals := {}
+	var roller_arrivals := 0
 	while _world.clock.tick <= pushback_tick + 2:
 		if remaining_departees > 0 and _world.clock.tick >= next_departee_tick:
 			_waiting_departee(_world, occ, wait_cell)
@@ -148,8 +157,13 @@ func _run_turnaround(
 			var p := sim.get_passenger(id)
 			if p.is_done():
 				continue
-			if p.is_arriving() and p.stage == Passenger.Stage.DEPLANING and p.flight_id == occ:
-				deplaning += 1
+			if p.is_arriving() and p.flight_id == occ:
+				if not counted_arrivals.has(id):
+					counted_arrivals[id] = true
+					if QueueRipple.pulls_roller(p):
+						roller_arrivals += 1
+				if p.stage == Passenger.Stage.DEPLANING:
+					deplaning += 1
 			elif (
 				p.is_departing()
 				and p.flight_id == occ
@@ -162,6 +176,13 @@ func _run_turnaround(
 			last_deplane_tick = _world.clock.tick
 			if boarding_out > 0:
 				overlap_ticks += 1
+		if (
+			stop_on_board
+			and first_board_tick >= 0
+			and deplaning == 0
+			and sim._arrival_schedule.is_empty()
+		):
+			break
 		if sim.made_count() == booked and deplaning == 0 and sim._arrival_schedule.is_empty():
 			break
 
@@ -172,17 +193,24 @@ func _run_turnaround(
 		"last_deplane_tick": last_deplane_tick,
 		"first_board_tick": first_board_tick,
 		"overlap_ticks": overlap_ticks,
+		"roller_arrivals": roller_arrivals,
+		"arrivals_seen": counted_arrivals.size(),
 		"made": int(res.get("made", 0)),
 		"missed": int(res.get("missed", 0)),
 	}
 
 
 func test_full_load_medium_plane_deboards_cleanly_and_boards_48_of_48_with_zero_misses() -> void:
-	var stats := _run_turnaround(PlaneClasses.MEDIUM, 48, 40, 29)
+	var stats := _run_turnaround(PlaneClasses.MEDIUM, 48, 43, 29)
 	print(
 		(
-			"MEDIUM 48/40: deboard=%s board=%s last_deplane=%d first_board=%d overlap=%d made=%d missed=%d"
+			(
+				"MEDIUM 48/43 (rollers=%d/%d): deboard=%s board=%s "
+				+ "last_deplane=%d first_board=%d overlap=%d made=%d missed=%d"
+			)
 			% [
+				stats["roller_arrivals"],
+				stats["arrivals_seen"],
 				stats["deboard_win"],
 				stats["board_win"],
 				stats["last_deplane_tick"],
@@ -193,8 +221,10 @@ func test_full_load_medium_plane_deboards_cleanly_and_boards_48_of_48_with_zero_
 			]
 		)
 	)
-	assert_int(stats["last_deplane_tick"]).is_less_equal((stats["board_win"] as Vector2i).x + 30)
+	assert_int(stats["roller_arrivals"]).is_greater(0)
 	assert_int(stats["overlap_ticks"]).is_equal(0)
+	assert_int(stats["first_board_tick"]).is_greater(stats["last_deplane_tick"])
+	assert_int(stats["last_deplane_tick"]).is_less_equal((stats["board_win"] as Vector2i).x)
 	assert_int(stats["made"]).is_equal(48)
 	assert_int(stats["missed"]).is_equal(0)
 
@@ -203,8 +233,13 @@ func test_full_load_large_plane_deboards_cleanly_and_boards_120_of_120_with_zero
 	var stats := _run_turnaround(PlaneClasses.LARGE, 120, 108, 41)
 	print(
 		(
-			"LARGE 120/108: deboard=%s board=%s last_deplane=%d first_board=%d overlap=%d made=%d missed=%d"
+			(
+				"LARGE 120/108 (rollers=%d/%d): deboard=%s board=%s "
+				+ "last_deplane=%d first_board=%d overlap=%d made=%d missed=%d"
+			)
 			% [
+				stats["roller_arrivals"],
+				stats["arrivals_seen"],
 				stats["deboard_win"],
 				stats["board_win"],
 				stats["last_deplane_tick"],
@@ -215,9 +250,59 @@ func test_full_load_large_plane_deboards_cleanly_and_boards_120_of_120_with_zero
 			]
 		)
 	)
+	assert_int(stats["roller_arrivals"]).is_greater(0)
+	assert_int(stats["overlap_ticks"]).is_equal(0)
 	assert_int(stats["last_deplane_tick"]).is_less((stats["board_win"] as Vector2i).y)
 	assert_int(stats["made"]).is_equal(120)
 	assert_int(stats["missed"]).is_equal(0)
+
+
+func test_medium_and_large_charters_deboard_before_boarding_with_zero_overlap() -> void:
+	var med := _run_turnaround(PlaneClasses.MEDIUM, 48, 43, 53, true, true)
+	print(
+		(
+			(
+				"CHARTER MEDIUM 48/43 (rollers=%d/%d): deboard=%s board=%s "
+				+ "last_deplane=%d first_board=%d overlap=%d"
+			)
+			% [
+				med["roller_arrivals"],
+				med["arrivals_seen"],
+				med["deboard_win"],
+				med["board_win"],
+				med["last_deplane_tick"],
+				med["first_board_tick"],
+				med["overlap_ticks"],
+			]
+		)
+	)
+	assert_int(med["roller_arrivals"]).is_greater(0)
+	assert_int(med["overlap_ticks"]).is_equal(0)
+	assert_int(med["first_board_tick"]).is_greater(med["last_deplane_tick"])
+	_world.free_all()
+	_world = null
+
+	var large := _run_turnaround(PlaneClasses.LARGE, 72, 64, 67, true, true)
+	print(
+		(
+			(
+				"CHARTER LARGE 72/64 (rollers=%d/%d): deboard=%s board=%s "
+				+ "last_deplane=%d first_board=%d overlap=%d"
+			)
+			% [
+				large["roller_arrivals"],
+				large["arrivals_seen"],
+				large["deboard_win"],
+				large["board_win"],
+				large["last_deplane_tick"],
+				large["first_board_tick"],
+				large["overlap_ticks"],
+			]
+		)
+	)
+	assert_int(large["roller_arrivals"]).is_greater(0)
+	assert_int(large["first_board_tick"]).is_greater(large["last_deplane_tick"])
+	assert_int(large["overlap_ticks"]).is_equal(0)
 
 
 func test_docked_jetbridge_walker_in_apron_finishes_during_doors_closed_grace() -> void:

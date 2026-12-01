@@ -390,10 +390,10 @@ func _on_snapshot_loaded() -> void:
 		_day = GameCalendar.day_of(clock.tick, clock.epoch)
 
 
-func _min_minute(day: int) -> int:
+func _min_minute(day: int, offer: Dictionary = {}) -> int:
 	if clock == null:
 		return -1
-	var min_tick := clock.tick + FlightTimetable.issue_lead()
+	var min_tick := clock.tick + FlightTimetable.issue_lead(offer)
 	var since_day := min_tick - GameCalendar.day_start(day, clock.epoch)
 	if since_day <= 0:
 		return 0

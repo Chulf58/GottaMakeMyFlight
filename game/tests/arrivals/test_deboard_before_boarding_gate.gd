@@ -109,6 +109,7 @@ func test_boarding_waits_for_all_deplaning_arrivals_to_enter_terminal() -> void:
 
 
 func test_deboarding_gate_releases_at_bounded_cap_if_arrival_stuck() -> void:
+	assert_int(PassengerArrivals.DEBOARD_HOLD_CAP_TICKS).is_equal(240)
 	_world = _site_world(100, 1200)
 	var sim := _world.sim
 	var board_window := _world.flights.boarding_window(PassengerTestWorld.FLIGHT)

@@ -42,9 +42,9 @@ func test_plane_04a_rotors_and_jet_fans_spin_when_powered_and_stop_at_gate() -> 
 			(
 				TestFlightContracts.bootstrap_minute()
 				+ (
-					10
+					20
 					if spec[0] == PlaneClasses.MEDIUM
-					else (45 if spec[0] == PlaneClasses.LARGE else 0)
+					else (60 if spec[0] == PlaneClasses.LARGE else 0)
 				)
 			),
 			"plane_size": spec[0],
