@@ -39,17 +39,17 @@ func _step_to_open(w: Dictionary, target_tick: int) -> void:
 		clock.advance(SimClock.STEP)
 
 
-func _min_minute(clock: SimClock, day: int) -> int:
-	var min_tick := clock.tick + FlightTimetable.issue_lead()
+func _min_minute(clock: SimClock, day: int, offer: Dictionary = {}) -> int:
+	var min_tick := clock.tick + FlightTimetable.issue_lead(offer)
 	var since_day := min_tick - GameCalendar.day_start(day, clock.epoch)
 	return -GameCalendar.floor_div(-since_day, GameCalendar.TICKS_PER_MINUTE)
 
 
 func _fitting_same_day_offers(desk: OfferDesk, flights: FlightSim, clock: SimClock) -> Array:
 	var day := GameCalendar.day_of(clock.tick, clock.epoch)
-	var min_minute := _min_minute(clock, day)
 	var out: Array = []
 	for offer in desk.board.open_offers():
+		var min_minute := _min_minute(clock, day, offer)
 		if offer["day"] == day and int(offer["departure_minute"]) >= min_minute:
 			if FlightFit.fits(flights, OfferBoard.terms_of(offer)):
 				out.append(offer)
@@ -73,7 +73,7 @@ func test_post_opening_day1_offers_fit_behind_starter_in_same_day_afternoon_even
 		)
 		var chosen: Dictionary = fitting[0]
 		var id: String = chosen["id"]
-		assert_int(int(chosen["departure_minute"])).is_greater_equal(_min_minute(clock, 0))
+		assert_int(int(chosen["departure_minute"])).is_greater_equal(_min_minute(clock, 0, chosen))
 		assert_bool(desk.board.accept(id, flights)).is_true()
 		assert_int(int(flights.contract_of(id)["first_day"])).is_equal(0)
 		assert_array(desk.board.open_offers()).is_empty()
@@ -204,3 +204,68 @@ func test_refill_snapshot_validation_accepts_superseded_expired_and_refuses_bad_
 	var gap := TestOfferBoard.day_records(0, [600, 720, 840])
 	gap[2]["id"] = "O0N6"
 	assert_bool(OfferBoard.new().from_snapshot(TestOfferBoard.save_of(gap))).is_false()
+
+
+func test_open_day_refit_and_draw_enforce_per_class_issue_lead_for_medium_and_large() -> void:
+	# At noon on day 0 (minute 720): Small lead fits from 16:17 (977),
+	# Medium from 16:33 (993), Large from 17:15 (1035).
+	var w := _world(42, 0)
+	var clock: SimClock = w["clock"]
+	var flights: FlightSim = w["flights"]
+	var desk: OfferDesk = w["desk"]
+	flights.open_airport()
+	clock.tick = GameCalendar.tick_at(0, 720, 0)
+	var medium := TestOfferBoard.record("O0N1", 0, 990)
+	medium["plane_size"] = PlaneClasses.MEDIUM
+	medium["booked_passengers"] = int(OfferBoard.TIER_SIZES[0][PlaneClasses.MEDIUM][0])
+	medium["fee_per_passenger"] = OfferBoard.apply_peak_bonus(
+		int(OfferBoard.fee_range_for(0, PlaneClasses.MEDIUM)[0]), 990
+	)
+	var large := TestOfferBoard.record("O0N2", 0, 1005)
+	large["airline"] = OfferBoard.TIER_AIRLINES[1][0]
+	large["plane_size"] = PlaneClasses.LARGE
+	large["booked_passengers"] = int(OfferBoard.TIER_SIZES[1][PlaneClasses.LARGE][0])
+	large["fee_per_passenger"] = OfferBoard.apply_peak_bonus(
+		int(OfferBoard.fee_range_for(1, PlaneClasses.LARGE)[0]), 1005
+	)
+	var small := TestOfferBoard.record("O0N3", 0, 990)
+	assert_bool(desk.board.from_snapshot(TestOfferBoard.save_of([medium, large, small]))).is_true()
+	# Trigger OfferDesk._on_clock_tick at noon while already on day 0.
+	clock.ticked.emit(clock.tick)
+	for id in ["O0N1", "O0N2", "O0N3"]:
+		var offer := desk.board.offer_of(id)
+		assert_int(int(offer["departure_minute"])).is_greater_equal(_min_minute(clock, 0, offer))
+	assert_bool(desk.board.accept("O0N2", flights)).is_true()
+	assert_int(int(flights.contract_of("O0N2")["first_day"])).is_equal(0)
+
+	# Fresh open-day draws with Medium and Large classes unlocked also stay on today.
+	var seen_medium := false
+	var seen_large := false
+	for seed_val in range(1, 20):
+		var dw := _world(seed_val, 0)
+		var dclock: SimClock = dw["clock"]
+		var dflights: FlightSim = dw["flights"]
+		var ddesk: OfferDesk = dw["desk"]
+		dflights.open_airport()
+		dclock.tick = GameCalendar.tick_at(5, 720, 0)
+		dflights.tick = dclock.tick
+		var dboard := OfferBoard.new()
+		var drng := RandomNumberGenerator.new()
+		drng.seed = seed_val
+		dboard.ensure_day(5, drng, 2, PlaneClasses.LARGE, dflights, {}, ddesk._min_minute(5))
+		for offer in dboard.open_offers():
+			var size: String = offer["plane_size"]
+			if size == PlaneClasses.MEDIUM:
+				seen_medium = true
+			elif size == PlaneClasses.LARGE:
+				seen_large = true
+			assert_int(int(offer["departure_minute"])).is_greater_equal(
+				_min_minute(dclock, 5, offer)
+			)
+			var probe := auto_free(FlightSim.new()) as FlightSim
+			probe.tick = dclock.tick
+			probe.open_airport()
+			assert_bool(probe.accept_contract(OfferBoard.terms_of(offer))).is_true()
+			assert_int(int(probe.contract_of(offer["id"])["first_day"])).is_equal(5)
+	assert_bool(seen_medium).is_true()
+	assert_bool(seen_large).is_true()

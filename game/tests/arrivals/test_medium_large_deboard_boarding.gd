@@ -223,6 +223,8 @@ func test_full_load_medium_plane_deboards_cleanly_and_boards_48_of_48_with_zero_
 	)
 	assert_int(stats["roller_arrivals"]).is_greater(0)
 	assert_int(stats["overlap_ticks"]).is_equal(0)
+	assert_int(stats["first_board_tick"]).is_greater(stats["last_deplane_tick"])
+	assert_int(stats["last_deplane_tick"]).is_less_equal((stats["board_win"] as Vector2i).x)
 	assert_int(stats["made"]).is_equal(48)
 	assert_int(stats["missed"]).is_equal(0)
 
@@ -276,6 +278,7 @@ func test_medium_and_large_charters_deboard_before_boarding_with_zero_overlap() 
 	)
 	assert_int(med["roller_arrivals"]).is_greater(0)
 	assert_int(med["overlap_ticks"]).is_equal(0)
+	assert_int(med["first_board_tick"]).is_greater(med["last_deplane_tick"])
 	_world.free_all()
 	_world = null
 

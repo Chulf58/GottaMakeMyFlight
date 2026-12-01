@@ -148,7 +148,7 @@ func test_an_offer_accepted_after_opening_starts_as_before() -> void:
 
 
 ## The gate is asked before anything is issued: opening on PM's issue tick
-## (4940) still issues PM-d0 on that tick. PM (medium) holds 7340 to 11240;
+## (4540) still issues PM-d0 on that tick. PM (medium) holds 6940 to 11240;
 ## the small starter holds from AT_STAND - 80 (1380 ticks before PUSHBACK) to
 ## DEPARTED, so its first state (2660 ticks before PUSHBACK) sits 1280 ticks
 ## earlier at 9960, and it is issued at 9960 - 2400 = 7560.

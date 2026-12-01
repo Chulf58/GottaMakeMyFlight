@@ -33,7 +33,7 @@ func _run_to(target: int) -> void:
 
 
 ## 21:00 on day 0, the last departure the quiet night allows, is tick 18000.
-## Its medium occurrence starts at 15120, is issued at 12860, and departs at 18000
+## Its medium occurrence starts at 14940, is issued at 12540, and departs at 18000
 ## (DEPARTED at 19240), all on its departure day.
 func test_the_last_departure_of_the_day_runs_under_its_departure_day() -> void:
 	var first := (

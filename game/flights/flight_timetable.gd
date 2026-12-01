@@ -16,8 +16,8 @@ extends RefCounted
 ## the contract's.
 ##
 ## Issuing is anchored to the departure, not the first state: an occurrence is
-## issued issue_lead() before it departs, which is ISSUE_LEAD_TICKS before the
-## first state of a flight at TaxiTimes.BASE. So which days are issued, and the
+## issued issue_lead(contract) before it departs, which is ISSUE_LEAD_TICKS
+## before the first state of a flight of that class at TaxiTimes.BASE. So which
 ## day a closed airport's contract starts on, never depend on the pair, and a
 ## contract that moves to a gate with other taxi times issues its next day at
 ## the same tick (TaxiTimes.MAX_IN keeps that at or before its first state).
