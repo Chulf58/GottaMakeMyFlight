@@ -28,6 +28,24 @@ func test_perf_summary_empty_is_zeros() -> void:
 				"spikes_33ms": 0,
 				"spikes_50ms": 0,
 				"samples": 0,
+				"motion":
+				{
+					"camera":
+					{
+						"samples": 0,
+						"avg_speed": 0.0,
+						"cv": 0.0,
+						"max_ratio": 1.0,
+						"judder_frames": 0,
+					},
+					"passengers":
+					{
+						"samples": 0,
+						"p95_ratio": 1.0,
+						"max_ratio": 1.0,
+						"judder_frames": 0,
+					},
+				},
 			}
 		)
 	)
@@ -95,6 +113,152 @@ func test_hook_perf_summary_and_reset_perf_with_disabled_vs_enabled() -> void:
 	on.reset_perf()
 	assert_int(on.perf_summary()["samples"]).is_equal(0)
 	on.detach()
+
+
+func test_motion_smooth_pan_and_walk_at_flat_60fps() -> void:
+	var tel := PlaytestTelemetry.new()
+	var dt := 0.0166
+	for i in 30:
+		tel.record_frame_ms(16.6)
+		tel.record_camera_pos(Vector3(float(i) * 0.2, 10.0, 0.0), dt)
+		tel.record_passenger_positions(
+			{1: Vector3(float(i) * 0.04, 0.0, 2.0), 2: Vector3(0.0, 0.0, float(i) * 0.03)}, dt
+		)
+
+	var perf := tel.perf_summary()
+	assert_float(perf["fps"]).is_equal_approx(60.2, 0.2)
+	assert_int(perf["spikes_33ms"]).is_equal(0)
+	var cam: Dictionary = perf["motion"]["camera"]
+	assert_int(cam["samples"]).is_equal(29)
+	assert_float(cam["avg_speed"]).is_equal_approx(0.2 / dt, 0.05)
+	assert_float(cam["cv"]).is_equal_approx(0.0, 0.001)
+	assert_float(cam["max_ratio"]).is_equal_approx(1.0, 0.01)
+	assert_int(cam["judder_frames"]).is_equal(0)
+
+	var pax: Dictionary = perf["motion"]["passengers"]
+	assert_int(pax["samples"]).is_greater(0)
+	assert_float(pax["p95_ratio"]).is_equal_approx(1.0, 0.01)
+	assert_float(pax["max_ratio"]).is_equal_approx(1.0, 0.01)
+	assert_int(pax["judder_frames"]).is_equal(0)
+
+
+func test_motion_catches_uneven_camera_stepping_and_zero_drop_at_flat_fps() -> void:
+	var tel := PlaytestTelemetry.new()
+	var dt := 0.0166
+	var x := 0.0
+	tel.record_frame_ms(16.6)
+	tel.record_camera_pos(Vector3(x, 10.0, 0.0), dt)
+	for i in 20:
+		tel.record_frame_ms(16.6)
+		x += 0.1 if i % 2 == 0 else 0.4
+		tel.record_camera_pos(Vector3(x, 10.0, 0.0), dt)
+
+	var perf := tel.perf_summary()
+	assert_float(perf["fps"]).is_equal_approx(60.2, 0.2)
+	assert_int(perf["spikes_33ms"]).is_equal(0)
+	var cam: Dictionary = perf["motion"]["camera"]
+	assert_float(cam["cv"]).is_greater(0.20)
+	assert_int(cam["judder_frames"]).is_greater(0)
+
+	# 1-frame mid-pan 0-step drop sandwiched between constant steps -> judder_frames == 1
+	tel.reset_perf()
+	x = 0.0
+	for i in 12:
+		if i != 6:
+			x += 0.2
+		tel.record_camera_pos(Vector3(x, 10.0, 0.0), dt)
+	var drop_cam: Dictionary = tel.motion_summary()["camera"]
+	assert_float(drop_cam["cv"]).is_equal_approx(0.0, 0.001)
+	assert_int(drop_cam["judder_frames"]).is_equal(1)
+
+	# 2-frame real pause mid-pan is NOT counted as a 1-frame stall
+	tel.reset_perf()
+	x = 0.0
+	for i in 12:
+		if i != 5 and i != 6:
+			x += 0.2
+		tel.record_camera_pos(Vector3(x, 10.0, 0.0), dt)
+	assert_int(tel.motion_summary()["camera"]["judder_frames"]).is_equal(0)
+
+
+func test_motion_catches_uneven_passenger_stepping_and_mid_walk_freeze() -> void:
+	var tel := PlaytestTelemetry.new()
+	var dt := 0.0166
+	var px := 0.0
+	tel.record_frame_ms(16.6)
+	tel.record_passenger_positions({1: Vector3(px, 0.0, 0.0)}, dt)
+	for i in 20:
+		tel.record_frame_ms(16.6)
+		px += 0.02 if i % 2 == 0 else 0.06
+		tel.record_passenger_positions({1: Vector3(px, 0.0, 0.0)}, dt)
+
+	var perf := tel.perf_summary()
+	assert_int(perf["spikes_33ms"]).is_equal(0)
+	var pax: Dictionary = perf["motion"]["passengers"]
+	assert_float(pax["p95_ratio"]).is_greater(1.8)
+	assert_float(pax["max_ratio"]).is_equal_approx(3.0, 0.05)
+	assert_int(pax["judder_frames"]).is_greater(0)
+
+	# 1-frame mid-walk freeze hitch -> judder_frames == 1
+	tel.reset_perf()
+	px = 0.0
+	for i in 10:
+		if i != 5:
+			px += 0.04
+		tel.record_passenger_positions({1: Vector3(px, 0.0, 0.0)}, dt)
+	var freeze_pax: Dictionary = tel.motion_summary()["passengers"]
+	assert_float(freeze_pax["p95_ratio"]).is_equal_approx(1.0, 0.01)
+	assert_int(freeze_pax["judder_frames"]).is_equal(1)
+
+
+func test_reset_perf_clears_motion_without_resetting_visit_funnel() -> void:
+	var tel := PlaytestTelemetry.new()
+	tel.on_info_helped(77)
+	tel.record_frame_ms(16.6)
+	tel.record_camera_pos(Vector3(0.0, 0.0, 0.0), 0.0166)
+	tel.record_camera_pos(Vector3(0.2, 0.0, 0.0), 0.0166)
+	tel.record_camera_pos(Vector3(0.6, 0.0, 0.0), 0.0166)
+	tel.record_passenger_positions({1: Vector3(0.0, 0.0, 0.0)}, 0.0166)
+	tel.record_passenger_positions({1: Vector3(0.03, 0.0, 0.0)}, 0.0166)
+	tel.record_passenger_positions({1: Vector3(0.09, 0.0, 0.0)}, 0.0166)
+
+	assert_int(tel.perf_summary()["motion"]["camera"]["samples"]).is_equal(2)
+	assert_int(tel.perf_summary()["motion"]["passengers"]["samples"]).is_equal(1)
+
+	tel.reset_perf()
+	var perf := tel.perf_summary()
+	assert_int(perf["samples"]).is_equal(0)
+	assert_int(perf["motion"]["camera"]["samples"]).is_equal(0)
+	assert_int(perf["motion"]["camera"]["judder_frames"]).is_equal(0)
+	assert_int(perf["motion"]["passengers"]["samples"]).is_equal(0)
+	assert_int(perf["motion"]["passengers"]["judder_frames"]).is_equal(0)
+	assert_int(tel.visit_funnel()["venues"]["info_desk"]["completed"]).is_equal(1)
+
+
+func test_hook_perf_summary_includes_camera_and_passenger_motion() -> void:
+	var scene := _minimal_scene()
+	var cam := Camera3D.new()
+	scene.add_child(cam)
+	add_child(scene)
+	cam.make_current()
+
+	var hook := auto_free(HOOK.new()) as Node
+	hook.configure(true, _dir)
+	add_child(hook)
+	assert_bool(hook.attach(scene)).is_true()
+	hook.reset_perf()
+
+	for i in 5:
+		cam.global_position = Vector3(float(i) * 0.25, 10.0, 0.0)
+		hook._process(0.0166)
+
+	var perf: Dictionary = hook.perf_summary()
+	assert_bool(perf.has("motion")).is_true()
+	assert_bool((perf["motion"] as Dictionary).has("camera")).is_true()
+	assert_bool((perf["motion"] as Dictionary).has("passengers")).is_true()
+	assert_int(perf["motion"]["camera"]["samples"]).is_equal(4)
+	assert_float(perf["motion"]["camera"]["cv"]).is_equal_approx(0.0, 0.001)
+	hook.detach()
 
 
 func test_playtest_state_new_summaries() -> void:

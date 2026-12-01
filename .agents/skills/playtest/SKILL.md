@@ -156,7 +156,7 @@ Aim: verify end-to-end systems, build menu accuracy, visit rates, frame stabilit
    - **Security.** Expect ~12% liquids confiscation and ~8% alarm secondary search.
    - **Baggage.** Check outbound bags loaded vs missed and arrival bags claimed.
    - **Arrivals landside split.** Expect ~30% parked car vs curb pickups (bus, taxi, car, sidewalk).
-5. **Performance and 1x/2x/3x camera-pan stutter check.** Measure 30 s windows at 1x idle, 3x idle, and 3x active `WASD` + `QE` camera pan with 20-50+ passengers in the terminal (check 2x if 3x shows contention). Read frame-time stats from `PlaytestHook` when available, or sample frame deltas in `run_script`. Flag avg > 33 ms, p95 > 40 ms, or spikes > 50 ms.
+5. **Performance and 1x/2x/3x camera-pan stutter check.** Measure 30 s windows at 1x idle, 3x idle, 1x active `WASD` + `QE` camera pan, and 3x active `WASD` + `QE` camera pan with 20-50+ passengers in the terminal (check 2x if 3x shows contention). Call `reset_perf()` before each window and read `perf_summary()` (or `snapshot()["perf"]`) at the end, or sample frame and position deltas in `run_script`. Flag frame-time regressions (`avg_ms > 33`, `p95_ms > 40`, or spikes `> 50 ms`), and check `perf_summary()["motion"]` during the 1x and 3x active pan windows: camera pan (`cv`, `max_ratio`, `judder_frames`) and moving passengers (`p95_ratio`, `max_ratio`, `judder_frames`). Flag camera `cv > 0.20` or `judder_frames > 3`, or passenger `p95_ratio > 1.8`, as even-FPS motion judder even when FPS stays steady.
 6. **Cozy real-airport sense and visual plate critique.** Capture zoomed plates of every major zone (landside curb and parking, entrance and check-in, security, gate and remote stand, bag room and apron, arrivals and baggage claim, shops/food/facilities, and night lighting). Open every PNG and check for clipping, floating, or z-fighting glitches, and whether flow, props, shadows, signage, and character behavior fit the rest of the game and make intuitive real-airport sense while staying cozy.
 
 ## 6. Reporting
@@ -205,7 +205,7 @@ For Full E2E runs (or whenever multi-flight service flow is tested), include a t
 
 ### Performance notes
 
-Report terminal pax/staff/flight load and measured avg, p95, and max frame times (ms) for 1x idle, 3x idle, and 3x active `WASD` + `QE` pan (plus 2x if checked), flagging avg > 33 ms, p95 > 40 ms, or spikes > 50 ms.
+Report terminal pax/staff/flight load, measured frame times (`avg_ms`, `p95_ms`, `max_ms`, and 33 ms / 50 ms spike counts), and `perf_summary()["motion"]` smoothness metrics for 1x idle, 3x idle, 1x active `WASD` + `QE` pan, and 3x active `WASD` + `QE` pan (plus 2x if checked): camera (`samples`, `avg_speed`, `cv`, `max_ratio`, `judder_frames`) and passengers (`samples`, `p95_ratio`, `max_ratio`, `judder_frames`). Flag avg > 33 ms, p95 > 40 ms, or spikes > 50 ms, and flag camera `cv > 0.20` or `judder_frames > 3`, or passenger `p95_ratio > 1.8`, as even-FPS motion judder.
 
 ### Friction note (a player would be confused, slowed or annoyed; nothing is broken)
 

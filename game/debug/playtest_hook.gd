@@ -214,6 +214,7 @@ func _process(delta: float) -> void:
 	if _frame_ms.size() > FRAME_WINDOW:
 		_frame_ms.remove_at(0)
 	_telemetry.record_frame_ms(frame_ms)
+	_sample_motion(delta)
 	_drain_errors()
 	_since_check += delta
 	if _since_check >= CHECK_INTERVAL_S:
@@ -434,12 +435,12 @@ func visit_funnel() -> Dictionary:
 
 
 ## Bounded frame-time statistics: fps, avg_ms, p95_ms, max_ms, spikes_33ms,
-## spikes_50ms, and samples.
+## spikes_50ms, samples, and motion (camera and passenger smoothness).
 func perf_summary() -> Dictionary:
 	return _telemetry.perf_summary()
 
 
-## Clears the collected frame-time benchmark samples.
+## Clears the collected frame-time and motion benchmark samples.
 func reset_perf() -> void:
 	_telemetry.reset_perf()
 
@@ -815,6 +816,26 @@ func _check_objects(found: Dictionary) -> void:
 			var drifted := data.duplicate()
 			drifted["drift_m"] = snappedf(drift, 0.01)
 			_found(found, "view_drift", subject, drifted)
+
+
+func _sample_motion(delta: float) -> void:
+	var viewport := get_viewport()
+	var cam := viewport.get_camera_3d() if viewport != null else null
+	if cam != null and cam.is_inside_tree():
+		_telemetry.record_camera_pos(cam.global_position, delta)
+	if views == null or passengers == null:
+		return
+	var sampled := {}
+	for id in passengers.passenger_ids():
+		var p := passengers.get_passenger(id)
+		if p == null or p.is_done():
+			continue
+		var node: Node3D = views.node_for(id)
+		if node != null and node.is_inside_tree() and node.visible:
+			sampled[id] = node.global_position
+			if sampled.size() >= PlaytestTelemetry.MAX_TRACKED_PAX:
+				break
+	_telemetry.record_passenger_positions(sampled, delta)
 
 
 func _check_frame(found: Dictionary) -> void:

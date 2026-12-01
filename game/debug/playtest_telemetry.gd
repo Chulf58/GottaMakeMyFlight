@@ -6,6 +6,14 @@ extends RefCounted
 const PERF_WINDOW := 3600
 const SPIKE_33_MS := 33.0
 const SPIKE_50_MS := 50.0
+const MAX_TRACKED_PAX := 8
+const CAM_MOVE_MIN_M := 0.001
+const PAX_MOVE_SPEED_MIN := 0.1
+const PAX_FREEZE_PREV_MIN := 0.25
+const PAX_FREEZE_CURR_MAX := 0.01
+const PAX_TELEPORT_M := 3.0
+const JUDDER_LOW_RATIO := 0.5
+const JUDDER_HIGH_RATIO := 1.8
 const VENUES: Array[String] = [
 	"cafe",
 	"bar",
@@ -26,6 +34,17 @@ const VENUES: Array[String] = [
 ]
 
 var _perf_ms := PackedFloat32Array()
+var _cam_speeds := PackedFloat32Array()
+var _has_cam_pos := false
+var _last_cam_pos := Vector3.ZERO
+var _cam_prev_moving := false
+var _cam_pending_zero_drop := false
+var _cam_frame_seq := 0
+var _cam_zero_drop_frames: Array[int] = []
+var _pax_ratios := PackedFloat32Array()
+var _pax_track: Dictionary = {}
+var _pax_frame_seq := 0
+var _pax_freeze_frames: Array[int] = []
 var _venues: Dictionary = {}
 var _security: Dictionary = {}
 var _arrivals: Dictionary = {}
@@ -80,12 +99,115 @@ func reset() -> void:
 
 func reset_perf() -> void:
 	_perf_ms.clear()
+	_cam_speeds.clear()
+	_has_cam_pos = false
+	_last_cam_pos = Vector3.ZERO
+	_cam_prev_moving = false
+	_cam_pending_zero_drop = false
+	_cam_frame_seq = 0
+	_cam_zero_drop_frames.clear()
+	_pax_ratios.clear()
+	_pax_track.clear()
+	_pax_frame_seq = 0
+	_pax_freeze_frames.clear()
 
 
 func record_frame_ms(ms: float) -> void:
 	_perf_ms.append(ms)
 	if _perf_ms.size() > PERF_WINDOW:
 		_perf_ms.remove_at(0)
+
+
+func record_camera_pos(pos: Vector3, dt_s: float) -> void:
+	if dt_s <= 0.0:
+		return
+	if not _has_cam_pos:
+		_has_cam_pos = true
+		_last_cam_pos = pos
+		_cam_prev_moving = false
+		_cam_pending_zero_drop = false
+		return
+	_cam_frame_seq += 1
+	var dist := pos.distance_to(_last_cam_pos)
+	_last_cam_pos = pos
+	var moving := dist > CAM_MOVE_MIN_M
+	if moving:
+		if _cam_pending_zero_drop:
+			_cam_zero_drop_frames.append(_cam_frame_seq)
+			_cam_pending_zero_drop = false
+		_cam_speeds.append(dist / dt_s)
+		if _cam_speeds.size() > PERF_WINDOW:
+			_cam_speeds.remove_at(0)
+		_cam_prev_moving = true
+	else:
+		_cam_pending_zero_drop = _cam_prev_moving
+		_cam_prev_moving = false
+	while (
+		not _cam_zero_drop_frames.is_empty()
+		and _cam_zero_drop_frames[0] <= _cam_frame_seq - PERF_WINDOW
+	):
+		_cam_zero_drop_frames.remove_at(0)
+
+
+func record_passenger_positions(positions: Dictionary, dt_s: float) -> void:
+	if dt_s <= 0.0:
+		return
+	_pax_frame_seq += 1
+	for existing_id in _pax_track.keys():
+		if not positions.has(existing_id):
+			_pax_track.erase(existing_id)
+	for id in positions:
+		var pos_val: Variant = positions[id]
+		if not (pos_val is Vector3):
+			continue
+		var pos := pos_val as Vector3
+		if not _pax_track.has(id):
+			if _pax_track.size() >= MAX_TRACKED_PAX:
+				continue
+			_pax_track[id] = {"pos": pos, "speed": 0.0, "had_speed": false, "pending_freeze": false}
+			continue
+		var prev: Dictionary = _pax_track[id]
+		var dist := pos.distance_to(prev["pos"] as Vector3)
+		prev["pos"] = pos
+		if dist > PAX_TELEPORT_M:
+			prev["speed"] = 0.0
+			prev["had_speed"] = false
+			prev["pending_freeze"] = false
+			continue
+		var curr_speed := dist / dt_s
+		if bool(prev["pending_freeze"]):
+			if curr_speed > PAX_FREEZE_PREV_MIN:
+				_pax_freeze_frames.append(_pax_frame_seq)
+			prev["pending_freeze"] = false
+		if bool(prev["had_speed"]) and curr_speed > PAX_MOVE_SPEED_MIN:
+			var prev_speed := float(prev["speed"])
+			var ratio := maxf(curr_speed / prev_speed, prev_speed / curr_speed)
+			_pax_ratios.append(ratio)
+			if _pax_ratios.size() > PERF_WINDOW:
+				_pax_ratios.remove_at(0)
+		if curr_speed > PAX_MOVE_SPEED_MIN:
+			prev["speed"] = curr_speed
+			prev["had_speed"] = true
+			prev["pending_freeze"] = false
+		else:
+			prev["pending_freeze"] = (
+				bool(prev["had_speed"])
+				and float(prev["speed"]) > PAX_FREEZE_PREV_MIN
+				and curr_speed <= PAX_FREEZE_CURR_MAX
+			)
+			prev["speed"] = curr_speed
+			prev["had_speed"] = false
+	while (
+		not _pax_freeze_frames.is_empty() and _pax_freeze_frames[0] <= _pax_frame_seq - PERF_WINDOW
+	):
+		_pax_freeze_frames.remove_at(0)
+
+
+func motion_summary() -> Dictionary:
+	return {
+		"camera": _camera_motion_summary(),
+		"passengers": _passenger_motion_summary(),
+	}
 
 
 func perf_summary() -> Dictionary:
@@ -99,6 +221,7 @@ func perf_summary() -> Dictionary:
 			"spikes_33ms": 0,
 			"spikes_50ms": 0,
 			"samples": 0,
+			"motion": motion_summary(),
 		}
 	var sorted := Array(_perf_ms)
 	sorted.sort()
@@ -125,6 +248,80 @@ func perf_summary() -> Dictionary:
 		"spikes_33ms": spikes_33,
 		"spikes_50ms": spikes_50,
 		"samples": n,
+		"motion": motion_summary(),
+	}
+
+
+func _camera_motion_summary() -> Dictionary:
+	var n := _cam_speeds.size()
+	var zero_drops := _cam_zero_drop_frames.size()
+	if n == 0:
+		return {
+			"samples": 0,
+			"avg_speed": 0.0,
+			"cv": 0.0,
+			"max_ratio": 1.0,
+			"judder_frames": zero_drops,
+		}
+	var total := 0.0
+	for raw in _cam_speeds:
+		total += float(raw)
+	var mean := total / float(n)
+	if n < 2 or mean <= 0.0:
+		return {
+			"samples": n,
+			"avg_speed": snappedf(mean, 0.01),
+			"cv": 0.0,
+			"max_ratio": 1.0,
+			"judder_frames": zero_drops,
+		}
+	var sorted := Array(_cam_speeds)
+	sorted.sort()
+	var mid := n / 2
+	var median := (
+		float(sorted[mid]) if n % 2 == 1 else (float(sorted[mid - 1]) + float(sorted[mid])) * 0.5
+	)
+	var sq_sum := 0.0
+	var judder := zero_drops
+	for raw in _cam_speeds:
+		var s := float(raw)
+		var diff := s - mean
+		sq_sum += diff * diff
+		if median > 0.0 and (s < JUDDER_LOW_RATIO * median or s > JUDDER_HIGH_RATIO * median):
+			judder += 1
+	var cv := sqrt(sq_sum / float(n)) / mean
+	var max_ratio := float(sorted[n - 1]) / median if median > 0.0 else 1.0
+	return {
+		"samples": n,
+		"avg_speed": snappedf(mean, 0.01),
+		"cv": snappedf(cv, 0.001),
+		"max_ratio": snappedf(max_ratio, 0.01),
+		"judder_frames": judder,
+	}
+
+
+func _passenger_motion_summary() -> Dictionary:
+	var n := _pax_ratios.size()
+	var freezes := _pax_freeze_frames.size()
+	if n == 0:
+		return {
+			"samples": 0,
+			"p95_ratio": 1.0,
+			"max_ratio": 1.0,
+			"judder_frames": freezes,
+		}
+	var sorted := Array(_pax_ratios)
+	sorted.sort()
+	var judder := freezes
+	for raw in _pax_ratios:
+		if float(raw) > JUDDER_HIGH_RATIO:
+			judder += 1
+	var p95_idx := clampi(ceili(0.95 * float(n)) - 1, 0, n - 1)
+	return {
+		"samples": n,
+		"p95_ratio": snappedf(float(sorted[p95_idx]), 0.01),
+		"max_ratio": snappedf(float(sorted[n - 1]), 0.01),
+		"judder_frames": judder,
 	}
 
 
