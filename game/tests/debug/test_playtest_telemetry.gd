@@ -261,6 +261,122 @@ func test_hook_perf_summary_includes_camera_and_passenger_motion() -> void:
 	hook.detach()
 
 
+func test_motion_camera_key_switch_and_invalid_dt_guards() -> void:
+	var tel := PlaytestTelemetry.new()
+	var dt := 0.0166
+	var x := 0.0
+	tel.record_camera_pos(Vector3(x, 10.0, 0.0), dt)
+	# 10 smooth frames at 0.15 m/frame, then direct key switch to 10 smooth frames at 0.45 m/frame.
+	for i in 10:
+		x += 0.15
+		tel.record_camera_pos(Vector3(x, 10.0, 0.0), dt)
+	for i in 10:
+		x += 0.45
+		tel.record_camera_pos(Vector3(x, 10.0, 0.0), dt)
+
+	# Guard invalid dt_s values (must be ignored without corrupting state).
+	tel.record_camera_pos(Vector3(x + 10.0, 10.0, 0.0), 0.0)
+	tel.record_camera_pos(Vector3(x + 10.0, 10.0, 0.0), NAN)
+	tel.record_camera_pos(Vector3(x + 10.0, 10.0, 0.0), INF)
+	tel.record_passenger_positions({1: Vector3.ZERO}, 0.0)
+	tel.record_passenger_positions({1: Vector3.RIGHT}, NAN)
+	tel.record_passenger_positions({1: Vector3.RIGHT * 2.0}, INF)
+
+	var cam: Dictionary = tel.motion_summary()["camera"]
+	assert_int(cam["samples"]).is_equal(20)
+	assert_float(cam["max_ratio"]).is_equal_approx(3.0, 0.05)
+	assert_int(cam["judder_frames"]).is_equal(1)
+
+
+func test_motion_passenger_teleport_and_two_frame_pause_ignored() -> void:
+	var tel := PlaytestTelemetry.new()
+	var dt := 0.0166
+	tel.record_passenger_positions({1: Vector3(0.0, 0.0, 0.0)}, dt)
+	tel.record_passenger_positions({1: Vector3(0.04, 0.0, 0.0)}, dt)
+	# Teleport > PAX_TELEPORT_M (3.0 m) resets tracking for this passenger cleanly.
+	tel.record_passenger_positions({1: Vector3(5.0, 0.0, 0.0)}, dt)
+	tel.record_passenger_positions({1: Vector3(5.04, 0.0, 0.0)}, dt)
+	var teleport_pax: Dictionary = tel.motion_summary()["passengers"]
+	assert_int(teleport_pax["samples"]).is_equal(0)
+	assert_float(teleport_pax["max_ratio"]).is_equal_approx(1.0, 0.01)
+	assert_int(teleport_pax["judder_frames"]).is_equal(0)
+
+	# 2-frame intentional passenger stop does not trigger a 1-frame freeze hitch.
+	tel.reset_perf()
+	var px := 0.0
+	for i in 10:
+		if i != 4 and i != 5:
+			px += 0.04
+		tel.record_passenger_positions({1: Vector3(px, 0.0, 0.0)}, dt)
+	var stop_pax: Dictionary = tel.motion_summary()["passengers"]
+	assert_float(stop_pax["p95_ratio"]).is_equal_approx(1.0, 0.01)
+	assert_int(stop_pax["judder_frames"]).is_equal(0)
+
+
+func test_hook_prioritizes_moving_passengers_over_oldest_stationary_and_catches_freeze() -> void:
+	var scene := _minimal_scene()
+	var pax_sim := scene.get_child(2) as PassengerSim
+	var mock_views := MockPassengerViews.new()
+	mock_views.sim = pax_sim
+	scene.add_child(mock_views)
+	add_child(scene)
+
+	# 10 oldest passengers are stationary (seated); 2 newer passengers are actively walking.
+	for i in range(1, 11):
+		var s := _make_pax(pax_sim, i, Passenger.Stage.SEATED)
+		s.path = [Vector2i(3, 3)]
+		s.path_index = 0
+		var s_node := Node3D.new()
+		mock_views.add_child(s_node)
+		mock_views._nodes[i] = s_node
+
+	var walkers: Array[Passenger] = []
+	var walker_nodes: Array[Node3D] = []
+	for i in range(11, 13):
+		var w := _make_pax(pax_sim, i, Passenger.Stage.TO_GATE)
+		w.path = [Vector2i(3, 3), Vector2i(4, 3)]
+		w.path_index = 0
+		var w_node := Node3D.new()
+		mock_views.add_child(w_node)
+		mock_views._nodes[i] = w_node
+		walkers.append(w)
+		walker_nodes.append(w_node)
+
+	var hook := auto_free(HOOK.new()) as Node
+	hook.configure(true, _dir)
+	add_child(hook)
+	assert_bool(hook.attach(scene)).is_true()
+	hook.reset_perf()
+
+	var wx := 0.0
+	for frame in 12:
+		wx += 0.02 if frame % 2 == 0 else 0.06
+		walker_nodes[0].global_position = Vector3(wx, 0.0, 0.0)
+		walker_nodes[1].global_position = Vector3(wx, 0.0, 2.0)
+		hook._process(0.0166)
+
+	var pax_perf: Dictionary = hook.perf_summary()["motion"]["passengers"]
+	assert_int(pax_perf["samples"]).is_greater(0)
+	assert_float(pax_perf["p95_ratio"]).is_greater(1.8)
+	assert_int(pax_perf["judder_frames"]).is_greater(0)
+
+	# Verify 1-frame grace keeps a walker tracked through a 1-frame stall even if moving flag dips.
+	hook.reset_perf()
+	wx = 0.0
+	for frame in 8:
+		if frame == 4:
+			walkers[0].path_index = 1
+		else:
+			walkers[0].path_index = 0
+			wx += 0.04
+		walker_nodes[0].global_position = Vector3(wx, 0.0, 0.0)
+		walker_nodes[1].global_position = Vector3(float(frame) * 0.04, 0.0, 2.0)
+		hook._process(0.0166)
+
+	assert_int(hook.perf_summary()["motion"]["passengers"]["judder_frames"]).is_equal(1)
+	hook.detach()
+
+
 func test_playtest_state_new_summaries() -> void:
 	var clock := auto_free(SimClock.new()) as SimClock
 	clock.tick = GameCalendar.TICKS_PER_DAY + 60 * GameCalendar.TICKS_PER_MINUTE
@@ -706,3 +822,18 @@ func _paint_floor(grid: BuildGrid, rect: Rect2i) -> void:
 		for x in range(rect.position.x, rect.end.x):
 			edits.append(BuildEdit.paint_floor(Vector2i(x, y), BuildGrid.FLOOR_TILE, 1))
 	grid.apply_batch(edits)
+
+
+class MockPassengerViews:
+	extends PassengerViews
+
+	func _ready() -> void:
+		set_process(false)
+
+	func _exit_tree() -> void:
+		for n in [follow_anchor, ghosts, _ring, _markers, _pops, _props]:
+			if is_instance_valid(n) and not n.is_inside_tree():
+				n.free()
+
+	func _process(_delta: float) -> void:
+		pass

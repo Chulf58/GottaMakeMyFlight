@@ -135,6 +135,7 @@ var _pending_motion: Dictionary = {}
 var _last_motion_ms := -MOTION_INTERVAL_MS
 var _since_check := 0.0
 var _frame_ms := PackedFloat32Array()
+var _prev_tracked_pax: Dictionary = {}
 
 
 static func wants_enabled(
@@ -443,6 +444,7 @@ func perf_summary() -> Dictionary:
 ## Clears the collected frame-time and motion benchmark samples.
 func reset_perf() -> void:
 	_telemetry.reset_perf()
+	_prev_tracked_pax.clear()
 
 
 ## snapshot() as a JSON string, for a caller that wants text.
@@ -821,20 +823,51 @@ func _check_objects(found: Dictionary) -> void:
 func _sample_motion(delta: float) -> void:
 	var viewport := get_viewport()
 	var cam := viewport.get_camera_3d() if viewport != null else null
-	if cam != null and cam.is_inside_tree():
+	if is_instance_valid(cam) and cam.is_inside_tree():
 		_telemetry.record_camera_pos(cam.global_position, delta)
-	if views == null or passengers == null:
+	if not is_instance_valid(views) or not is_instance_valid(passengers):
 		return
-	var sampled := {}
+	var cap := PlaytestTelemetry.MAX_TRACKED_PAX
+	var active_tracked := {}
+	var grace_tracked := {}
+	var active_new := {}
+	var fallback := {}
 	for id in passengers.passenger_ids():
 		var p := passengers.get_passenger(id)
 		if p == null or p.is_done():
 			continue
 		var node: Node3D = views.node_for(id)
-		if node != null and node.is_inside_tree() and node.visible:
-			sampled[id] = node.global_position
-			if sampled.size() >= PlaytestTelemetry.MAX_TRACKED_PAX:
+		if not is_instance_valid(node) or not node.is_inside_tree() or not node.visible:
+			continue
+		var sim_moving := p.is_moving() or (p.walking_outside() and p.apron_mm < p.apron_total_mm())
+		var view_moving := (
+			views.tick_position(id, true).distance_squared_to(views.tick_position(id, false))
+			> 0.000001
+		)
+		var moving := sim_moving or view_moving
+		var pos := node.global_position
+		if moving and _prev_tracked_pax.has(id):
+			active_tracked[id] = pos
+			if active_tracked.size() >= cap:
 				break
+		elif not moving and int(_prev_tracked_pax.get(id, 0)) > 0:
+			grace_tracked[id] = pos
+		elif moving and active_new.size() < cap:
+			active_new[id] = pos
+		elif fallback.size() < cap:
+			fallback[id] = pos
+	var sampled := {}
+	var next_tracked := {}
+	for bucket in [active_tracked, grace_tracked, active_new, fallback]:
+		for id in bucket:
+			if sampled.size() >= cap:
+				break
+			sampled[id] = bucket[id]
+			if bucket == active_tracked or bucket == active_new:
+				next_tracked[id] = 1
+		if sampled.size() >= cap:
+			break
+	_prev_tracked_pax = next_tracked
 	_telemetry.record_passenger_positions(sampled, delta)
 
 
@@ -884,6 +917,7 @@ func _reset_session() -> void:
 	_last_motion_ms = -MOTION_INTERVAL_MS
 	_since_check = 0.0
 	_frame_ms.clear()
+	_prev_tracked_pax.clear()
 	_telemetry.reset()
 
 

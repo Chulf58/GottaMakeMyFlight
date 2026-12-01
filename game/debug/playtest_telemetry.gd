@@ -12,7 +12,6 @@ const PAX_MOVE_SPEED_MIN := 0.1
 const PAX_FREEZE_PREV_MIN := 0.25
 const PAX_FREEZE_CURR_MAX := 0.01
 const PAX_TELEPORT_M := 3.0
-const JUDDER_LOW_RATIO := 0.5
 const JUDDER_HIGH_RATIO := 1.8
 const VENUES: Array[String] = [
 	"cafe",
@@ -35,8 +34,11 @@ const VENUES: Array[String] = [
 
 var _perf_ms := PackedFloat32Array()
 var _cam_speeds := PackedFloat32Array()
+var _cam_adj_ratios := PackedFloat32Array()
 var _has_cam_pos := false
 var _last_cam_pos := Vector3.ZERO
+var _cam_prev_speed := 0.0
+var _cam_has_prev_speed := false
 var _cam_prev_moving := false
 var _cam_pending_zero_drop := false
 var _cam_frame_seq := 0
@@ -100,8 +102,11 @@ func reset() -> void:
 func reset_perf() -> void:
 	_perf_ms.clear()
 	_cam_speeds.clear()
+	_cam_adj_ratios.clear()
 	_has_cam_pos = false
 	_last_cam_pos = Vector3.ZERO
+	_cam_prev_speed = 0.0
+	_cam_has_prev_speed = false
 	_cam_prev_moving = false
 	_cam_pending_zero_drop = false
 	_cam_frame_seq = 0
@@ -119,11 +124,13 @@ func record_frame_ms(ms: float) -> void:
 
 
 func record_camera_pos(pos: Vector3, dt_s: float) -> void:
-	if dt_s <= 0.0:
+	if not (dt_s > 0.0) or not is_finite(dt_s):
 		return
 	if not _has_cam_pos:
 		_has_cam_pos = true
 		_last_cam_pos = pos
+		_cam_prev_speed = 0.0
+		_cam_has_prev_speed = false
 		_cam_prev_moving = false
 		_cam_pending_zero_drop = false
 		return
@@ -135,12 +142,24 @@ func record_camera_pos(pos: Vector3, dt_s: float) -> void:
 		if _cam_pending_zero_drop:
 			_cam_zero_drop_frames.append(_cam_frame_seq)
 			_cam_pending_zero_drop = false
-		_cam_speeds.append(dist / dt_s)
+		var speed := dist / dt_s
+		_cam_speeds.append(speed)
 		if _cam_speeds.size() > PERF_WINDOW:
 			_cam_speeds.remove_at(0)
+		if _cam_has_prev_speed and _cam_prev_speed > 0.0:
+			var ratio := maxf(speed / _cam_prev_speed, _cam_prev_speed / speed)
+			_cam_adj_ratios.append(ratio)
+			if _cam_adj_ratios.size() > PERF_WINDOW:
+				_cam_adj_ratios.remove_at(0)
+		_cam_prev_speed = speed
+		_cam_has_prev_speed = true
 		_cam_prev_moving = true
 	else:
-		_cam_pending_zero_drop = _cam_prev_moving
+		if _cam_prev_moving:
+			_cam_pending_zero_drop = true
+		else:
+			_cam_pending_zero_drop = false
+			_cam_has_prev_speed = false
 		_cam_prev_moving = false
 	while (
 		not _cam_zero_drop_frames.is_empty()
@@ -150,7 +169,7 @@ func record_camera_pos(pos: Vector3, dt_s: float) -> void:
 
 
 func record_passenger_positions(positions: Dictionary, dt_s: float) -> void:
-	if dt_s <= 0.0:
+	if not (dt_s > 0.0) or not is_finite(dt_s):
 		return
 	_pax_frame_seq += 1
 	for existing_id in _pax_track.keys():
@@ -275,22 +294,20 @@ func _camera_motion_summary() -> Dictionary:
 			"max_ratio": 1.0,
 			"judder_frames": zero_drops,
 		}
-	var sorted := Array(_cam_speeds)
-	sorted.sort()
-	var mid := n / 2
-	var median := (
-		float(sorted[mid]) if n % 2 == 1 else (float(sorted[mid - 1]) + float(sorted[mid])) * 0.5
-	)
 	var sq_sum := 0.0
-	var judder := zero_drops
 	for raw in _cam_speeds:
 		var s := float(raw)
 		var diff := s - mean
 		sq_sum += diff * diff
-		if median > 0.0 and (s < JUDDER_LOW_RATIO * median or s > JUDDER_HIGH_RATIO * median):
-			judder += 1
 	var cv := sqrt(sq_sum / float(n)) / mean
-	var max_ratio := float(sorted[n - 1]) / median if median > 0.0 else 1.0
+	var max_ratio := 1.0
+	var judder := zero_drops
+	for raw_ratio in _cam_adj_ratios:
+		var ratio := float(raw_ratio)
+		if ratio > max_ratio:
+			max_ratio = ratio
+		if ratio > JUDDER_HIGH_RATIO:
+			judder += 1
 	return {
 		"samples": n,
 		"avg_speed": snappedf(mean, 0.01),
