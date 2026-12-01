@@ -180,19 +180,42 @@ func fire(role: StaffMember.Role) -> bool:
 			var m := _members[i]
 			if m.role != role or m.state != state or m.slot != entry[1] or m.leaving:
 				continue
-			# A helper or a cleaner serves nobody, so it never waits for a service.
-			var serving := (
-				state == StaffMember.State.ON_DUTY
-				and not m.is_helper()
-				and m.role != StaffMember.Role.CLEANER
-			)
-			if serving and _in_service(m.station):
-				m.leaving = true
-			elif _send_out(m):
-				return true
-			staff_changed.emit()
-			return true
+			return _fire_one(m)
 	return false
+
+
+## Lets the specific hired member `id` go, using the same mid-service leaving
+## and walk-out rules as fire(). Returns false for unknown, already leaving, or
+## walking-out ids.
+func fire_member(id: int) -> bool:
+	return _fire_one(get_member(id))
+
+
+func _fire_one(m: StaffMember) -> bool:
+	if m == null or m.leaving or m.state == StaffMember.State.WALKING_OUT:
+		return false
+	if m.role == StaffMember.Role.RAMP:
+		if m.ramp_job == StaffMember.RampJob.NONE or m.ramp_job == StaffMember.RampJob.MARSHAL:
+			m.ramp_job = StaffMember.RampJob.NONE
+			m.ramp_shuttle_id = 0
+			m.ramp_flight_id = ""
+			_remove(m)
+		else:
+			m.leaving = true
+		staff_changed.emit()
+		return true
+	# A helper or a cleaner serves nobody, so it never waits for a service.
+	var serving := (
+		m.state == StaffMember.State.ON_DUTY
+		and not m.is_helper()
+		and m.role != StaffMember.Role.CLEANER
+	)
+	if serving and _in_service(m.station):
+		m.leaving = true
+	elif _send_out(m):
+		return true
+	staff_changed.emit()
+	return true
 
 
 ## Members of `role` still employed, those leaving included and those walking
@@ -838,15 +861,7 @@ func _fire_ramp() -> bool:
 			var m := _members[i]
 			if m.role != StaffMember.Role.RAMP or m.ramp_job != job or m.leaving:
 				continue
-			if job == StaffMember.RampJob.NONE or job == StaffMember.RampJob.MARSHAL:
-				m.ramp_job = StaffMember.RampJob.NONE
-				m.ramp_shuttle_id = 0
-				m.ramp_flight_id = ""
-				_remove(m)
-			else:
-				m.leaving = true
-			staff_changed.emit()
-			return true
+			return _fire_one(m)
 	return false
 
 

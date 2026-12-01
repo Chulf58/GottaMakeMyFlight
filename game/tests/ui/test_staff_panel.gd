@@ -119,9 +119,11 @@ func test_an_agent_fired_mid_service_shows_as_leaving_until_it_goes() -> void:
 
 func test_each_hire_button_shows_the_roles_daily_wage() -> void:
 	_make()
-	for role in [CHECKIN, SECURITY, StaffMember.Role.SHOP, StaffMember.Role.CLEANER]:
+	for role in StaffPanel.ROLES:
 		var wage := PriceTable.wage_of(role)
-		var text := _panel.hire_button(role).text
-		print("role %d: wage=%d button='%s'" % [role, wage, text])
+		var btn_text := _panel.hire_button(role).text
+		var wage_text := _panel.role_wage_text(role)
+		print("role %d: wage=%d button='%s' label='%s'" % [role, wage, btn_text, wage_text])
 		assert_int(wage).is_greater(0)
-		assert_str(text).is_equal("Hire · %d/day" % wage)
+		assert_str(btn_text).is_equal("+")
+		assert_str(wage_text).is_equal("$%d/day" % wage)
