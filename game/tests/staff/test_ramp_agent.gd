@@ -738,24 +738,23 @@ func test_staff_panel_tier1_5_cols_and_tier2_6_cols_fit_1280() -> void:
 
 	menu.staff_button.pressed.emit()
 	await await_idle_frame()
-	var cols := (panel.card().get_child(0) as Control).get_children()
 	var visible_tier1 := 0
-	for c in cols:
-		if (c as Control).visible:
+	for role in StaffPanel.ROLES:
+		if panel.is_role_visible(role):
 			visible_tier1 += 1
 	assert_int(visible_tier1).is_equal(4)
 	assert_bool(panel.is_role_visible(StaffMember.Role.SHOP)).is_false()
-	assert_bool((cols[cols.size() - 1] as Control).visible).is_false()
+	assert_bool(panel.is_role_visible(RAMP)).is_false()
 
-	# Unlock Tier 2 -> Ramp agents column reveals live, 6 columns fit inside 1280x720 without overlap.
+	# Unlock Tier 2 -> Ramp role card reveals live, 6 role cards fit inside 1280x720 without overlap.
 	unlocks._tier = 2
 	unlocks.tier_changed.emit(2)
 	await await_idle_frame()
 	var visible_tier2 := 0
 	var col_rects: Array[Rect2] = []
-	for c in cols:
-		var ctrl := c as Control
-		if ctrl.visible:
+	for role in StaffPanel.ROLES:
+		var ctrl := panel.role_column(role)
+		if ctrl != null and ctrl.visible:
 			visible_tier2 += 1
 			var r := ctrl.get_global_rect()
 			assert_bool(r.has_area()).is_true()
@@ -767,7 +766,8 @@ func test_staff_panel_tier1_5_cols_and_tier2_6_cols_fit_1280() -> void:
 	assert_float(card_rect.position.x).is_greater_equal(0.0)
 	assert_float(card_rect.end.x).is_less_equal(1280.0)
 	assert_float(card_rect.get_center().x).is_equal_approx(640.0, 2.0)
-	assert_str(panel.hire_button(RAMP).text).contains("70")
+	assert_str(panel.hire_button(RAMP).text).is_equal("+")
+	assert_str(panel.role_wage_text(RAMP)).contains("70")
 	panel.hire_button(RAMP).pressed.emit()
 	assert_int(_world.staff.count(RAMP)).is_equal(1)
 	assert_str(panel.counts_text(RAMP)).is_equal("1 hired, 0 on duty")

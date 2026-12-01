@@ -84,12 +84,12 @@ func test_the_card_is_no_longer_at_the_left_edge() -> void:
 	assert_float(rect.position.x).is_greater(144.0)
 	assert_float(rect.end.x).is_less_equal(1280.0)
 	assert_float(rect.end.y).is_less_equal(bar.position.y)
-	var cols := (card.get_child(0) as Control).get_children()
-	assert_int(cols.size()).is_equal(StaffPanel.ROLES.size())
 	var col_rects: Array[Rect2] = []
 	var btn_rects: Array[Rect2] = []
-	for i in cols.size():
-		var col_rect := (cols[i] as Control).get_global_rect()
+	for role in StaffPanel.ROLES:
+		var col := _panel.role_column(role)
+		assert_object(col).is_not_null()
+		var col_rect := col.get_global_rect()
 		assert_bool(col_rect.has_area()).is_true()
 		assert_bool(rect.encloses(col_rect)).is_true()
 		for prev in col_rects:
@@ -154,7 +154,9 @@ func test_the_hint_sits_above_the_bar_and_clear_of_the_card() -> void:
 	var hint := _panel.hint_card().get_global_rect()
 	var card := _panel.card().get_global_rect()
 	var bar := _menu.bar().get_global_rect()
-	assert_float(hint.end.y).is_less_equal(card.position.y)
+	assert_bool(hint.intersects(card)).is_false()
+	if hint.end.x > card.position.x and hint.position.x < card.end.x:
+		assert_float(hint.end.y).is_less_equal(card.position.y)
 	assert_float(hint.end.y).is_less(bar.position.y)
 	assert_float(hint.position.y).is_greater_equal(0.0)
 	assert_float(hint.position.x).is_greater_equal(0.0)

@@ -311,15 +311,14 @@ func test_staff_panel_training_ui_wallet_sandbox_and_retranslation() -> void:
 	assert_int(_w.staff.get_member(id2).level).is_equal(2)
 	assert_int(wallet.balance).is_equal(0)
 
-	# All 6 role columns with hired & trained members fit inside 1280x720 without overlap.
+	# All 6 role cards with hired & trained members fit inside 1280x720 without overlap.
 	for role in StaffPanel.ROLES:
 		_w.staff.hire(role)
 	await await_idle_frame()
-	var cols := (panel.card().get_child(0) as Control).get_children()
 	var col_rects: Array[Rect2] = []
-	for c in cols:
-		var ctrl := c as Control
-		if ctrl.visible:
+	for role in StaffPanel.ROLES:
+		var ctrl := panel.role_column(role)
+		if ctrl != null and ctrl.visible:
 			var r := ctrl.get_global_rect()
 			assert_bool(r.has_area()).is_true()
 			for prev in col_rects:

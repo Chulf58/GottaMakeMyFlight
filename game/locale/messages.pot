@@ -9379,3 +9379,71 @@ msgid "Next: {runway}, ${price}, works take {days} day"
 msgid_plural "Next: {runway}, ${price}, works take {days} days"
 msgstr[0] ""
 msgstr[1] ""
+
+#: ui/staff_panel_roster.gd
+msgid "{count} staff · Payroll: ${payroll}/day"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "${wage}/day"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "{role} · {summary}"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "No staff hired for this role yet. Use + above to hire."
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "+"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "-"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "Fire one {role}"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "{hired}/{duty} cleaning"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "{hired}/{jobs} jobs"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "{hired}/{stations} stations"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "Gate"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "Shop"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "Ramp"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "Locate"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "Center camera on {name}"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "Fire {name}"
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "Leaving · {activity}"
+msgstr ""

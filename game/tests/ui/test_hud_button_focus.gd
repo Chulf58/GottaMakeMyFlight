@@ -65,9 +65,17 @@ func test_every_staff_panel_button_is_focus_none() -> void:
 	panel.staff = _w.staff
 	add_child(panel)
 	var buttons := _buttons_of(panel)
-	# Hire and Fire for each StaffMember.Role (CHECKIN, SECURITY, GATE, SHOP, CLEANER, RAMP).
-	assert_int(buttons.size()).is_equal(StaffMember.Role.size() * 2)
+	# Close button + (Tab, Hire +, Fire -) for each StaffMember.Role.
+	assert_int(buttons.size()).is_equal(1 + StaffMember.Role.size() * 3)
 	for button in buttons:
+		assert_int(button.focus_mode).is_equal(Control.FOCUS_NONE)
+	_w.staff.hire(StaffMember.Role.CHECKIN)
+	_w.staff.hire(StaffMember.Role.GATE)
+	var with_members := _buttons_of(panel)
+	# +4 buttons on trainable Check-in card (Member, Locate, FireMember, Train)
+	# +3 buttons on fixed-speed Gate card (Member, Locate, FireMember).
+	assert_int(with_members.size()).is_equal(1 + StaffMember.Role.size() * 3 + 7)
+	for button in with_members:
 		assert_int(button.focus_mode).is_equal(Control.FOCUS_NONE)
 
 

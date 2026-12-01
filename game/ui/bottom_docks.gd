@@ -250,8 +250,12 @@ static func menu_clearance(
 		}
 	var menu_scale := menu.scale
 	var bar_w := menu.bar().get_combined_minimum_size().x * menu_scale.x
-	var tray_open := menu.is_tray_open() or (include_staff_open and menu.staff_open)
-	var unscaled_top := menu.stack_top()
+	var has_tray := menu.is_tray_open()
+	var has_status := menu.status_card() != null and menu.status_card().visible
+	var tray_open := has_tray or (include_staff_open and menu.staff_open)
+	var unscaled_top := (
+		menu.stack_top() if (has_tray or has_status) else float(BuildMenu.MARGIN + BuildMenu.BAR_H)
+	)
 	var stack_top := unscaled_top
 	if not menu_scale.is_equal_approx(Vector2.ONE):
 		var screen_y := (layer.y - unscaled_top) * menu_scale.y

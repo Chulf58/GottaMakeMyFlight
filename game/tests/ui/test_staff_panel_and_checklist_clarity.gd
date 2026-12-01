@@ -77,14 +77,12 @@ func test_staff_panel_shows_all_members_and_aligns_buttons_at_top() -> void:
 	_w.staff.hire(CLEANER)
 	await _settle()
 
-	var energy_box := _panel.card().find_child("CheckinEnergy", true, false) as VBoxContainer
-	var energy_scroll := (
-		_panel.card().find_child("CheckinEnergyScroll", true, false) as ScrollContainer
-	)
-	assert_object(energy_box).is_not_null()
-	assert_object(energy_scroll).is_not_null()
-	assert_int(energy_box.get_child_count()).is_equal(5)
-	for child in energy_box.find_children("*", "Label", true, false):
+	var roster_grid := _panel.card().find_child("CheckinRosterGrid", true, false) as GridContainer
+	var roster_scroll := _panel.card().find_child("RosterScroll", true, false) as ScrollContainer
+	assert_object(roster_grid).is_not_null()
+	assert_object(roster_scroll).is_not_null()
+	assert_int(roster_grid.get_child_count()).is_equal(5)
+	for child in roster_grid.find_children("*", "Label", true, false):
 		var lbl := child as Label
 		assert_str(lbl.text).not_contains("more")
 
@@ -97,16 +95,13 @@ func test_staff_panel_shows_all_members_and_aligns_buttons_at_top() -> void:
 		var fire_rect := _panel.fire_button(role).get_global_rect()
 		assert_float(hire_rect.position.y).is_equal_approx(expected_hire_y, 0.5)
 		assert_float(fire_rect.position.y).is_equal_approx(expected_fire_y, 0.5)
-		var col := _panel.role_column(role)
-		var title := col.get_child(0) as Label
 		var counts := (
 			_panel.card().find_child("%sCounts" % StaffPanel.ROLE_KEYS[role], true, false) as Label
 		)
-		assert_int(title.get_line_count()).is_equal(1)
 		assert_int(counts.get_line_count()).is_equal(1)
 
 	assert_float(expected_fire_y + _panel.fire_button(CHECKIN).size.y).is_less_equal(
-		energy_scroll.get_global_rect().position.y + 0.5
+		roster_scroll.get_global_rect().position.y + 0.5
 	)
 
 

@@ -33,6 +33,7 @@ extends CanvasLayer
 ## always shown.
 
 signal member_selected(member_id: int)
+signal locate_requested(member_id: int)
 
 const ROLES: Array[StaffMember.Role] = [
 	StaffMember.Role.CHECKIN,
@@ -63,12 +64,6 @@ const HINTS := {
 ## (card_lines()) one with the count for several. It uses the sign's words,
 ## "Wall gap".
 const GAP_HINT := "Wall gap: close the open edge of the outer wall, marked in red"
-## A column's least width: five roles fit centred over the bar,
-## six fit 1280x720 with single-line headers.
-const ROLE_WIDTH := 168.0
-const ROLE_WIDTH_SIX := 148.0
-const ROLE_SEPARATION := 10
-const ROLE_SEPARATION_SIX := 8
 const ENERGY_BAR_HEIGHT := 5.0
 const ENERGY_RESTED_COLOR := Color(0.35, 0.78, 0.45)
 const ENERGY_TIRED_COLOR := Color(0.9, 0.45, 0.25)
@@ -99,6 +94,8 @@ const GAP_POLL_S := 1.0
 @export var unlocks: BuildUnlocks
 @export var finances: Finances
 @export var goals: AirportGoals
+@export var camera: TycoonCamera
+@export var staff_views: StaffCharacters
 
 var wallet: Wallet:
 	set(value):
@@ -111,8 +108,8 @@ var wallet: Wallet:
 var gap_scans := 0
 
 var _card := PanelContainer.new()
-var _roles_box := HBoxContainer.new()
-var _columns: Dictionary = {}
+var _roster: StaffPanelRoster
+var _selected_role: StaffMember.Role = StaffMember.Role.CHECKIN
 var _unlocks: BuildUnlocks
 var _checklist := ChecklistCard.new()
 ## The card's title line.
@@ -130,15 +127,7 @@ var _enclosure_token: Array = []
 ## The gap lines read at the last poll, while the airport is open.
 var _gaps: Array[Dictionary] = []
 var _since_poll := 0.0
-## Role -> the Label with its counts, its Hire and its Fire button.
-var _counts: Dictionary = {}
-var _energy_scrolls: Dictionary = {}
-var _energy_boxes: Dictionary = {}
-var _role_titles: Dictionary = {}
-var _hire: Dictionary = {}
-var _fire: Dictionary = {}
 var _bound_wallet: Wallet
-var _retired_rows: Array[Node] = []
 var _pulsed_hire: Button
 var _pulse_tween: Tween
 var _right_pressing := false
@@ -169,8 +158,6 @@ func _ready() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
 		_retranslate()
-	elif what == NOTIFICATION_PREDELETE:
-		_flush_retired()
 
 
 func _input(event: InputEvent) -> void:
@@ -234,29 +221,61 @@ func card() -> PanelContainer:
 
 
 func hire_button(role: StaffMember.Role) -> Button:
-	return _hire[role]
+	return _roster.hire_button(role) if _roster != null else null
 
 
 func fire_button(role: StaffMember.Role) -> Button:
-	return _fire[role]
+	return _roster.fire_button(role) if _roster != null else null
+
+
+func role_tab_button(role: StaffMember.Role) -> Button:
+	return _roster.role_tab_button(role) if _roster != null else null
+
+
+func close_button() -> Button:
+	return _roster.close_button() if _roster != null else null
 
 
 func train_button(member_id: int) -> Button:
-	var node_name := "Train%d" % member_id
-	for role in _energy_boxes:
-		var btn := (_energy_boxes[role] as Node).find_child(node_name, true, false) as Button
-		if btn != null:
-			return btn
-	return null
+	return _roster.find_member_button("Train%d" % member_id) if _roster != null else null
 
 
 func member_button(member_id: int) -> Button:
-	var node_name := "Member%d" % member_id
-	for role in _energy_boxes:
-		var btn := (_energy_boxes[role] as Node).find_child(node_name, true, false) as Button
-		if btn != null:
-			return btn
-	return null
+	return _roster.find_member_button("Member%d" % member_id) if _roster != null else null
+
+
+func member_locate_button(member_id: int) -> Button:
+	return _roster.find_member_button("Locate%d" % member_id) if _roster != null else null
+
+
+func member_fire_button(member_id: int) -> Button:
+	return _roster.find_member_button("FireMember%d" % member_id) if _roster != null else null
+
+
+func select_role(role: StaffMember.Role) -> void:
+	if not is_role_visible(role):
+		return
+	if _selected_role != role:
+		_selected_role = role
+		if _roster != null:
+			_roster.reset_scroll()
+	refresh()
+
+
+func selected_role() -> StaffMember.Role:
+	return _selected_role
+
+
+func header_summary_text() -> String:
+	return _roster.header_summary_text() if _roster != null else ""
+
+
+func role_wage_text(role: StaffMember.Role) -> String:
+	return _roster.role_wage_text(role) if _roster != null else ""
+
+
+func role_coverage_text(role: StaffMember.Role) -> String:
+	return _roster.role_coverage_text(role) if _roster != null else ""
 
 
 func member_name_text(member_id: int) -> String:
@@ -278,7 +297,7 @@ func member_level_text(member_id: int) -> String:
 
 
 func role_column(role: StaffMember.Role) -> Control:
-	return _columns.get(role) as Control
+	return _roster.role_card(role) if _roster != null else null
 
 
 func is_role_visible(role: StaffMember.Role) -> bool:
@@ -288,6 +307,84 @@ func is_role_visible(role: StaffMember.Role) -> bool:
 
 func role_tooltip(role: StaffMember.Role) -> String:
 	return _role_tooltip(role)
+
+
+func role_title(role: StaffMember.Role) -> String:
+	return _role_name(role)
+
+
+func staying_count(role: StaffMember.Role) -> int:
+	return _staying(role)
+
+
+func resolve_wallet() -> Wallet:
+	return _resolve_wallet()
+
+
+func is_energy_shown() -> bool:
+	return _energy_visible()
+
+
+func close_panel() -> void:
+	_close_card()
+
+
+func hire_role(role: StaffMember.Role) -> void:
+	if staff != null:
+		staff.hire(role)
+
+
+func fire_role(role: StaffMember.Role) -> void:
+	if staff != null:
+		staff.fire(role)
+
+
+func fire_member_by_id(member_id: int) -> void:
+	if staff != null:
+		staff.fire_member(member_id)
+
+
+func train_member(member_id: int) -> void:
+	if staff != null:
+		staff.train(member_id, _resolve_wallet())
+
+
+func select_member(member_id: int) -> void:
+	member_selected.emit(member_id)
+
+
+func locate_member(member_id: int) -> void:
+	if staff == null:
+		return
+	var m := staff.get_member(member_id)
+	if m == null:
+		return
+	locate_requested.emit(member_id)
+	member_selected.emit(member_id)
+	var cam := _resolve_camera()
+	if cam == null:
+		return
+	var views := _resolve_staff_views()
+	if views != null and views.node_for(member_id) != null:
+		views.select(member_id)
+		var node := views.node_for(member_id)
+		cam.glide_to(node.global_position, minf(cam.distance, AlertStack.JUMP_DISTANCE))
+		return
+	if staff.sim == null:
+		return
+	var target: Variant = null
+	if not m.in_pool():
+		target = staff.world_position(m)
+	elif m.station != 0:
+		target = staff.sim.grid.cell_to_world(staff.spot_of(m.station, m.slot))
+	elif m.role == StaffMember.Role.RAMP and not staff.sim.layout.exits.is_empty():
+		var exit_door := staff.sim.layout.door_cell(staff.sim.grid, staff.sim.layout.exits[0])
+		target = staff.sim.grid.cell_to_world(exit_door)
+	elif not staff.sim.layout.entrances.is_empty():
+		var door := staff.sim.layout.door_cell(staff.sim.grid, staff.sim.layout.entrances[0])
+		target = staff.sim.grid.cell_to_world(door)
+	if target != null:
+		cam.glide_to(target, minf(cam.distance, AlertStack.JUMP_DISTANCE))
 
 
 ## The card's title line ("To open the airport", the starter line or "Your
@@ -470,14 +567,8 @@ func refresh() -> void:
 	_bind_wallet()
 	_track_opening()
 	_sync_role_columns()
-	for role in ROLES:
-		var counts_lbl := _counts[role] as Label
-		counts_lbl.text = counts_text(role)
-		var col := _columns.get(role) as Control
-		var col_w := col.custom_minimum_size.x if col != null else ROLE_WIDTH
-		_fit_single_line(counts_lbl, HudLayout.CAPTION, col_w)
-		(_fire[role] as Button).disabled = _staying(role) == 0
-		_refresh_energy_box(role)
+	if _roster != null:
+		_roster.refresh(_selected_role)
 	var prep_note := ""
 	if gate != null and gate.flights != null and gate.flights.opened_tick < 0:
 		prep_note = tr("Prep time — clock starts when staff reach stations")
@@ -762,12 +853,8 @@ func _unbind_wallet() -> void:
 
 
 func _on_wallet_changed(_balance: int) -> void:
-	if _card.visible and staff != null:
-		for role in ROLES:
-			_refresh_energy_box(role)
-		_fit_card()
-		if is_inside_tree():
-			_fit_card.call_deferred()
+	if _card.visible and staff != null and _roster != null:
+		_roster.refresh_member_details(_selected_role)
 
 
 func _on_member_state(_id: int, _state: StaffMember.State) -> void:
@@ -775,12 +862,8 @@ func _on_member_state(_id: int, _state: StaffMember.State) -> void:
 
 
 func _on_member_energy(_id: int, _energy: int) -> void:
-	if _card.visible:
-		for role in ROLES:
-			_refresh_energy_box(role)
-		_fit_card()
-		if is_inside_tree():
-			_fit_card.call_deferred()
+	if _card.visible and _roster != null:
+		_roster.refresh_member_details(_selected_role)
 
 
 ## A load opens or closes the airport without an opening to announce. The gate
@@ -871,69 +954,39 @@ func _shop_visible() -> bool:
 
 
 func _sync_role_columns() -> void:
-	var ramp_col: Control = _columns.get(StaffMember.Role.RAMP)
-	if ramp_col != null:
-		ramp_col.visible = _ramp_visible()
-	var shop_col: Control = _columns.get(StaffMember.Role.SHOP)
-	if shop_col != null:
-		shop_col.visible = _shop_visible()
-	var visible_count := 0
-	for role in _columns:
-		if (_columns[role] as Control).visible:
-			visible_count += 1
-	var col_w := ROLE_WIDTH_SIX if visible_count >= 6 else ROLE_WIDTH
-	var sep := ROLE_SEPARATION_SIX if visible_count >= 6 else ROLE_SEPARATION
-	_roles_box.add_theme_constant_override("separation", sep)
-	for role in _columns:
-		(_columns[role] as Control).custom_minimum_size = Vector2(col_w, 0.0)
-		if _role_titles.has(role):
-			var title_lbl := _role_titles[role] as Label
-			title_lbl.custom_minimum_size.x = col_w
-			_fit_single_line(title_lbl, HudLayout.CAPTION, col_w)
-		if _counts.has(role):
-			var counts_lbl := _counts[role] as Label
-			counts_lbl.custom_minimum_size.x = col_w
-			_fit_single_line(counts_lbl, HudLayout.CAPTION, col_w)
+	if _roster != null:
+		_selected_role = _roster.sync_role_visibility(
+			_selected_role, _ramp_visible(), _shop_visible()
+		)
 	_fit_card()
 
 
 func _fit_card() -> void:
 	var vp := get_viewport()
-	var viewport_h := vp.get_visible_rect().size.y if vp != null else 864.0
+	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(1536.0, 864.0)
 	var bottom_clear := float(BuildMenu.MARGIN + BuildMenu.BAR_H + BuildMenu.GAP)
-	var max_card_h := maxf(120.0, viewport_h - TopRow.SHEET_TOP - bottom_clear)
-	var style := _card.get_theme_stylebox("panel")
-	var card_pad := style.get_minimum_size().y if style != null else 0.0
-	var max_chrome := 0.0
-	for role in _columns:
-		var col := _columns[role] as VBoxContainer
-		if col == null or not col.visible:
-			continue
-		var scroll := _energy_scrolls.get(role) as ScrollContainer
-		var col_sep := col.get_theme_constant("separation")
-		var chrome := 0.0
-		var child_count := 0
-		for child in col.get_children():
-			var ctrl := child as Control
-			if ctrl == null or not ctrl.visible or ctrl == scroll:
-				continue
-			chrome += ctrl.get_combined_minimum_size().y
-			child_count += 1
-		if scroll != null and scroll.visible:
-			child_count += 1
-		chrome += maxf(0, child_count - 1) * col_sep
-		max_chrome = maxf(max_chrome, chrome)
-	var max_energy_h := maxf(0.0, max_card_h - card_pad - max_chrome)
-	for role in _energy_scrolls:
-		var scroll := _energy_scrolls[role] as ScrollContainer
-		var box := _energy_boxes.get(role) as VBoxContainer
-		if scroll == null or box == null or not scroll.visible:
-			continue
-		var wanted := minf(box.get_combined_minimum_size().y, max_energy_h)
-		if not is_equal_approx(scroll.custom_minimum_size.y, wanted):
-			scroll.custom_minimum_size.y = wanted
-	_card.reset_size()
+	var clear_left := float(HudLayout.MARGIN + HudLayout.LIST_W + HudLayout.GAP)
+	var clear_right := float(HudLayout.MARGIN + HudLayout.RAIL_W + HudLayout.GROUP_GAP)
+	var rail_clear_w := (
+		2.0 * minf(vp_size.x * 0.5 - clear_left, vp_size.x * 0.5 - clear_right) - 2.0
+	)
+	var max_w := maxf(320.0, vp_size.x - 2.0 * float(HudLayout.MARGIN))
+	if rail_clear_w >= 480.0:
+		max_w = minf(max_w, rail_clear_w)
+	var card_w := minf(StaffPanelRoster.CARD_W, max_w)
+	var card_h := minf(
+		StaffPanelRoster.CARD_H, maxf(200.0, vp_size.y - TopRow.SHEET_TOP - bottom_clear)
+	)
+	var wanted := Vector2(card_w, card_h)
+	if not _card.custom_minimum_size.is_equal_approx(wanted):
+		_card.custom_minimum_size = wanted
 	BuildMenu.anchor_bottom_centre(_card, bottom_clear)
+	_card.offset_left = -card_w * 0.5
+	_card.offset_right = card_w * 0.5
+	_card.offset_top = -bottom_clear - card_h
+	_card.offset_bottom = -bottom_clear
+	if not _card.size.is_equal_approx(wanted):
+		_card.size = wanted
 
 
 func _on_flight_state(id: String, new_state: int) -> void:
@@ -977,58 +1030,10 @@ func _build() -> void:
 	_card.name = "StaffCard"
 	_card.theme = BuildMenu.HUD_THEME
 	_card.add_to_group(BottomDocks.BOTTOM_STACK_GROUP)
-	BuildMenu.anchor_bottom_centre(_card, BuildMenu.MARGIN + BuildMenu.BAR_H + BuildMenu.GAP)
+	_roster = StaffPanelRoster.new(self)
+	_card.add_child(_roster)
+	_fit_card()
 	add_child(_card)
-	_roles_box.add_theme_constant_override("separation", ROLE_SEPARATION)
-	_card.add_child(_roles_box)
-	for role in ROLES:
-		var tip := _role_tooltip(role)
-		var column := VBoxContainer.new()
-		column.custom_minimum_size = Vector2(ROLE_WIDTH, 0.0)
-		column.mouse_filter = Control.MOUSE_FILTER_PASS
-		column.tooltip_text = tip
-		_columns[role] = column
-		_roles_box.add_child(column)
-		var role_title := _single_line_label(_role_name(role), &"HudCardName")
-		role_title.name = "%sTitle" % ROLE_KEYS[role]
-		role_title.custom_minimum_size.x = ROLE_WIDTH
-		role_title.mouse_filter = Control.MOUSE_FILTER_PASS
-		role_title.tooltip_text = tip
-		_role_titles[role] = role_title
-		column.add_child(role_title)
-		var counts := _single_line_label("", &"HudSmall")
-		counts.name = "%sCounts" % ROLE_KEYS[role]
-		counts.custom_minimum_size.x = ROLE_WIDTH
-		counts.add_theme_font_size_override("font_size", HudLayout.CAPTION)
-		counts.mouse_filter = Control.MOUSE_FILTER_PASS
-		counts.tooltip_text = tip
-		column.add_child(counts)
-		_counts[role] = counts
-		var row := VBoxContainer.new()
-		row.name = "%sActions" % ROLE_KEYS[role]
-		row.add_theme_constant_override("separation", 4)
-		column.add_child(row)
-		_hire[role] = _button(row, "Hire%s" % ROLE_KEYS[role], hire_text(role), &"HudButtonTeal")
-		(_hire[role] as Button).tooltip_text = tip
-		_fire[role] = _button(
-			row, "Fire%s" % ROLE_KEYS[role], tr("Fire", "staff button"), &"HudButtonCoral"
-		)
-		(_hire[role] as Button).pressed.connect(func() -> void: staff.hire(role))
-		(_fire[role] as Button).pressed.connect(func() -> void: staff.fire(role))
-		var energy_scroll := ScrollContainer.new()
-		energy_scroll.name = "%sEnergyScroll" % ROLE_KEYS[role]
-		energy_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		energy_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		energy_scroll.visible = false
-		column.add_child(energy_scroll)
-		_energy_scrolls[role] = energy_scroll
-		var energy_box := VBoxContainer.new()
-		energy_box.name = "%sEnergy" % ROLE_KEYS[role]
-		energy_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		energy_box.add_theme_constant_override("separation", 2)
-		energy_box.visible = false
-		energy_scroll.add_child(energy_box)
-		_energy_boxes[role] = energy_box
 	_build_hint()
 
 
@@ -1042,12 +1047,14 @@ func _on_checklist_row_activated(action: Dictionary) -> void:
 		if not menu.staff_open:
 			menu.press_staff()
 		if action.has("role"):
-			_pulse_hire(action["role"] as StaffMember.Role)
+			var target_role := action["role"] as StaffMember.Role
+			select_role(target_role)
+			_pulse_hire(target_role)
 
 
 func _pulse_hire(role: StaffMember.Role) -> void:
 	_stop_hire_pulse()
-	var btn := _hire.get(role) as Button
+	var btn := hire_button(role)
 	if btn == null:
 		return
 	_pulsed_hire = btn
@@ -1108,7 +1115,13 @@ func _fit_checklist() -> void:
 		0.0, LeftColumn.room_below(_hint_box.offset_top, layer, bar_w) - float(HudLayout.GAP)
 	)
 	room = minf(room, _menu_stack_room(layer))
+	var prev_runs := _checklist.fit_runs()
 	_checklist.fit(room - _hint_box.get_theme_stylebox("panel").get_minimum_size().y)
+	if (
+		_checklist.fit_runs() != prev_runs
+		or _hint_box.size.y > _hint_box.get_combined_minimum_size().y + 0.5
+	):
+		_hint_box.size = Vector2(float(HudLayout.LIST_W), _hint_box.get_combined_minimum_size().y)
 
 
 func _menu_stack_room(layer: Vector2) -> float:
@@ -1142,60 +1155,25 @@ func fade_for(ghost: Rect2, delta: float) -> void:
 	_checklist.set_click_through(covered)
 
 
-func _label(text: String, variation: StringName) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.theme_type_variation = variation
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	return label
+func _resolve_camera() -> TycoonCamera:
+	if camera != null:
+		return camera
+	if get_parent() != null:
+		camera = get_parent().get_node_or_null("TycoonCamera") as TycoonCamera
+	return camera
 
 
-func _single_line_label(text: String, variation: StringName) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.theme_type_variation = variation
-	label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	return label
-
-
-func _fit_single_line(label: Label, base_size: int, width: float) -> void:
-	var font := label.get_theme_font("font")
-	if font != null and label.text != "":
-		label.add_theme_font_size_override(
-			"font_size", HudLayout.fit_size(label.text, font, base_size, width, 1)
-		)
-	else:
-		label.add_theme_font_size_override("font_size", base_size)
-
-
-func _button(row: Control, node_name: String, text: String, variation: StringName) -> Button:
-	var button := Button.new()
-	button.name = node_name
-	button.text = text
-	# A clicked button must not keep keyboard focus: Space (pause) would press it again.
-	button.focus_mode = Control.FOCUS_NONE
-	button.theme_type_variation = variation
-	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(button)
-	return button
+func _resolve_staff_views() -> StaffCharacters:
+	if staff_views != null:
+		return staff_views
+	if get_parent() != null:
+		staff_views = get_parent().get_node_or_null("StaffCharacters") as StaffCharacters
+	return staff_views
 
 
 func _retranslate() -> void:
-	for role in ROLES:
-		var tip := _role_tooltip(role)
-		if _columns.has(role):
-			(_columns[role] as Control).tooltip_text = tip
-		if _role_titles.has(role):
-			(_role_titles[role] as Label).text = _role_name(role)
-			(_role_titles[role] as Label).tooltip_text = tip
-		if _counts.has(role):
-			(_counts[role] as Label).tooltip_text = tip
-		if _hire.has(role):
-			(_hire[role] as Button).text = hire_text(role)
-			(_hire[role] as Button).tooltip_text = tip
-		if _fire.has(role):
-			(_fire[role] as Button).text = tr("Fire", "staff button")
+	if _roster != null:
+		_roster.retranslate(_selected_role)
 	if _open_cue != "" and gate != null:
 		var contract := gate.flights.contract_of(FlightSim.DEFAULT_ID)
 		if not contract.is_empty():
@@ -1207,110 +1185,3 @@ func _retranslate() -> void:
 			var world := HintRules.read_world(staff.sim, hiring_hint_roles())
 			_gaps = Checklist.gap_lines(world, staff.sim.layout.seats.size(), _lock_texts())
 		refresh()
-
-
-func _flush_retired() -> void:
-	for node in _retired_rows:
-		if is_instance_valid(node):
-			node.free()
-	_retired_rows.clear()
-
-
-func _refresh_energy_box(role: StaffMember.Role) -> void:
-	var box := _energy_boxes.get(role) as VBoxContainer
-	var scroll := _energy_scrolls.get(role) as ScrollContainer
-	if box == null or staff == null:
-		return
-	for child in box.get_children():
-		box.remove_child(child)
-		_retired_rows.append(child)
-	if not _retired_rows.is_empty() and is_inside_tree():
-		_flush_retired.call_deferred()
-	var members: Array[StaffMember] = []
-	for id in staff.member_ids():
-		var m := staff.get_member(id)
-		if m != null and m.role == role and m.state != StaffMember.State.WALKING_OUT:
-			members.append(m)
-	box.visible = not members.is_empty()
-	if scroll != null:
-		scroll.visible = not members.is_empty()
-		if members.is_empty():
-			scroll.custom_minimum_size.y = 0.0
-	if members.is_empty():
-		return
-	var active_wallet := _resolve_wallet()
-	var show_energy := _energy_visible()
-	for m in members:
-		var member_id := m.id
-		var entry := VBoxContainer.new()
-		entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		entry.add_theme_constant_override("separation", 1)
-		var name_btn := Button.new()
-		name_btn.name = "Member%d" % member_id
-		name_btn.text = member_name_text(member_id)
-		name_btn.focus_mode = Control.FOCUS_NONE
-		name_btn.theme_type_variation = &"HudButtonCompact"
-		name_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		name_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		name_btn.clip_text = true
-		name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_btn.add_theme_font_size_override("font_size", HudLayout.CAPTION)
-		name_btn.tooltip_text = tr("Inspect {name}").format({"name": name_btn.text})
-		name_btn.pressed.connect(func() -> void: member_selected.emit(member_id))
-		entry.add_child(name_btn)
-		if show_energy:
-			var lbl := _label(member_energy_text(m.id), &"HudSmall")
-			lbl.name = "EnergyLabel%d" % member_id
-			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			entry.add_child(lbl)
-			var bar := ProgressBar.new()
-			bar.name = "EnergyBar%d" % member_id
-			bar.show_percentage = false
-			bar.min_value = StaffMember.ENERGY_MIN
-			bar.max_value = StaffMember.ENERGY_MAX
-			bar.value = m.energy
-			bar.custom_minimum_size = Vector2(0.0, ENERGY_BAR_HEIGHT)
-			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			var fill := StyleBoxFlat.new()
-			fill.bg_color = (
-				ENERGY_BREAK_COLOR
-				if m.is_on_break()
-				else (ENERGY_TIRED_COLOR if m.is_tired() else ENERGY_RESTED_COLOR)
-			)
-			bar.add_theme_stylebox_override("fill", fill)
-			entry.add_child(bar)
-		if StaffSim.is_role_trainable(role):
-			var train_row := HBoxContainer.new()
-			train_row.add_theme_constant_override("separation", 4)
-			var lv_lbl := _label(member_level_text(m.id), &"HudSmall")
-			lv_lbl.name = "Level%d" % m.id
-			lv_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-			lv_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			train_row.add_child(lv_lbl)
-			if m.level < StaffMember.LEVEL_MAX:
-				var cost := PriceTable.staff_train_cost(m.level)
-				var btn := Button.new()
-				btn.name = "Train%d" % m.id
-				btn.text = tr("Train ${cost}").format({"cost": cost})
-				btn.focus_mode = Control.FOCUS_NONE
-				btn.theme_type_variation = &"HudButtonCompact"
-				btn.add_theme_font_size_override("font_size", HudLayout.CAPTION)
-				var cannot_train := m.leaving or m.state == StaffMember.State.LEAVING_SHIFT
-				btn.disabled = (
-					cannot_train or (active_wallet != null and not active_wallet.can_afford(cost))
-				)
-				btn.tooltip_text = tr("Upgrade work speed to +{pct}%").format({"pct": m.level * 15})
-				btn.pressed.connect(func() -> void: staff.train(member_id, _resolve_wallet()))
-				train_row.add_child(btn)
-			else:
-				var max_lbl := _label(tr("Max"), &"HudSmall")
-				max_lbl.name = "Max%d" % m.id
-				max_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-				train_row.add_child(max_lbl)
-			entry.add_child(train_row)
-		else:
-			var fixed_lbl := _label(tr("Fixed speed"), &"HudHint")
-			fixed_lbl.name = "FixedSpeed%d" % m.id
-			fixed_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			entry.add_child(fixed_lbl)
-		box.add_child(entry)
