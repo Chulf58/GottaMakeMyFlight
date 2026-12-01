@@ -320,15 +320,27 @@ func test_visit_funnel_tracks_arrivals_bus_parked_taxi_and_car() -> void:
 	var flights := auto_free(FlightSim.new()) as FlightSim
 	flights.clock = clock
 	var landside := auto_free(LandsideSim.new()) as LandsideSim
+	landside.lots_built = [true]
 	sim.landside = landside
 	sim.bind(clock, flights, grid)
 
 	var v_parked := LandsideVehicle.new()
 	v_parked.id = 201
 	v_parked.kind = LandsideVehicle.Kind.CAR
-	v_parked.pickup_ready = true
+	v_parked.stage = LandsideVehicle.Stage.PARKED
+	v_parked.lot = 0
+	v_parked.claimants = [302, 305] as Array[int]
 	landside._vehicles.append(v_parked)
 	landside._by_id[201] = v_parked
+
+	var v_parked_timeout := LandsideVehicle.new()
+	v_parked_timeout.id = 204
+	v_parked_timeout.kind = LandsideVehicle.Kind.CAR
+	v_parked_timeout.stage = LandsideVehicle.Stage.PARKED
+	v_parked_timeout.lot = 0
+	v_parked_timeout.claimants = [306] as Array[int]
+	landside._vehicles.append(v_parked_timeout)
+	landside._by_id[204] = v_parked_timeout
 
 	var v_taxi := LandsideVehicle.new()
 	v_taxi.id = 202
@@ -342,13 +354,34 @@ func test_visit_funnel_tracks_arrivals_bus_parked_taxi_and_car() -> void:
 	landside._vehicles.append(v_car)
 	landside._by_id[203] = v_car
 
+	# Airside apron shuttle ON_BUS must NOT count toward landside arrivals.pickup["bus"].
 	var p_bus := _make_arrival(sim, 301, Passenger.Stage.ON_BUS, 10)
 	tel.on_stage_changed(sim, p_bus, 20)
+	p_bus.stage = Passenger.Stage.TO_ROAD_EXIT
+	tel.on_stage_changed(sim, p_bus, 22)
+	tel.on_arrival_finished(sim, p_bus, 25)
 
-	var p_park := _make_arrival(sim, 302, Passenger.Stage.TO_PARKED_CAR, 10)
-	p_park.pickup_vehicle = 201
-	tel.on_stage_changed(sim, p_park, 21)
-	tel.on_arrival_finished(sim, p_park, 30)
+	# 2-passenger party sharing a parked car: first claimant boards while pickup_ready is false.
+	var p_park1 := _make_arrival(sim, 302, Passenger.Stage.TO_PARKED_CAR, 10)
+	p_park1.pickup_vehicle = 201
+	var p_park2 := _make_arrival(sim, 305, Passenger.Stage.TO_PARKED_CAR, 10)
+	p_park2.pickup_vehicle = 201
+	tel.on_stage_changed(sim, p_park1, 21)
+	tel.on_stage_changed(sim, p_park2, 21)
+	assert_bool(landside.board_parked_car(201, 302)).is_true()
+	assert_bool(v_parked.pickup_ready).is_false()
+	tel.on_arrival_finished(sim, p_park1, 30)
+	assert_bool(landside.board_parked_car(201, 305)).is_true()
+	assert_bool(v_parked.pickup_ready).is_true()
+	tel.on_arrival_finished(sim, p_park2, 31)
+
+	# Timed-out TO_PARKED_CAR passenger released via release_claim must count vanish+timeout.
+	var p_park_timeout := _make_arrival(sim, 306, Passenger.Stage.TO_PARKED_CAR, 10)
+	p_park_timeout.pickup_vehicle = 204
+	p_park_timeout.stage_tick = 10
+	tel.on_stage_changed(sim, p_park_timeout, 21)
+	landside.release_claim(204, 306)
+	tel.on_arrival_finished(sim, p_park_timeout, 10 + PassengerArrivals.ARRIVAL_MAX_LIFETIME_TICKS)
 
 	var p_taxi := _make_arrival(sim, 303, Passenger.Stage.WAIT_CURB_PICKUP, 10)
 	var p_car := _make_arrival(sim, 304, Passenger.Stage.WAIT_CURB_PICKUP, 10)
@@ -360,11 +393,112 @@ func test_visit_funnel_tracks_arrivals_bus_parked_taxi_and_car() -> void:
 	tel.on_arrival_finished(sim, p_car, 31)
 
 	var pickup: Dictionary = tel.visit_funnel()["arrivals"]["pickup"]
-	assert_int(pickup["bus"]).is_equal(1)
-	assert_int(pickup["parked"]).is_equal(1)
+	assert_int(pickup["bus"]).is_equal(0)
+	assert_int(pickup["walk"]).is_equal(1)
+	assert_int(pickup["parked"]).is_equal(2)
 	assert_int(pickup["taxi"]).is_equal(1)
 	assert_int(pickup["car"]).is_equal(1)
-	assert_int(pickup["vehicle"]).is_equal(3)
+	assert_int(pickup["vehicle"]).is_equal(4)
+	assert_int(pickup["vanish"]).is_equal(1)
+	assert_int(pickup["timeout"]).is_equal(1)
+	assert_bool(tel._arrival_claims.is_empty()).is_true()
+	assert_bool(tel._arrival_parked.is_empty()).is_true()
+	assert_bool(tel._arrival_parked_claimed.is_empty()).is_true()
+	assert_bool(tel._arrival_road_walk.is_empty()).is_true()
+
+
+func test_free_venue_same_tick_followup_visit_not_miscounted() -> void:
+	var tel := PlaytestTelemetry.new()
+	var sim := auto_free(PassengerSim.new()) as PassengerSim
+	var clock := auto_free(SimClock.new()) as SimClock
+	var grid := BuildGrid.new(Vector2i(16, 16))
+	_paint_floor(grid, Rect2i(1, 1, 10, 10))
+	var lg_room := grid.apply(BuildEdit.place_room(Rect2i(2, 2, 2, 3), &"lounge")).room_id
+	var flights := auto_free(FlightSim.new()) as FlightSim
+	flights.clock = clock
+	sim.bind(clock, flights, grid)
+
+	var p := _make_pax(sim, 401, Passenger.Stage.SHOP_BROWSE)
+	p.stage_tick = 20
+	var sv := ShopVisit.new()
+	sv.passenger = 401
+	sv.room = lg_room
+	sv.deadline = 500
+	sv.resume_stage = Passenger.Stage.TO_GATE
+	sim.shops._core._visits[401] = sv
+	tel.on_stage_changed(sim, p, 20)
+
+	var end_tick := 20 + RoomTypes.get_type(&"lounge").dwell_ticks
+	p.stage = Passenger.Stage.TO_GATE
+	sim.shops._core._visits.erase(401)
+	tel.on_stage_changed(sim, p, end_tick)
+
+	# Follow-up toilet visit starts on the very same tick before on_tick().
+	var tv := ToiletVisit.new()
+	tv.passenger = 401
+	tv.room = 99
+	sim.toilets._core._visits[401] = tv
+	p.stage = Passenger.Stage.TOILET_WALK
+	tel.on_stage_changed(sim, p, end_tick)
+	tel.on_tick(sim, end_tick)
+
+	var lg_counts: Dictionary = tel.visit_funnel()["venues"]["lounge"]
+	assert_int(lg_counts["started"]).is_equal(1)
+	assert_int(lg_counts["completed"]).is_equal(1)
+	assert_int(lg_counts["abandoned"]).is_equal(0)
+
+
+func test_refusal_venue_narrows_by_cleared_side_without_mutating_layout() -> void:
+	var tel := PlaytestTelemetry.new()
+	var sim := auto_free(PassengerSim.new()) as PassengerSim
+	var clock := auto_free(SimClock.new()) as SimClock
+	var grid := BuildGrid.new(Vector2i(16, 16))
+	_paint_floor(grid, Rect2i(1, 1, 14, 14))
+	# Divider wall across row y = 8 separating landside (y < 8) and airside (y >= 8).
+	var wall_edits: Array[BuildEdit] = []
+	for x in range(1, 15):
+		wall_edits.append(
+			BuildEdit.place_wall(Vector2i(x, 8), BuildGrid.Side.NORTH, BuildGrid.WallKind.PLAIN)
+		)
+	grid.apply_batch(wall_edits)
+	EnclosureKit.close_floor(grid)
+	var bar_room := grid.apply(BuildEdit.place_room(Rect2i(2, 2, 4, 4), &"bar")).room_id
+	assert_bool(grid.apply(BuildEdit.place_object(&"bar_counter", Vector2i(3, 2), 0)).ok).is_true()
+	var cafe_room := grid.apply(BuildEdit.place_room(Rect2i(2, 10, 4, 4), &"cafe")).room_id
+	(
+		assert_bool(grid.apply(BuildEdit.place_object(&"cafe_counter", Vector2i(3, 10), 0)).ok)
+		. is_true()
+	)
+	assert_bool(grid.apply(BuildEdit.place_object(&"cafe_table", Vector2i(2, 13), 0)).ok).is_true()
+	assert_int(bar_room).is_greater(0)
+	assert_int(cafe_room).is_greater(0)
+
+	var flights := auto_free(FlightSim.new()) as FlightSim
+	flights.clock = clock
+	sim.bind(clock, flights, grid)
+	sim.cafes.refresh()
+	assert_int(sim.cafes.layout.cafes.size()).is_equal(2)
+	sim.cafes._layout_dirty = true
+
+	var p_land := _make_pax(sim, 501, Passenger.Stage.TO_SECURITY)
+	p_land.at = Vector2i(2, 6)
+	p_land.cleared = false
+	p_land.cafe_cooldown = 100 + CafeSim.HUNGER_RETRY_TICKS
+
+	var p_air := _make_pax(sim, 502, Passenger.Stage.TO_GATE)
+	p_air.at = Vector2i(2, 11)
+	p_air.cleared = true
+	p_air.cafe_cooldown = 100 + CafeSim.HUNGER_RETRY_TICKS
+
+	tel.on_tick(sim, 100)
+	assert_bool(sim.cafes._layout_dirty).is_true()
+	assert_int(tel.visit_funnel()["venues"]["bar"]["refused"]).is_equal(1)
+	assert_int(tel.visit_funnel()["venues"]["cafe"]["refused"]).is_equal(1)
+
+	# Verify _security_counted prunes once passenger finishes.
+	p_air.stage = Passenger.Stage.MADE
+	tel.on_tick(sim, 101)
+	assert_bool(tel._security_counted.has(502)).is_false()
 
 
 func _minimal_scene() -> Node3D:
