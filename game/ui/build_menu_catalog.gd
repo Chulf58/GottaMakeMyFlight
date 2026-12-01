@@ -46,7 +46,6 @@ const CATEGORIES := [
 			BuildMode.Tool.SEARCH_TABLE,
 			BuildMode.Tool.CONFISCATION_BIN,
 			BuildMode.Tool.BELT,
-			BuildMode.Tool.BAY_DOOR,
 			BuildMode.Tool.BAG_ROOM,
 			BuildMode.Tool.BAGGAGE_CLAIM,
 			BuildMode.Tool.BREAK_ROOM,
@@ -134,6 +133,7 @@ const TEMPLATES_PAGE := -2
 const ROOM_CONTEXT := -3
 ## Room-only furniture tools hidden from main category tabs, mapped to their owning RoomTypes id(s).
 const ROOM_TOOL_OWNERS := {
+	BuildMode.Tool.BAY_DOOR: [&"bag_room"],
 	BuildMode.Tool.CART: [&"bag_room"],
 	BuildMode.Tool.CLAIM_CAROUSEL: [&"baggage_claim"],
 	BuildMode.Tool.TOILET_STALL: [&"toilet"],
@@ -169,7 +169,7 @@ const ROOM_TOOLS := {
 		BuildMode.Tool.BOOTH,
 	],
 	&"bag_room": [BuildMode.Tool.BAY_DOOR, BuildMode.Tool.BELT, BuildMode.Tool.CART],
-	&"baggage_claim": [BuildMode.Tool.CLAIM_CAROUSEL, BuildMode.Tool.BELT],
+	&"baggage_claim": [BuildMode.Tool.CLAIM_CAROUSEL],
 	&"toilet": [BuildMode.Tool.TOILET_STALL, BuildMode.Tool.TOILET_SINK],
 	&"kiosk": [BuildMode.Tool.KIOSK_COUNTER, BuildMode.Tool.KIOSK_DISPLAY],
 	&"pharmacy": [BuildMode.Tool.PHARMACY_COUNTER, BuildMode.Tool.PHARMACY_SHELF],
