@@ -48,6 +48,7 @@ const BUS_FORECOURT_PASS_X := 31.0
 const BUS_FORECOURT_JOIN_X := -26.0
 const BUS_FORECOURT_OUT_X := -36.0
 const BUS_STAND_HALF_M := 0.2
+const BUS_AXIS_RAMP_MM := 11000
 ## A slot is on the deck whose aisle height is this close to its own.
 const DECK_TOLERANCE := 0.5
 ## A walk out of a car park climbs or drops at most this much between two of
@@ -160,55 +161,47 @@ func path(lane: LandsideVehicle.Lane, lot: int, stop: int, is_bus := false) -> P
 
 
 func bus_in_to_axis(mm: int) -> int:
-	if _bus_axis_delta_mm == 0 or mm <= _bus_curve_start_mm:
+	if _bus_axis_delta_mm == 0 or mm <= _bus_curve_end_mm:
 		return mm
-	if mm >= _bus_curve_end_mm:
+	var ramp_end := _bus_curve_end_mm + BUS_AXIS_RAMP_MM
+	if mm >= ramp_end:
 		return mm + _bus_axis_delta_mm
 	return (
 		mm
 		+ roundi(
-			(
-				float(_bus_axis_delta_mm)
-				* float(mm - _bus_curve_start_mm)
-				/ float(_bus_curve_end_mm - _bus_curve_start_mm)
-			)
+			float(_bus_axis_delta_mm) * float(mm - _bus_curve_end_mm) / float(BUS_AXIS_RAMP_MM)
 		)
 	)
 
 
 func axis_to_bus_in(axis_mm: int) -> int:
-	if _bus_axis_delta_mm == 0 or axis_mm <= _bus_curve_start_mm:
+	if _bus_axis_delta_mm == 0 or axis_mm <= _bus_curve_end_mm:
 		return axis_mm
-	var end_axis := _bus_curve_end_mm + _bus_axis_delta_mm
+	var end_axis := _bus_curve_end_mm + BUS_AXIS_RAMP_MM + _bus_axis_delta_mm
 	if axis_mm >= end_axis:
 		return axis_mm - _bus_axis_delta_mm
 	return (
-		_bus_curve_start_mm
+		_bus_curve_end_mm
 		+ roundi(
 			(
-				float(_bus_curve_end_mm - _bus_curve_start_mm)
-				* float(axis_mm - _bus_curve_start_mm)
-				/ float(end_axis - _bus_curve_start_mm)
+				float(BUS_AXIS_RAMP_MM)
+				* float(axis_mm - _bus_curve_end_mm)
+				/ float(end_axis - _bus_curve_end_mm)
 			)
 		)
 	)
 
 
 func road_out_axis(mm: int, is_bus: bool) -> int:
-	if not is_bus or _bus_out_delta_mm == 0 or mm <= 0:
+	if not is_bus or _bus_out_delta_mm == 0:
 		return mm
-	if mm >= _bus_out_curve_end_mm:
-		return mm + _bus_out_delta_mm
-	return mm + roundi(float(_bus_out_delta_mm) * float(mm) / float(_bus_out_curve_end_mm))
+	return mm + _bus_out_delta_mm
 
 
 func axis_to_road_out(axis_mm: int, is_bus: bool) -> int:
-	if not is_bus or _bus_out_delta_mm == 0 or axis_mm <= 0:
+	if not is_bus or _bus_out_delta_mm == 0:
 		return axis_mm
-	var end_axis := _bus_out_curve_end_mm + _bus_out_delta_mm
-	if axis_mm >= end_axis:
-		return axis_mm - _bus_out_delta_mm
-	return roundi(float(_bus_out_curve_end_mm) * float(axis_mm) / float(end_axis))
+	return axis_mm - _bus_out_delta_mm
 
 
 ## A berth or slot path's length in mm; the turn round's for no slot.

@@ -1150,7 +1150,7 @@ func _merge_clear(v: LandsideVehicle) -> bool:
 		if (
 			axis < behind_from
 			or axis >= b
-			or (o.stage == LandsideVehicle.Stage.QUEUE and o.kind != LandsideVehicle.Kind.BUS)
+			or o.stage == LandsideVehicle.Stage.QUEUE
 			or o.stage == LandsideVehicle.Stage.DWELL
 		):
 			continue
@@ -1493,13 +1493,18 @@ static func _front_first(a: LandsideVehicle, b: LandsideVehicle) -> bool:
 func _lane_clear(
 	lane: LandsideVehicle.Lane, spot: int, follower_kind := LandsideVehicle.Kind.CAR
 ) -> bool:
+	var enter_axis := (
+		paths.road_out_axis(0, follower_kind == LandsideVehicle.Kind.BUS)
+		if lane == LandsideVehicle.Lane.ROAD_OUT
+		else 0
+	)
 	for v in _members(lane, spot):
 		var pos := (
 			paths.road_out_axis(v.pos_mm, v.kind == LandsideVehicle.Kind.BUS)
 			if lane == LandsideVehicle.Lane.ROAD_OUT
 			else v.pos_mm
 		)
-		if pos < gap_between(v.kind, follower_kind):
+		if pos < enter_axis + gap_between(v.kind, follower_kind):
 			return false
 	return true
 

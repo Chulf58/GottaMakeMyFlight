@@ -289,26 +289,48 @@ func test_bus_counts_as_two_reserved_berths_and_leave_snapshot_continues_identic
 	# 2 (BUS) + 1 (CAR) = 3 == base_cap (4 - 1), so further spawning gates on headway.
 	assert_bool(sim.can_spawn_pickup_vehicle()).is_false()
 
-	# A queued BUS in range blocks _merge_clear on a dwelling berth car.
-	var merge_sim: LandsideSim = auto_free(LandsideSim.new())
-	assert_bool(merge_sim.use_definition(LandsideTestWorld.STARTER)).is_true()
-	var d_id := merge_sim.add_vehicle(
-		LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP, [] as Array[int]
-	)
-	var d_car := merge_sim.get_vehicle(d_id)
-	d_car.lane = LandsideVehicle.Lane.BERTH
-	d_car.stop = 0
-	d_car.pos_mm = merge_sim.paths.berth_stand[0]
-	d_car.stage = LandsideVehicle.Stage.DWELL
-	var q_id := merge_sim.add_vehicle(
-		LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
-	)
-	var q_bus := merge_sim.get_vehicle(q_id)
-	q_bus.lane = LandsideVehicle.Lane.ROAD_IN
-	q_bus.stage = LandsideVehicle.Stage.QUEUE
-	q_bus.pos_mm = merge_sim.paths.axis_to_bus_in(merge_sim._berth_mm[0] - 5000)
-	merge_sim._rederive()
-	assert_bool(merge_sim._merge_clear(d_car)).is_false()
+	# A queued BUS at bus_stop_mm() never deadlocks a dwelling berth car (2-berth and 4-berth).
+	for built_bay0 in [false, true]:
+		var merge_sim: LandsideSim = auto_free(LandsideSim.new())
+		assert_bool(merge_sim.use_definition(LandsideTestWorld.STARTER)).is_true()
+		if built_bay0:
+			assert_bool(merge_sim.build_curb(0)).is_true()
+		var berth_idx := 3 if built_bay0 else 0
+		var d_id := merge_sim.add_vehicle(
+			LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP, [] as Array[int]
+		)
+		var d_car := merge_sim.get_vehicle(d_id)
+		d_car.lane = LandsideVehicle.Lane.BERTH
+		d_car.stop = berth_idx
+		d_car.pos_mm = merge_sim.paths.berth_stand[berth_idx]
+		d_car.stage = LandsideVehicle.Stage.DWELL
+		d_car.stage_tick = 0
+		var q_id := merge_sim.add_vehicle(
+			LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+		)
+		var q_bus := merge_sim.get_vehicle(q_id)
+		q_bus.lane = LandsideVehicle.Lane.ROAD_IN
+		q_bus.stage = LandsideVehicle.Stage.QUEUE
+		q_bus.pos_mm = merge_sim.bus_stop_mm()
+		merge_sim._rederive()
+
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 42
+		var saw_bus_docked := false
+		for t in 1000:
+			merge_sim.step(t, true, rng)
+			var bus_now := merge_sim.get_vehicle(q_id)
+			if (
+				bus_now != null
+				and bus_now.lane == LandsideVehicle.Lane.BERTH
+				and bus_now.stage == LandsideVehicle.Stage.DWELL
+			):
+				saw_bus_docked = true
+			if merge_sim.get_vehicle(d_id) == null and merge_sim.get_vehicle(q_id) == null:
+				break
+		assert_bool(saw_bus_docked).is_true()
+		assert_object(merge_sim.get_vehicle(d_id)).is_null()
+		assert_object(merge_sim.get_vehicle(q_id)).is_null()
 
 	# Bus Stage.LEAVE round-trips cleanly both before and after bay_join (berth 2, bay 1).
 	for after_join in [false, true]:

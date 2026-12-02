@@ -134,6 +134,61 @@ func test_airport_bus_never_overlaps_dwell_berth_cars() -> void:
 	assert_array(overlaps).is_empty()
 
 
+func test_moving_bus_and_car_never_overlap_on_road_in_or_road_out() -> void:
+	var paths := LandsidePaths.new(STARTER)
+	var gap := LandsideSim.BUS_CAR_GAP_MM
+	var bus_in_len := LandsideDefinition.length_mm(paths.bus_road_in)
+	var road_in_len := LandsideDefinition.length_mm(STARTER.road_in)
+	var bus_out_len := LandsideDefinition.length_mm(paths.bus_road_out)
+	var road_out_len := LandsideDefinition.length_mm(STARTER.road_out)
+	var overlaps: Array[String] = []
+	var checked := 0
+
+	# 1. road_in: CAR trailing BUS and BUS trailing CAR at exact 11250 mm gap.
+	for b_mm in range(0, bus_in_len + 1, STEP_MM):
+		var c_mm := paths.bus_in_to_axis(b_mm) - gap
+		if c_mm < 0 or c_mm > road_in_len:
+			continue
+		checked += 1
+		if _polys_overlap(
+			_bus_footprint(paths.bus_road_in, b_mm), _suv_footprint(STARTER.road_in, c_mm)
+		):
+			overlaps.append("road_in car@%d behind bus@%d" % [c_mm, b_mm])
+	for c_mm in range(0, road_in_len + 1, STEP_MM):
+		var b_mm := paths.axis_to_bus_in(c_mm - gap)
+		if b_mm < 0 or b_mm > bus_in_len:
+			continue
+		checked += 1
+		if _polys_overlap(
+			_suv_footprint(STARTER.road_in, c_mm), _bus_footprint(paths.bus_road_in, b_mm)
+		):
+			overlaps.append("road_in bus@%d behind car@%d" % [b_mm, c_mm])
+
+	# 2. road_out: BUS trailing CAR (from enter_axis + gap) and CAR trailing BUS at 11250 mm gap.
+	var bus_enter_axis := paths.road_out_axis(0, true)
+	for c_mm in range(bus_enter_axis + gap, road_out_len + 1, STEP_MM):
+		var b_mm := paths.axis_to_road_out(c_mm - gap, true)
+		if b_mm < 0 or b_mm > bus_out_len:
+			continue
+		checked += 1
+		if _polys_overlap(
+			_suv_footprint(STARTER.road_out, c_mm), _bus_footprint(paths.bus_road_out, b_mm)
+		):
+			overlaps.append("road_out bus@%d behind car@%d" % [b_mm, c_mm])
+	for b_mm in range(0, bus_out_len + 1, STEP_MM):
+		var c_mm := paths.road_out_axis(b_mm, true) - gap
+		if c_mm < 0 or c_mm > road_out_len:
+			continue
+		checked += 1
+		if _polys_overlap(
+			_bus_footprint(paths.bus_road_out, b_mm), _suv_footprint(STARTER.road_out, c_mm)
+		):
+			overlaps.append("road_out car@%d behind bus@%d" % [c_mm, b_mm])
+
+	assert_array(overlaps).is_empty()
+	assert_int(checked).is_greater(1800)
+
+
 func _check_bus_polyline(label: String, points: PackedVector3Array, off: Array[String]) -> int:
 	var checked := 0
 	var total := LandsideDefinition.length_mm(points)
@@ -162,11 +217,21 @@ func _check_bus_polyline(label: String, points: PackedVector3Array, off: Array[S
 
 
 static func _bus_footprint(points: PackedVector3Array, mm: int) -> Array[Vector2]:
+	return _obb_footprint(points, mm, -1.467, 1.857, -6.650, 6.657)
+
+
+static func _suv_footprint(points: PackedVector3Array, mm: int) -> Array[Vector2]:
+	return _obb_footprint(points, mm, -1.202, 1.202, -2.508, 2.692)
+
+
+static func _obb_footprint(
+	points: PackedVector3Array, mm: int, s0: float, s1: float, f0: float, f1: float
+) -> Array[Vector2]:
 	var at := LandsideDefinition.point_at(points, mm)
 	var fwd := LandsideDefinition.heading_at(points, mm)
 	var side := Vector3(fwd.z, 0.0, -fwd.x)
 	var out: Array[Vector2] = []
-	for pair in [[-1.467, -6.650], [1.857, -6.650], [1.857, 6.657], [-1.467, 6.657]]:
+	for pair in [[s0, f0], [s1, f0], [s1, f1], [s0, f1]]:
 		var c := at + side * float(pair[0]) + fwd * float(pair[1])
 		out.append(Vector2(c.x, c.z))
 	return out
