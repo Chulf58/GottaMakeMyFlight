@@ -66,6 +66,7 @@ func test_the_start_set_is_the_ruled_one() -> void:
 		. contains_exactly(
 			[
 				"FLOOR",
+				"FOUNDATION",
 				"WALL",
 				"GLASS",
 				"DOOR",

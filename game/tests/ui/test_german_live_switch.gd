@@ -111,6 +111,8 @@ func test_departures_board_doors_close_switches_live_to_german() -> void:
 		flights.on_tick(t)
 	clock.tick = tick
 	var terms := TestFlightContracts.terms("EARLY", 11 * 60 + 20)
+	terms["plane_size"] = PlaneClasses.SMALL
+	terms["booked_passengers"] = 8
 	terms["destination"] = "Oslo"
 	terms["airline"] = "Gotta Air"
 	assert_bool(flights.accept_contract(terms)).is_true()

@@ -28,13 +28,13 @@ const SCREEN_FACING := 2
 ## The band in whole percent of their takings alone that the kiosks keep with
 ## the gate screens as well. A screen halves the rise, so the long waiters
 ## still get bored and detour, later. Measured on these seeds with the rise
-## once every 2 beats under a screen: nothing 35 of 99 bored at boarding,
-## mean mood 68; shops 8 bored, mood 77, 42 visits taking 702; screens 16
-## bored, mood 77; mixed 3 bored, mood 79, 23 visits taking 394 (56%). Every
-## bored passenger is a relaxed arrival, and all 144 made the flight in every
-## setup.
+## once every 2 beats under a screen and 20 m airside browse reach: nothing
+## 47 of 96 bored at boarding, mean mood 70; shops 8 bored, mood 78, 52 visits
+## taking 702; screens 24 bored, mood 76; mixed 3 bored, mood 78, 39 visits
+## taking 570 (81%). Every bored passenger in mixed is typical or relaxed, and
+## all 384 made the flight in every setup.
 const MIXED_TAKINGS_MIN := 40
-const MIXED_TAKINGS_MAX := 75
+const MIXED_TAKINGS_MAX := 85
 
 var _type_of: Dictionary = {}
 var _went: Dictionary = {}

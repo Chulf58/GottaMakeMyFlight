@@ -59,11 +59,24 @@ func before_test() -> void:
 	)
 	_world.sim.site = _test_site()
 	_world.flights.open_airport()
+	var med_min := (
+		6 * 60
+		+ ceili(
+			(
+				float(
+					FlightTimetable.departure_offset(
+						TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+					)
+				)
+				/ GameCalendar.TICKS_PER_MINUTE
+			)
+		)
+	)
 	var terms := {
 		"id": "C04",
 		"airline": AIRLINE_04,
 		"destination": "Oslo",
-		"departure_minute": TestFlightContracts.bootstrap_minute(),
+		"departure_minute": med_min,
 		"plane_size": PlaneClasses.MEDIUM,
 		"booked_passengers": 40,
 		"fee_per_passenger": 25,

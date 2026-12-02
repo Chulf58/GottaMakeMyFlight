@@ -58,7 +58,11 @@ func test_a_bar_spans_the_gate_hold_and_marks_the_departure() -> void:
 	# 1000 (TaxiTimes): the hold is X's own pair's.
 	var taxi := FlightTimetable.taxi_of(_sim.contract_of("X"))
 	assert_array(taxi).is_equal([1060, 920])
-	assert_int(bar["end"] - bar["start"]).is_equal(FlightTimetable.reserved_ticks(taxi))
+	assert_int(bar["end"] - bar["start"]).is_equal(
+		FlightTimetable.reserved_ticks(
+			taxi, PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+		)
+	)
 	assert_int(bar["departure"]).is_equal(GameCalendar.tick_at(0, 600, 0))
 	assert_str(bar["label"]).is_equal("10:00  Oslo")
 	assert_bool(bar["active"]).is_true()

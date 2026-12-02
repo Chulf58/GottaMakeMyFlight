@@ -404,7 +404,7 @@ func test_save_game_wiring_unlocks_live_signals_suppresses_load_and_cleans_toast
 	var airline := OfferBoard.AIRLINES[0]
 	for d in OfferBoard.LOYALTY_GOLD_DAYS:
 		offer_desk.board.note_flown(airline, d, 1)
-	var hub_terms := TestFlightContracts.terms("HUB1", 9 * 60)
+	var hub_terms := TestFlightContracts.terms("HUB1", 8 * 60)
 	hub_terms[FlightContract.IS_HUB_KEY] = true
 	assert_bool(flights.accept_contract(hub_terms)).is_true()
 	offer_desk.board.changed.emit()

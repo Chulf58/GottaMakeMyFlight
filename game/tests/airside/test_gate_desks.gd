@@ -45,8 +45,15 @@ func _desk(at: Vector2i) -> BuildResult:
 	return _grid.apply(BuildEdit.place_object(GateDesks.DESK, at, 0))
 
 
+func _small_terms(id: String, minute: int) -> Dictionary:
+	var terms := TestFlightContracts.terms(id, minute)
+	terms["plane_size"] = PlaneClasses.SMALL
+	terms["booked_passengers"] = 8
+	return terms
+
+
 func _accept(id: String, minute: int) -> String:
-	assert_bool(_flights.accept_contract(TestFlightContracts.terms(id, minute))).is_true()
+	assert_bool(_flights.accept_contract(_small_terms(id, minute))).is_true()
 	return _flights.contract_of(id)["gate"]
 
 
@@ -170,7 +177,7 @@ func test_removing_a_gate_with_a_flight_due_is_refused_until_it_has_left() -> vo
 func test_a_flight_due_is_named_like_the_departures_board_not_by_id() -> void:
 	var west := _desk(_desk_west)
 	assert_bool(_desk(_desk_east).ok).is_true()
-	assert_bool(_flights.accept_contract(TestFlightContracts.terms("X", 497))).is_true()
+	assert_bool(_flights.accept_contract(_small_terms("X", 497))).is_true()
 	assert_array(_flights.flight_ids()).is_equal(["X-d0"])
 	var removed := _grid.apply(BuildEdit.remove_object(west.object_id))
 	var text := removed.reason_text()
@@ -185,7 +192,7 @@ func test_a_flight_due_is_named_like_the_departures_board_not_by_id() -> void:
 func test_a_flight_taxiing_out_holds_the_gate_until_it_has_departed() -> void:
 	var west := _desk(_desk_west)
 	assert_bool(_desk(_desk_east).ok).is_true()
-	assert_bool(_flights.accept_contract(TestFlightContracts.terms("X", 497))).is_true()
+	assert_bool(_flights.accept_contract(_small_terms("X", 497))).is_true()
 	_flights.on_tick(_flights.state_start("X-d0", FlightSim.State.TAXI_OUT))
 	assert_int(_flights.state_of("X-d0")).is_equal(FlightSim.State.TAXI_OUT)
 	var held := _grid.apply(BuildEdit.remove_object(west.object_id))

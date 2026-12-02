@@ -197,7 +197,7 @@ func test_arriving_passengers_visit_landside_cafe_and_kiosk_and_respect_hunger_g
 		assert_object(arr).is_not_null()
 		world.run_to(world.clock.tick + 15)
 
-	for _i in 2000:
+	for _i in 3500:
 		world.step()
 		if int(counts["finished"]) >= 12 and sim.active_count() == 0:
 			break

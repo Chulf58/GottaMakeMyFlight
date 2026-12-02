@@ -93,9 +93,14 @@ static func straddle_minute(gates: GateDesks) -> int:
 	var stand: Dictionary = gates.stands["A"]
 	var wing_x := gates.grid.origin.x - SideSpurs.build_clearance()
 	var held := maxi(
-		FlightTimetable.reserved_ticks(TaxiTimes.for_stand(stand)),
 		FlightTimetable.reserved_ticks(
-			TaxiTimes.for_stand(StandPlacement.with_lane_x(stand, wing_x))
+			TaxiTimes.for_stand(stand), PlaneClasses.MEDIUM, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+		),
+		FlightTimetable.reserved_ticks(
+			TaxiTimes.for_stand(StandPlacement.with_lane_x(stand, wing_x)),
+			PlaneClasses.MEDIUM,
+			-1,
+			FlightSim.MEDIUM_DEBOARDING_TICKS
 		)
 	)
 	return MINUTE + ceili(float(held + 20) / GameCalendar.TICKS_PER_MINUTE)

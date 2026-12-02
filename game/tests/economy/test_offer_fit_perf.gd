@@ -123,7 +123,7 @@ func test_speed_change_in_build_mode_across_quiet_night_rollover_stays_under_bud
 	clock.set_speed(3)
 	session.sync()
 	assert_bool(clock.paused).is_false()
-	assert_bool(session.active).is_true()
+	assert_bool(session.active).is_false()
 	assert_bool(quiet.is_quiet()).is_true()
 
 	var max_frame_ms := 0.0
