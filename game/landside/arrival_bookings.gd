@@ -51,6 +51,8 @@ const SMALL_FLIGHT_MAX_PARTY := 2
 ## Target minimum gap between consecutive vehicles in the same arrival-type
 ## window when the window width allows it (4 s).
 const INTER_VEHICLE_GAP_TICKS := 80
+## Minimum uncovered curb waiters before an Airport Bus (8-12 pax) is dispatched.
+const BUS_CROWD_THRESHOLD := 5
 
 ## Transport misses by flight id, pruned with PassengerSim's flight results.
 var missed_by_flight := {}
@@ -219,7 +221,7 @@ func step() -> void:
 			_sim.entrance.held[b.id] = true
 			_sim.entrance.held_now[b.id] = true
 	_board(landside)
-	_spawn_pickup_taxis(landside)
+	_spawn_pickup_vehicles(landside)
 
 
 ## Bookings not yet released or settled.
@@ -322,16 +324,26 @@ func _board(landside: LandsideSim) -> void:
 			b.vehicle = vehicle
 
 
-func _spawn_pickup_taxis(landside: LandsideSim) -> void:
+func _spawn_pickup_vehicles(landside: LandsideSim) -> void:
 	var waiters := PassengerArrivals.curb_pickup_waiters(_sim)
 	if waiters.is_empty():
 		return
-	if waiters.size() <= landside.inbound_pickup_capacity():
+	var uncovered := waiters.size() - landside.inbound_pickup_capacity()
+	if uncovered <= 0:
 		return
-	if landside.can_spawn_pickup_taxi():
+	if uncovered >= BUS_CROWD_THRESHOLD and landside.can_spawn_pickup_bus():
 		landside.add_vehicle(
-			LandsideVehicle.Kind.TAXI, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+			LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
 		)
+		return
+	if landside.can_spawn_pickup_vehicle():
+		var use_taxi := (
+			_sim.clock.rng.randi_range(0, 99) < TAXI_SHARE
+			if _sim.clock != null
+			else landside.vehicle_ids().size() % 2 == 0
+		)
+		var kind := LandsideVehicle.Kind.TAXI if use_taxi else LandsideVehicle.Kind.CAR
+		landside.add_vehicle(kind, LandsideVehicle.Intent.PICKUP, [] as Array[int])
 
 
 func _drop(b: ArrivalBooking) -> void:

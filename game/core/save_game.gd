@@ -188,7 +188,9 @@ signal loaded(ok: bool)
 ## 55: FlightSim v17 (MEDIUM_DEBOARDING_TICKS = 420, LARGE_DEBOARDING_TICKS = 660,
 ## class-scaled charter deboarding 60/240/400, class-aware issue_lead);
 ## version 54 saves are refused (no migration).
-const SAVE_VERSION := 55
+## 56: LandsideSnapshot v14 (4-way curb pickup: family Cars + Airport Bus
+## reserving paired curb bay berths); version 55 saves are refused (no migration).
+const SAVE_VERSION := 56
 ## Parts a version 2 save may lack: "day_ledger" came after the version.
 const OPTIONAL_PARTS := ["day_ledger"]
 const SAVE_DIR := "user://saves"

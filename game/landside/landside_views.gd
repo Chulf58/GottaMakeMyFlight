@@ -35,11 +35,16 @@ const MODELS := {
 	],
 	LandsideVehicle.Kind.CAR:
 	[
+		preload("res://assets/vehicles/tp_suv_01a.glb"),
 		preload("res://assets/vehicles/tp_suv_01b.glb"),
 		preload("res://assets/vehicles/tp_suv_01c.glb"),
-		preload("res://assets/vehicles/tp_van_01a.glb"),
+	],
+	LandsideVehicle.Kind.BUS:
+	[
+		preload("res://assets/airside/landmarks/tp_bus_01a.glb"),
 	],
 }
+const BUS_MID_Z := 0.67
 const RING_RADIUS := 3.4
 ## How far outside a vehicle's drawn box a click still picks it.
 const PICK_MARGIN_PX := 6.0
@@ -166,16 +171,18 @@ func pose_at(id: int, alpha: float) -> Transform3D:
 	var place: Array = now["place"]
 	var mm: int = now["pos_mm"]
 	var dir: Vector3 = now["dir"]
+	var is_bus: bool = place.size() >= 4 and bool(place[3])
 	var paths := landside.paths
 	var off := paths.handover(before["place"], now["place"])
 	if off >= 0 and now["pos_mm"] != before["pos_mm"] - off:
 		mm = roundi(lerpf(before["pos_mm"] - off, now["pos_mm"], clampf(alpha, 0.0, 1.0)))
 		if mm < 0:
 			place = before["place"]
+			is_bus = place.size() >= 4 and bool(place[3])
 			mm += off
-		dir = paths.facing(place[0], place[1], place[2], mm)
+		dir = paths.facing(place[0], place[1], place[2], mm, is_bus)
 	var axles: Vector2 = (_nodes[id] as Node3D).get_meta(&"axles")
-	var path := paths.path(place[0], place[1], place[2])
+	var path := paths.path(place[0], place[1], place[2], is_bus)
 	return on_path(path, mm, dir, axles, paths.lead_in(place[0], place[1]))
 
 
@@ -288,7 +295,11 @@ func _place_of(v: LandsideVehicle) -> Dictionary:
 	var dir := landside.heading(v)
 	if v.stage == LandsideVehicle.Stage.PARKED:
 		dir = LandsidePlaces.parked_heading(landside.lot_spot(v.lot), at)
-	return {"place": [v.lane, v.lot, v.stop], "pos_mm": v.pos_mm, "dir": dir}
+	return {
+		"place": [v.lane, v.lot, v.stop, v.kind == LandsideVehicle.Kind.BUS],
+		"pos_mm": v.pos_mm,
+		"dir": dir,
+	}
 
 
 ## Makes the tick before the tick now, so a frame draws the tick now.
@@ -303,7 +314,13 @@ func _take(v: LandsideVehicle) -> Node3D:
 	var free: Array = _pool.get(scene, [])
 	var node: Node3D
 	if free.is_empty():
-		node = scene.instantiate()
+		if v.kind == LandsideVehicle.Kind.BUS:
+			node = Node3D.new()
+			var body := scene.instantiate() as Node3D
+			body.position = Vector3(0.0, 0.0, -BUS_MID_Z)
+			node.add_child(body)
+		else:
+			node = scene.instantiate()
 		node.set_meta(&"scene", scene)
 		node.set_meta(&"box", _local_box(node))
 		node.set_meta(&"axles", axles_of(node))

@@ -93,13 +93,16 @@ static func delay_text(late_ticks: int) -> String:
 	return delay.format({"minutes": minutes})
 
 
-## "Taxi 7" or "Car 7".
+## "Taxi 7", "Car 7", or "Bus 7".
 static func _name_text(v: LandsideVehicle) -> String:
-	var kind := (
-		TranslationServer.translate("Taxi", "vehicle")
-		if v.kind == LandsideVehicle.Kind.TAXI
-		else TranslationServer.translate("Car", "vehicle")
-	)
+	var kind: String
+	match v.kind:
+		LandsideVehicle.Kind.TAXI:
+			kind = TranslationServer.translate("Taxi", "vehicle")
+		LandsideVehicle.Kind.BUS:
+			kind = TranslationServer.translate("Bus", "vehicle")
+		_:
+			kind = TranslationServer.translate("Car", "vehicle")
 	return TranslationServer.translate("{vehicle} {id}").format({"vehicle": kind, "id": v.id})
 
 

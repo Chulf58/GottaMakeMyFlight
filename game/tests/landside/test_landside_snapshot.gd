@@ -207,4 +207,49 @@ func test_pickup_in_lot_and_early_boarding_are_refused() -> void:
 	lot_pickup["vehicles"][0]["stage"] = LandsideVehicle.Stage.PARKED
 	lot_pickup["vehicles"][0]["leave_tick"] = 100
 	var lot_res := LandsideSnapshot.load(lot_pickup, LandsideTestWorld.with_berths(1))
-	assert_str(str(lot_res.get("error", ""))).contains("empty curb taxi")
+	assert_str(str(lot_res.get("error", ""))).contains("empty curb vehicle")
+
+	# Kind.CAR and Kind.BUS Intent.PICKUP at a valid curb bay load cleanly;
+	# overlapping a car onto a bus's sibling berth [2*k, 2*k+1] is refused.
+	var bus_sim: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(bus_sim.use_definition(LandsideTestWorld.STARTER)).is_true()
+	var bus_id := bus_sim.add_vehicle(
+		LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+	)
+	var bus_v := bus_sim.get_vehicle(bus_id)
+	bus_v.lane = LandsideVehicle.Lane.BERTH
+	bus_v.stop = 0
+	bus_v.pos_mm = bus_sim.paths.bay_stand[0]
+	bus_v.stage = LandsideVehicle.Stage.DWELL
+	bus_v.pickup_boarded = 8
+	bus_sim._rederive()
+	var bus_snap: Dictionary = JSON.parse_string(JSON.stringify(bus_sim.to_snapshot(bookings, 0)))
+	var bus_loaded := LandsideSnapshot.load(bus_snap, LandsideTestWorld.STARTER)
+	assert_bool(bus_loaded.has("error")).is_false()
+
+	var sibling_clash: Dictionary = bus_snap.duplicate(true)
+	sibling_clash["next_vehicle_id"] = bus_id + 2
+	(
+		sibling_clash["vehicles"]
+		. append(
+			{
+				"id": bus_id + 1,
+				"kind": LandsideVehicle.Kind.CAR,
+				"intent": LandsideVehicle.Intent.PICKUP,
+				"lane": LandsideVehicle.Lane.BERTH,
+				"pos_mm": bus_sim.paths.berth_stand[1],
+				"stage": LandsideVehicle.Stage.DWELL,
+				"stop": 1,
+				"lot": -1,
+				"stage_tick": 0,
+				"leave_tick": 0,
+				"release_wait": 0,
+				"pickup_boarded": 1,
+				"bookings": [],
+				"claimants": [],
+				"pickup_ready": false,
+			}
+		)
+	)
+	var clash_res := LandsideSnapshot.load(sibling_clash, LandsideTestWorld.STARTER)
+	assert_str(str(clash_res.get("error", ""))).contains("taken twice")

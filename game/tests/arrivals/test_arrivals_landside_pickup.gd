@@ -344,14 +344,25 @@ func test_curb_pickup_taxi_cap_drop_protection_unmatched_dwell_zero_and_patience
 	impatient.pickup_berth = 0
 	jammed.sim._set_stage(impatient, Passenger.Stage.WAIT_CURB_PICKUP)
 
+	assert_int(PassengerArrivals.CURB_PICKUP_PATIENCE_TICKS).is_greater_equal(1800)
 	var fell_back_to_road := false
-	for _i in PassengerArrivals.CURB_PICKUP_PATIENCE_TICKS + 120:
+	var saw_sidewalk_z := false
+	var walked_onto_road_z := false
+	for _i in PassengerArrivals.CURB_PICKUP_PATIENCE_TICKS + 2000:
 		jammed.step()
 		if impatient.stage == Passenger.Stage.TO_ROAD_EXIT:
 			fell_back_to_road = true
+			if impatient.walking_outside():
+				var pos := impatient.apron_position()
+				if absf(pos.z - PassengerArrivals.SIDEWALK_Z) < 0.1:
+					saw_sidewalk_z = true
+				if absf(pos.z - jammed.sim.site.road_z) < 0.5:
+					walked_onto_road_z = true
 		if jammed.sim.get_passenger(impatient.id) == null:
 			break
 	assert_bool(fell_back_to_road).is_true()
+	assert_bool(saw_sidewalk_z).is_true()
+	assert_bool(walked_onto_road_z).is_false()
 	assert_object(jammed.sim.get_passenger(impatient.id)).is_null()
 
 

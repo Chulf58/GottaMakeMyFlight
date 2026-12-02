@@ -92,6 +92,231 @@ func test_every_car_on_a_berth_path_keeps_its_corners_on_the_asphalt() -> void:
 	assert_int(checked).is_greater(2000)
 
 
+func test_every_airport_bus_on_a_bay_path_keeps_its_corners_on_the_asphalt() -> void:
+	var paths := LandsidePaths.new(STARTER)
+	var checked := 0
+	var off: Array[String] = []
+	checked += _check_bus_polyline("bus_road_in", paths.bus_road_in, off)
+	checked += _check_bus_polyline("bus_road_out", paths.bus_road_out, off)
+	for k in paths.bay_path.size():
+		checked += _check_bus_polyline("bay %d" % k, paths.bay_path[k], off)
+	print(
+		(
+			"bus full corners checked %d, off asphalt %d, first: %s"
+			% [checked, off.size(), off.slice(0, 8)]
+		)
+	)
+	assert_array(off).is_empty()
+	assert_int(checked).is_greater(10000)
+
+
+func test_airport_bus_never_overlaps_dwell_berth_cars() -> void:
+	var paths := LandsidePaths.new(STARTER)
+	var overlaps: Array[String] = []
+	for k in paths.bay_path.size():
+		var points := paths.bay_path[k]
+		var total := paths.bay_end[k]
+		for mm in range(0, total + 1, STEP_MM):
+			var bus_poly := _bus_footprint(points, mm)
+			for j in STARTER.berth_count():
+				@warning_ignore("integer_division")
+				if j / 2 == k:
+					continue
+				var at := STARTER.berth_position(j)
+				var suv_poly: Array[Vector2] = [
+					Vector2(at.x - 2.6, at.z - 1.202),
+					Vector2(at.x + 2.6, at.z - 1.202),
+					Vector2(at.x + 2.6, at.z + 1.202),
+					Vector2(at.x - 2.6, at.z + 1.202),
+				]
+				if _polys_overlap(bus_poly, suv_poly):
+					overlaps.append("bay %d %d mm overlaps berth %d SUV" % [k, mm, j])
+	assert_array(overlaps).is_empty()
+
+
+func test_moving_bus_and_car_never_overlap_on_road_in_or_road_out() -> void:
+	var paths := LandsidePaths.new(STARTER)
+	var gap := LandsideSim.BUS_CAR_GAP_MM
+	var bus_in_len := LandsideDefinition.length_mm(paths.bus_road_in)
+	var road_in_len := LandsideDefinition.length_mm(STARTER.road_in)
+	var bus_out_len := LandsideDefinition.length_mm(paths.bus_road_out)
+	var road_out_len := LandsideDefinition.length_mm(STARTER.road_out)
+	var overlaps: Array[String] = []
+	var checked := 0
+
+	# 1. road_in: CAR trailing BUS and BUS trailing CAR at exact 11250 mm gap.
+	for b_mm in range(0, bus_in_len + 1, STEP_MM):
+		var c_mm := paths.bus_in_to_axis(b_mm) - gap
+		if c_mm < 0 or c_mm > road_in_len:
+			continue
+		checked += 1
+		if _polys_overlap(
+			_bus_footprint(paths.bus_road_in, b_mm), _suv_footprint(STARTER.road_in, c_mm)
+		):
+			overlaps.append("road_in car@%d behind bus@%d" % [c_mm, b_mm])
+	for c_mm in range(0, road_in_len + 1, STEP_MM):
+		var b_mm := paths.axis_to_bus_in(c_mm - gap)
+		if b_mm < 0 or b_mm > bus_in_len:
+			continue
+		checked += 1
+		if _polys_overlap(
+			_suv_footprint(STARTER.road_in, c_mm), _bus_footprint(paths.bus_road_in, b_mm)
+		):
+			overlaps.append("road_in bus@%d behind car@%d" % [b_mm, c_mm])
+
+	# 2. road_out: BUS trailing CAR (from enter_axis + gap) and CAR trailing BUS at 11250 mm gap.
+	var bus_enter_axis := paths.road_out_axis(0, true)
+	for c_mm in range(bus_enter_axis + gap, road_out_len + 1, STEP_MM):
+		var b_mm := paths.axis_to_road_out(c_mm - gap, true)
+		if b_mm < 0 or b_mm > bus_out_len:
+			continue
+		checked += 1
+		if _polys_overlap(
+			_suv_footprint(STARTER.road_out, c_mm), _bus_footprint(paths.bus_road_out, b_mm)
+		):
+			overlaps.append("road_out bus@%d behind car@%d" % [b_mm, c_mm])
+	for b_mm in range(0, bus_out_len + 1, STEP_MM):
+		var c_mm := paths.road_out_axis(b_mm, true) - gap
+		if c_mm < 0 or c_mm > road_out_len:
+			continue
+		checked += 1
+		if _polys_overlap(
+			_bus_footprint(paths.bus_road_out, b_mm), _suv_footprint(STARTER.road_out, c_mm)
+		):
+			overlaps.append("road_out car@%d behind bus@%d" % [c_mm, b_mm])
+
+	assert_array(overlaps).is_empty()
+	assert_int(checked).is_greater(1800)
+
+
+func test_leaving_bus_on_bay_path_never_overlaps_road_out_car() -> void:
+	var sim: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(sim.use_definition(STARTER)).is_true()
+	assert_bool(sim.build_curb(0)).is_true()
+	assert_bool(sim.build_curb(1)).is_true()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var overlaps: Array[String] = []
+	var checked := 0
+
+	# Sweep bay 0 (starter) and bay 1 (bay_0) leaving BUS behind CAR entering road_out at 0..16000 mm.
+	for bay in [0, 1]:
+		for start_car_mm in [0, 2000, 6000, 10000, 14000]:
+			sim.use_definition(STARTER)
+			sim.build_curb(0)
+			sim.build_curb(1)
+			var car_id := sim.add_vehicle(
+				LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP, [] as Array[int]
+			)
+			var car := sim.get_vehicle(car_id)
+			car.lane = LandsideVehicle.Lane.ROAD_OUT
+			car.pos_mm = start_car_mm
+			var bus_id := sim.add_vehicle(
+				LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+			)
+			var bus := sim.get_vehicle(bus_id)
+			bus.lane = LandsideVehicle.Lane.BERTH
+			bus.stop = bay * 2
+			bus.stage = LandsideVehicle.Stage.LEAVE
+			bus.pos_mm = sim.paths.bay_stand[bay]
+			sim._rederive()
+
+			for t in 180:
+				sim.step(t, true, rng)
+				var c_now := sim.get_vehicle(car_id)
+				var b_now := sim.get_vehicle(bus_id)
+				if c_now == null or b_now == null:
+					break
+				checked += 1
+				var c_poly := _suv_footprint(
+					sim.paths.path(c_now.lane, c_now.lot, c_now.stop, false), c_now.pos_mm
+				)
+				var b_poly := _bus_footprint(
+					sim.paths.path(b_now.lane, b_now.lot, b_now.stop, true), b_now.pos_mm
+				)
+				if _polys_overlap(c_poly, b_poly):
+					overlaps.append(
+						(
+							"bay %d start=%d t=%d bus@%d(%d) car@%d"
+							% [bay, start_car_mm, t, b_now.pos_mm, b_now.lane, c_now.pos_mm]
+						)
+					)
+
+	assert_array(overlaps).is_empty()
+	assert_int(checked).is_greater(500)
+
+
+func _check_bus_polyline(label: String, points: PackedVector3Array, off: Array[String]) -> int:
+	var checked := 0
+	var total := LandsideDefinition.length_mm(points)
+	for mm in range(0, total + 1, STEP_MM):
+		var at := LandsideDefinition.point_at(points, mm)
+		var fwd := LandsideDefinition.heading_at(points, mm)
+		var side := Vector3(fwd.z, 0.0, -fwd.x)
+		for s in [-1.467, 1.857]:
+			for f in [-6.650, 6.657]:
+				var corner: Vector3 = at + side * s + fwd * f
+				if absf(corner.x) > ROAD_END_X:
+					continue
+				checked += 1
+				var top := _map.top(corner)
+				if (
+					not (top[1] in ["Road", "Road_Ext", "Road_Ext_Dashes"])
+					or float(top[0]) >= ROAD_TOP
+				):
+					off.append(
+						(
+							"%s %d mm corner (%.2f, %.2f) on %s %.3f"
+							% [label, mm, corner.x, corner.z, top[1], top[0]]
+						)
+					)
+	return checked
+
+
+static func _bus_footprint(points: PackedVector3Array, mm: int) -> Array[Vector2]:
+	return _obb_footprint(points, mm, -1.467, 1.857, -6.650, 6.657)
+
+
+static func _suv_footprint(points: PackedVector3Array, mm: int) -> Array[Vector2]:
+	return _obb_footprint(points, mm, -1.202, 1.202, -2.508, 2.692)
+
+
+static func _obb_footprint(
+	points: PackedVector3Array, mm: int, s0: float, s1: float, f0: float, f1: float
+) -> Array[Vector2]:
+	var at := LandsideDefinition.point_at(points, mm)
+	var fwd := LandsideDefinition.heading_at(points, mm)
+	var side := Vector3(fwd.z, 0.0, -fwd.x)
+	var out: Array[Vector2] = []
+	for pair in [[s0, f0], [s1, f0], [s1, f1], [s0, f1]]:
+		var c := at + side * float(pair[0]) + fwd * float(pair[1])
+		out.append(Vector2(c.x, c.z))
+	return out
+
+
+static func _polys_overlap(a: Array[Vector2], b: Array[Vector2]) -> bool:
+	for poly in [a, b]:
+		for i in poly.size():
+			var p1: Vector2 = poly[i]
+			var p2: Vector2 = poly[(i + 1) % poly.size()]
+			var axis := Vector2(-(p2.y - p1.y), p2.x - p1.x)
+			var a_min := INF
+			var a_max := -INF
+			for p in a:
+				var d := p.dot(axis)
+				a_min = minf(a_min, d)
+				a_max = maxf(a_max, d)
+			var b_min := INF
+			var b_max := -INF
+			for p in b:
+				var d := p.dot(axis)
+				b_min = minf(b_min, d)
+				b_max = maxf(b_max, d)
+			if a_max <= b_min or b_max <= a_min:
+				return false
+	return true
+
+
 ## The control: the old straight diagonal taper, rebuilt here from the berth
 ## positions, is found with corners over the kerb at the widened sidewalk
 ## (berths 1, 4 and 5: 36 samples).

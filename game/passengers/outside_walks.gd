@@ -99,6 +99,78 @@ static func to_road_from(sim: PassengerSim, here: Vector3) -> Array[Vector3]:
 	return walk
 
 
+## The walk from an outdoor or door world position `here` along the terminal
+## sidewalk (PassengerArrivals.SIDEWALK_Z, ground_height) to the nearest map
+## edge (x = +-128 m), never stepping south into the street (road_z).
+static func to_sidewalk_edge(sim: PassengerSim, here: Vector3) -> Array[Vector3]:
+	if sim.site == null:
+		return [] as Array[Vector3]
+	var grid := sim.grid
+	var site := sim.site
+	var sw_y := site.ground_height
+	var sw_z := PassengerArrivals.SIDEWALK_Z
+	var min_x := site.grid_origin.x
+	var max_x := site.grid_origin.x + float(site.grid_size.x)
+	var edge_x := min_x if absf(here.x - min_x) <= absf(max_x - here.x) else max_x
+	var start := grid.world_to_cell(here)
+	if not grid.in_bounds(start) and here.z >= site.grid_origin.z + grid.size.y - 0.5:
+		var walk: Array[Vector3] = [here]
+		_append_sidewalk_run(walk, here.x, edge_x, sw_y, sw_z)
+		return walk
+	var walk: Array[Vector3] = []
+	var door := _entrance_at(sim, start)
+	if door != 0 and sim.layout.outside_routes.has(door):
+		walk = departure_to_road(sim, door)
+		if not walk.is_empty():
+			walk[0] = here
+	else:
+		var seeds := SiteRoutes.edge_cells(grid, site, SiteDefinition.ROAD_STEP)
+		if seeds.is_empty():
+			return [] as Array[Vector3]
+		var dist := SiteRoutes.distances(grid, site, seeds)
+		var cells := _cells_from(sim, here, dist)
+		if cells.is_empty():
+			return [] as Array[Vector3]
+		walk = [here]
+		for cell in SiteRoutes.corners(cells):
+			walk.append(SiteRoutes.ground(grid, site, cell))
+	if walk.is_empty():
+		return walk
+	if walk.size() >= 2 and absf(walk[walk.size() - 1].z - site.road_z) < 0.05:
+		walk.pop_back()
+	var tail := walk[walk.size() - 1]
+	var exit_x := min_x if absf(tail.x - min_x) <= absf(max_x - tail.x) else max_x
+	_append_sidewalk_run(walk, tail.x, exit_x, sw_y, sw_z)
+	return walk
+
+
+static func _append_sidewalk_run(
+	walk: Array[Vector3], from_x: float, exit_x: float, sw_y: float, sw_z: float
+) -> void:
+	const SIGNPOST_WEST_X := 13.3
+	const SIGNPOST_EAST_X := 14.8
+	const SIGNPOST_DETOUR_Z := -59.35
+	var sw_join := Vector3(from_x, sw_y, sw_z)
+	if walk[walk.size() - 1].distance_to(sw_join) >= 0.05:
+		walk.append(sw_join)
+	var lo_x := minf(from_x, exit_x)
+	var hi_x := maxf(from_x, exit_x)
+	if lo_x < SIGNPOST_EAST_X and hi_x > SIGNPOST_WEST_X:
+		var enter_x := clampf(SIGNPOST_WEST_X if from_x < exit_x else SIGNPOST_EAST_X, lo_x, hi_x)
+		var leave_x := clampf(SIGNPOST_EAST_X if from_x < exit_x else SIGNPOST_WEST_X, lo_x, hi_x)
+		for pt: Vector3 in [
+			Vector3(enter_x, sw_y, sw_z),
+			Vector3(enter_x, sw_y, SIGNPOST_DETOUR_Z),
+			Vector3(leave_x, sw_y, SIGNPOST_DETOUR_Z),
+			Vector3(leave_x, sw_y, sw_z),
+		]:
+			if walk[walk.size() - 1].distance_to(pt) >= 0.05:
+				walk.append(pt)
+	var sw_edge := Vector3(exit_x, sw_y, sw_z)
+	if walk[walk.size() - 1].distance_to(sw_edge) >= 0.05:
+		walk.append(sw_edge)
+
+
 ## The walk from exit `exit_door`'s cell to the door of a plane drawn with
 ## `model` ("" for the stand's door), or empty when there is none. On a site
 ## it is chosen whole here (decision bridge-boarding-sim-route-chosen-at-
@@ -166,7 +238,7 @@ static func revalidate(sim: PassengerSim) -> void:
 			_check_missed_outside(sim, p)
 		elif p.stage == Passenger.Stage.TO_ROAD_EXIT and p.walking_outside():
 			if p.apron.size() > 1 and not _clear_ahead(sim, p, p.at):
-				var walk := to_road_from(sim, p.apron_position())
+				var walk := to_sidewalk_edge(sim, p.apron_position())
 				if walk.size() > 1:
 					p.apron = walk
 					p.apron_mm = 0
@@ -177,7 +249,7 @@ static func revalidate(sim: PassengerSim) -> void:
 			and p.walking_outside()
 		):
 			if p.apron.size() > 1 and not _clear_ahead(sim, p, p.at):
-				var walk := to_road_from(sim, p.apron_position())
+				var walk := to_sidewalk_edge(sim, p.apron_position())
 				if walk.size() > 1:
 					PassengerArrivals.release_pickup_and_exit_to_road(sim, p, walk)
 				else:

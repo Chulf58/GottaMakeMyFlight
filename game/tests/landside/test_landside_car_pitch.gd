@@ -7,8 +7,9 @@ extends GdUnitTestSuite
 
 const MODELS := [
 	"res://assets/vehicles/tp_taxi_01a.glb",
+	"res://assets/vehicles/tp_suv_01a.glb",
 	"res://assets/vehicles/tp_suv_01b.glb",
-	"res://assets/vehicles/tp_van_01a.glb",
+	"res://assets/vehicles/tp_suv_01c.glb",
 ]
 ## 10 m flat at y 0, then 10 m climbing 1 m (10%), then 10 m flat at y 1, along +z.
 const SLOPE := 0.1
@@ -30,6 +31,14 @@ func test_every_vehicle_model_has_a_front_and_a_rear_axle_from_its_wheels() -> v
 		assert_float(axles.y).is_between(-2.2, -0.8)
 		assert_float(axles.x - axles.y).is_between(2.5, 3.6)
 		model.free()
+	var bus_scene := load("res://assets/airside/landmarks/tp_bus_01a.glb") as PackedScene
+	var bus: Node3D = bus_scene.instantiate()
+	var bus_axles := LandsideViews.axles_of(bus)
+	print("tp_bus_01a.glb axles %s" % bus_axles)
+	assert_float(bus_axles.x).is_greater(1.0)
+	assert_float(bus_axles.y).is_less(-1.0)
+	assert_float(bus_axles.x - bus_axles.y).is_greater(4.0)
+	bus.free()
 
 
 func test_on_a_slope_both_wheels_are_on_the_path_and_the_nose_points_up_it() -> void:

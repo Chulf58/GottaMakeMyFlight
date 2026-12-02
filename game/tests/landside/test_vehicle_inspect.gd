@@ -95,6 +95,15 @@ func test_empty_vehicles_say_what_they_do_without_a_flight() -> void:
 	for stage in cases:
 		v.stage = stage
 		assert_str(VehicleInspect.text(ArrivalBookings.new(), null, v, 100)).is_equal(cases[stage])
+	var bus := LandsideVehicle.new()
+	bus.id = 12
+	bus.kind = LandsideVehicle.Kind.BUS
+	bus.intent = LandsideVehicle.Intent.PICKUP
+	bus.stage = LandsideVehicle.Stage.DWELL
+	bus.pickup_boarded = 6
+	assert_str(VehicleInspect.text(ArrivalBookings.new(), null, bus, 100)).is_equal(
+		"Bus 12   Picking up passenger"
+	)
 
 
 func test_the_delay_reads_in_whole_game_minutes_and_never_on_time_once_late() -> void:
