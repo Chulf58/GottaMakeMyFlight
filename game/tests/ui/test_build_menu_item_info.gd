@@ -51,6 +51,8 @@ func _tray_tools() -> Array:
 func _card_for(tool: BuildMode.Tool) -> ItemCardButton:
 	if BuildMenuCatalog.is_room_only_tool(tool):
 		_menu.enter_room_context(BuildMenuCatalog.room_owners_of(tool)[0])
+	elif BuildMenuCatalog.is_security_lane_addon(tool):
+		_menu.enter_security_lane_context()
 	else:
 		for i in BuildMenu.categories().size():
 			if BuildMenu.categories()[i]["tools"].has(tool):

@@ -118,7 +118,7 @@ func test_every_bar_button_shows_its_drawn_icon_and_no_text() -> void:
 
 func test_all_79_build_menu_tools_appear_exactly_once_across_the_seven_domain_tabs() -> void:
 	var seen := {}
-	var expected_counts := [9, 14, 9, 4, 4, 13, 4]
+	var expected_counts := [9, 12, 9, 4, 4, 13, 4]
 	var cats := BuildMenu.categories()
 	for i in BuildMenu.REMOVE_CATEGORY:
 		var tools: Array = cats[i]["tools"]
@@ -126,13 +126,22 @@ func test_all_79_build_menu_tools_appear_exactly_once_across_the_seven_domain_ta
 		for tool: BuildMode.Tool in tools:
 			assert_bool(seen.has(tool)).override_failure_message("duplicate %d" % tool).is_false()
 			assert_bool(BuildMenuCatalog.is_room_only_tool(tool)).is_false()
+			assert_bool(BuildMenuCatalog.is_security_lane_addon(tool)).is_false()
 			seen[tool] = true
 			assert_int(BuildMenu.category_of(tool)).is_equal(i)
-	assert_int(seen.size()).is_equal(57)
+	assert_int(seen.size()).is_equal(55)
 	for tool: BuildMode.Tool in BuildMenuCatalog.ROOM_TOOL_OWNERS:
 		(
 			assert_bool(seen.has(tool))
 			. override_failure_message("duplicate room tool %d" % tool)
+			. is_false()
+		)
+		assert_int(BuildMenu.category_of(tool)).is_equal(BuildMenu.NO_CATEGORY)
+		seen[tool] = true
+	for tool: BuildMode.Tool in BuildMenuCatalog.SECURITY_LANE_ADDONS:
+		(
+			assert_bool(seen.has(tool))
+			. override_failure_message("duplicate security addon %d" % tool)
 			. is_false()
 		)
 		assert_int(BuildMenu.category_of(tool)).is_equal(BuildMenu.NO_CATEGORY)
