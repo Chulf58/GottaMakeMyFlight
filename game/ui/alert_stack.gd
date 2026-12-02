@@ -253,7 +253,7 @@ func _current_late_causes() -> Array[Dictionary]:
 		return []
 	var resolved_flights := flights if flights != null else sim.flights
 	var flight_key := resolved_flights.get_instance_id() if resolved_flights != null else 0
-	var key := [sim.get_instance_id(), sim.revision, flight_key]
+	var key := [sim.get_instance_id(), sim.revision, sim.env_revision, flight_key]
 	if key != _late_key:
 		_late_key = key
 		_late_causes = LateCount.alert_cause(sim, resolved_flights)

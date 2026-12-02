@@ -138,6 +138,8 @@ var _last_sync_tick := -1.0
 var _suppress_next_dirty := false
 ## Something changed between ticks: the next sync snaps instead of interpolating.
 var _dirty := false
+var _pending_flush := false
+var _pending_clips: Dictionary = {}
 
 
 func _ready() -> void:
@@ -168,6 +170,7 @@ func _ready() -> void:
 		probe.free()
 	if clock != null:
 		clock.ticked.connect(_on_ticked)
+		clock.frame_flushed.connect(_on_frame_flushed)
 	if staff != null:
 		staff.staff_changed.connect(_mark_dirty)
 		staff.member_trained.connect(_on_member_trained)
@@ -191,7 +194,8 @@ func _notification(what: int) -> void:
 func _process(_delta: float) -> void:
 	if _dirty:
 		_dirty = false
-		sync(true, false)
+		_pending_flush = false
+		sync(true, false, true)
 	draw()
 
 
@@ -599,7 +603,7 @@ func bin_yaw(spot: Vector2i, bin: Vector2i) -> float:
 
 ## Records positions for the members on the floor and updates their poses. With
 ## `snap` both recorded positions are set to now, so nothing glides.
-func sync(snap: bool = false, snap_ramp: bool = true) -> void:
+func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true) -> void:
 	var seen := {}
 	var pose_ctx := StaffStationPose.build_context(staff, _flights(), plane_fleet, _baggage())
 	var tick_now := _tick()
@@ -614,6 +618,7 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 		_served_once.clear()
 		_last_pose_key.clear()
 		_scanner_sidestep.clear()
+		_pending_clips.clear()
 	if ramp_snap:
 		_ramp_idle_slots.clear()
 		_ramp_state.clear()
@@ -666,7 +671,14 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 			_cur[id] = ramp_now
 			_cur_yaw[id] = ramp_yaw
 			node.rotation.y = ramp_yaw
-			_play_clip(node, String(ramp_pose["clip"]), float(ramp_pose["speed"]))
+			if flush_visuals:
+				_play_clip(node, String(ramp_pose["clip"]), float(ramp_pose["speed"]))
+			else:
+				_pending_clips[id] = {
+					"kind": "clip",
+					"clip": String(ramp_pose["clip"]),
+					"base": float(ramp_pose["speed"]),
+				}
 			if job_started:
 				_poses.erase(id)
 			if snap:
@@ -736,7 +748,11 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 			else:
 				_prev_yaw[id] = _cur_yaw[id]
 			_cur_yaw[id] = break_yaw
-			_play_break_clip(node, bv, snap)
+			if flush_visuals:
+				_play_break_clip(node, bv, snap)
+			else:
+				var keep_snap: bool = bool(_pending_clips.get(id, {}).get("snap", false)) or snap
+				_pending_clips[id] = {"kind": "break", "bv": bv, "snap": keep_snap}
 		elif not scanner_pose.is_empty():
 			var sec_yaw := float(scanner_pose["yaw"])
 			if snap or fresh or not _cur_yaw.has(id):
@@ -755,11 +771,14 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 				if bool(scanner_pose["moving"])
 				else 1.0
 			)
-			_play_clip(node, sec_clip, sec_base)
+			if flush_visuals:
+				_play_clip(node, sec_clip, sec_base)
+			else:
+				_pending_clips[id] = {"kind": "clip", "clip": sec_clip, "base": sec_base}
 		else:
 			_prev_yaw.erase(id)
 			_cur_yaw.erase(id)
-			_pose(node, m, (_cur[id] as Vector3) - (_prev[id] as Vector3))
+			_pose(node, m, (_cur[id] as Vector3) - (_prev[id] as Vector3), flush_visuals)
 		# A snapped sync (a load among them: member ids survive it) starts the
 		# tuck, station pose and hand props over, settled where the member stands.
 		if snap:
@@ -836,6 +855,21 @@ func sync(snap: bool = false, snap_ramp: bool = true) -> void:
 	for id in _nodes.keys():
 		if not seen.has(id):
 			_release(id)
+	if flush_visuals:
+		_flush_visuals()
+
+
+func _flush_visuals() -> void:
+	for id: int in _pending_clips:
+		if not _nodes.has(id):
+			continue
+		var node: Node3D = _nodes[id]
+		var entry: Dictionary = _pending_clips[id]
+		if entry.get("kind") == "break":
+			_play_break_clip(node, entry["bv"], bool(entry["snap"]))
+		else:
+			_play_clip(node, String(entry["clip"]), float(entry["base"]))
+	_pending_clips.clear()
 	_sync_follow_anchor()
 	_sync_contact_shadows(false)
 
@@ -1019,7 +1053,18 @@ func _sync_follow_anchor() -> void:
 func _on_ticked(_tick: int) -> void:
 	var snap := _dirty
 	_dirty = false
-	sync(snap, false)
+	var stepping := clock != null and clock.is_stepping_frame()
+	if snap:
+		_pending_flush = false
+	sync(snap, false, not stepping)
+	if stepping:
+		_pending_flush = true
+
+
+func _on_frame_flushed(_tick: int) -> void:
+	if _pending_flush:
+		_pending_flush = false
+		_flush_visuals()
 
 
 ## Inside a tick the tick's own sync shows the change; between ticks the next
@@ -1188,6 +1233,7 @@ func _release(id: int) -> void:
 	_served_once.erase(id)
 	_last_pose_key.erase(id)
 	_scanner_sidestep.erase(id)
+	_pending_clips.erase(id)
 	if selected_id == id:
 		selected_id = 0
 
@@ -1216,7 +1262,7 @@ func _tick() -> float:
 
 ## `moved` is the step drawn between the two recorded positions; a walker faces
 ## it, or its next path cell when it was just placed (no step to draw yet).
-func _pose(node: Node3D, m: StaffMember, moved: Vector3) -> void:
+func _pose(node: Node3D, m: StaffMember, moved: Vector3, flush_visuals: bool = true) -> void:
 	var clip := "idle"
 	var base := 1.0
 	if m.state == StaffMember.State.ON_DUTY and m.role == StaffMember.Role.CLEANER:
@@ -1241,7 +1287,10 @@ func _pose(node: Node3D, m: StaffMember, moved: Vector3) -> void:
 		else:
 			var ahead := m.path[m.path_index + 1] - m.at
 			node.rotation.y = atan2(ahead.x, ahead.y)
-	_play_clip(node, clip, base)
+	if flush_visuals:
+		_play_clip(node, clip, base)
+	else:
+		_pending_clips[m.id] = {"kind": "clip", "clip": clip, "base": base}
 
 
 func _play_clip(node: Node3D, clip: String, base: float) -> void:

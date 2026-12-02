@@ -13,8 +13,6 @@ var _nodes: Dictionary = {}
 
 
 func _ready() -> void:
-	if clock != null:
-		clock.ticked.connect(_on_ticked)
 	if save_game != null:
 		save_game.loaded.connect(_on_loaded)
 	draw()
@@ -64,10 +62,6 @@ func _ensure_node(gate: String) -> Node3D:
 	add_child(node)
 	_nodes[gate] = node
 	return node
-
-
-func _on_ticked(tick_now: int) -> void:
-	_draw_at(float(tick_now))
 
 
 func _on_loaded(_ok: bool) -> void:

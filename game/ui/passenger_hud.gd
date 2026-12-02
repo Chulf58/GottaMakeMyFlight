@@ -173,6 +173,9 @@ var _camera_was_taking_input := true
 ## How many dialogs hold the camera now. A queued dialog opens inside the close
 ## of the one ahead of it, before that one says it closed, so two can overlap.
 var _camera_gates := 0
+var _process_key: Array = []
+var _hud_rev := 0
+var _watched: Array = [null, null, null, null, null]
 
 
 func _ready() -> void:
@@ -215,8 +218,7 @@ func _ready() -> void:
 		gates = get_node_or_null("../GateDesks") as GateDesks
 	if offer_desk == null:
 		offer_desk = get_node_or_null("../OfferDesk") as OfferDesk
-	if offer_panel == null:
-		offer_panel = get_node_or_null("../OfferPanel") as OfferPanel
+	_resolve_offer_panel()
 	_departures_board.flights = flights
 	_departures_board.clock = clock
 	_departures_board.passengers = sim
@@ -252,9 +254,9 @@ func _ready() -> void:
 	_alerts.offer_desk = offer_desk
 	_alerts.late_suppressed = _departures_board.is_panel_visible
 	_alerts.late_card_pressed.connect(_on_follow_late_requested)
-	_alerts.charter_card_pressed.connect(_on_charter_card_pressed)
+	_alerts.charter_card_pressed.connect(_open_offers_panel)
 	_alerts.offers_unseen = _has_unseen_offers
-	_alerts.offers_card_pressed.connect(_on_offers_card_pressed)
+	_alerts.offers_card_pressed.connect(_open_offers_panel)
 	_alerts.settings_path = alert_settings_path
 	add_child(_alerts)
 	_pa_ticker.bottom_provider = _pa_bottom
@@ -309,10 +311,7 @@ func _ready() -> void:
 		_built.changed.connect(_sync_selected_room)
 	add_child(_inspect)
 	add_child(_inspect.marker)
-	if staff == null:
-		staff = get_node_or_null("../Staff") as StaffSim
-	if staff_views == null:
-		staff_views = get_node_or_null("../StaffCharacters") as StaffCharacters
+	_resolve_staff()
 	_staff_inspect.staff = staff
 	_staff_inspect.views = staff_views
 	_staff_inspect.camera = camera
@@ -323,6 +322,7 @@ func _ready() -> void:
 	_bind_staff_panel()
 	_fit_follow()
 	get_viewport().size_changed.connect(_fit_follow)
+	get_viewport().size_changed.connect(_bump_hud_rev)
 	if IntroDialogue.should_show(
 		IntroDialogue.shown_this_session,
 		_in_current_scene(),
@@ -385,7 +385,9 @@ func _retranslate() -> void:
 func _process(_delta: float) -> void:
 	if not is_inside_tree():
 		return
-	refresh()
+	var key := _dirty_key()
+	if key != _process_key:
+		refresh()
 	if _reveal_frames > 0:
 		_reveal_frames -= 1
 		if _reveal_frames == 0:
@@ -397,11 +399,14 @@ func _process(_delta: float) -> void:
 ## instead of following the frozen anchor.
 func _drop_retired_selection() -> void:
 	_settle_built_selection()
-	if landside_views != null and landside_views.selected_id != 0:
-		if not landside_views.has_vehicle(landside_views.selected_id):
-			landside_views.selected_id = 0
-			if camera != null:
-				camera.stop_follow()
+	if (
+		landside_views != null
+		and landside_views.selected_id != 0
+		and not landside_views.has_vehicle(landside_views.selected_id)
+	):
+		landside_views.selected_id = 0
+		if camera != null:
+			camera.stop_follow()
 	if _selected_staff_id != 0:
 		var other_sel := (
 			(views != null and views.selected_id != 0)
@@ -412,21 +417,13 @@ func _drop_retired_selection() -> void:
 		var has_view := staff_views != null and staff_views.node_for(_selected_staff_id) != null
 		if has_view:
 			_selected_staff_had_view = true
-		var retired := (
-			m == null
-			or m.leaving
-			or m.state == StaffMember.State.WALKING_OUT
-			or m.state == StaffMember.State.OFF_SHIFT
-		)
-		var lost_view := (
+		var lost := (
 			not has_view
 			and (_selected_staff_had_view or (camera != null and camera.is_following()))
 		)
-		if other_sel:
+		if other_sel or _is_staff_retired(m) or lost:
 			_clear_staff_selection()
-		elif retired or lost_view:
-			_clear_staff_selection()
-			if camera != null:
+			if not other_sel and camera != null:
 				camera.stop_follow()
 	if views == null or views.selected_id == 0:
 		return
@@ -440,14 +437,9 @@ func _drop_retired_selection() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	var click := event as InputEventMouseButton
-	if (
-		click == null
-		or not click.pressed
-		or click.button_index != MOUSE_BUTTON_LEFT
-		or click.alt_pressed
-	):
+	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
 		return
-	if views == null or camera == null or build_mode == null:
+	if click.alt_pressed or views == null or camera == null or build_mode == null:
 		return
 	# A tool, a template paste or save, or a room move owns the click: it selects
 	# nothing, whatever stands under it.
@@ -477,12 +469,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			var staff_id := _staff_at(eye, click.position)
 			var m := staff.get_member(staff_id) if staff != null and staff_id != 0 else null
-			if (
-				m != null
-				and not m.leaving
-				and m.state != StaffMember.State.WALKING_OUT
-				and m.state != StaffMember.State.OFF_SHIFT
-			):
+			if not _is_staff_retired(m):
 				_built.clear()
 				_set_staff_selection(staff_id)
 	_reveal_frames = REVEAL_FRAMES if _built.is_selected() else 0
@@ -500,12 +487,18 @@ func _unhandled_input(event: InputEvent) -> void:
 ## Selects the built object `object_id` as a click on it does: a vehicle,
 ## passenger and the camera follow end, the item is selected and revealed. A
 ## station sign that takes the click calls this (HoverTarget).
-func _select_built_object(object_id: int) -> void:
+func _clear_other_selections(clear_pax: bool) -> void:
 	if landside_views != null:
 		landside_views.select(0)
-	if views != null:
+	if clear_pax and views != null:
 		views.select(0)
+	_built.clear()
 	_clear_staff_selection()
+	_reveal_frames = 0
+
+
+func _select_built_object(object_id: int) -> void:
+	_clear_other_selections(true)
 	_built.select_object(object_id)
 	_reveal_frames = REVEAL_FRAMES
 	if camera != null:
@@ -561,11 +554,9 @@ func _staff_at(eye: Camera3D, at: Vector2) -> int:
 	if staff_views == null:
 		return 0
 	if _built.kind == BuiltSelection.Kind.OBJECT:
-		var limit := (
-			_built.object_hit_distance(build_mode.grid, eye, at)
-			if build_mode != null
-			else StaffCharacters.BODY_PICK_RANGE_M
-		)
+		var limit := StaffCharacters.BODY_PICK_RANGE_M
+		if build_mode != null:
+			limit = _built.object_hit_distance(build_mode.grid, eye, at)
 		return staff_views.pick_body(eye, at, limit)
 	return staff_views.pick(eye, at)
 
@@ -659,13 +650,7 @@ func _has_unseen_offers() -> bool:
 	return panel != null and panel.has_unseen_offers()
 
 
-func _on_charter_card_pressed() -> void:
-	var panel := _resolve_offer_panel()
-	if panel != null:
-		panel.open()
-
-
-func _on_offers_card_pressed() -> void:
+func _open_offers_panel() -> void:
 	var panel := _resolve_offer_panel()
 	if panel != null:
 		panel.open()
@@ -674,6 +659,57 @@ func _on_offers_card_pressed() -> void:
 ## The dirty-terminal alert, one of the alert cards' causes, for tests and probes.
 func dirty_alert() -> DirtyAlert:
 	return _alerts.dirty_source()
+
+
+func _bump_hud_rev(_a: Variant = null, _b: Variant = null) -> void:
+	_hud_rev += 1
+
+
+func _watch_dirty(idx: int, obj: Object, sig: StringName) -> void:
+	if obj != _watched[idx]:
+		var old: Object = _watched[idx]
+		if is_instance_valid(old) and old.is_connected(sig, _bump_hud_rev):
+			old.disconnect(sig, _bump_hud_rev)
+		_watched[idx] = obj
+		_hud_rev += 1
+		if obj != null and not obj.is_connected(sig, _bump_hud_rev):
+			obj.connect(sig, _bump_hud_rev)
+
+
+func _dirty_key() -> Array:
+	var grid := build_mode.grid if build_mode != null else null
+	_watch_dirty(0, grid, &"graph_changed")
+	_watch_dirty(1, grid, &"edit_applied")
+	_watch_dirty(2, offer_desk.board if offer_desk != null else null, &"changed")
+	_watch_dirty(3, staff, &"staff_changed")
+	_watch_dirty(4, rating, &"changed")
+	var c := Vector3i(clock.tick, clock.epoch, clock.speed) if clock != null else Vector3i(-1, 0, 0)
+	var s := Vector4i.ZERO
+	if sim != null:
+		s = Vector4i(sim.revision, sim.env_revision, sim.pending_spawns(), sim.last_batch_seed)
+	var r_id := rating.get_instance_id() if rating != null else 0
+	var f := Vector3i(0, -1, -1)
+	if flights != null:
+		f.x = int(flights._revision)
+		f.y = flights.opened_tick
+	if rating != null and rating.has_data():
+		f.z = roundi(float(rating.parts()["made_share"]) * 100.0)
+	var v := Vector4i(0, 0, _selected_staff_id, _hud_rev)
+	if views != null:
+		v.x = views.selected_id
+	if landside_views != null:
+		v.y = landside_views.selected_id
+	var menu := get_node_or_null("../BuildMenu") as BuildMenu
+	var m_ready := menu != null and menu.is_node_ready()
+	var b := Vector3i(_built.kind, _built.id, roundi(menu.stack_top()) if m_ready else 0)
+	var bits := int(_departures_board.is_panel_visible()) | (int(_pa_ticker.visible) << 1)
+	bits |= (int(_pa_modal_open()) << 2) | (int(_batch_refused) << 3)
+	bits |= (int(is_debug_open()) << 4) | (int(m_ready and menu.is_tray_open()) << 5)
+	if clock != null:
+		bits |= (int(clock.paused) << 6) | (int(clock.is_fast_forwarding()) << 7)
+	if build_mode != null and build_mode.unlocks != null:
+		bits |= build_mode.unlocks.tier() << 8
+	return [c, s, f, r_id, v, b, _unreported.size(), _status, bits]
 
 
 func refresh() -> void:
@@ -686,16 +722,16 @@ func refresh() -> void:
 		_note_results(_unreported)
 		show_result_for(_unreported.back())
 		_unreported.clear()
-	_time_label.text = time_text()
+	var time_str := time_text()
+	if _time_label.text != time_str:
+		_time_label.text = time_str
 	_sync_clock_prep_tooltip()
-	if _departures_board.flights != flights:
-		_departures_board.flights = flights
-	if _departures_board.clock != clock:
-		_departures_board.clock = clock
-	if _departures_board.passengers != sim:
-		_departures_board.passengers = sim
-	if _departures_board.rating != rating:
-		_departures_board.rating = rating
+	_departures_board.flights = flights
+	_departures_board.clock = clock
+	_departures_board.passengers = sim
+	_departures_board.rating = rating
+	if sim != null:
+		SecurityForecast.begin_boundary(sim)
 	_departures_board.refresh()
 	if _goals_card != null:
 		if _goals_card.staff_panel == null:
@@ -703,12 +739,11 @@ func refresh() -> void:
 		_goals_card.sync()
 	# Before inspect and rail, so inspect clamps below the chip and the rail hangs under it.
 	_refresh_quiet_chip()
-	_follow_label.text = follow_text()
+	var follow_str := follow_text()
+	if _follow_label.text != follow_str:
+		_follow_label.text = follow_str
 	_inspect.refresh()
-	if staff == null:
-		staff = get_node_or_null("../Staff") as StaffSim
-	if staff_views == null:
-		staff_views = get_node_or_null("../StaffCharacters") as StaffCharacters
+	_resolve_staff()
 	_staff_inspect.staff = staff
 	_staff_inspect.views = staff_views
 	_staff_inspect.camera = camera
@@ -721,11 +756,11 @@ func refresh() -> void:
 	# point 6); a desk, room or car-park card leaves the list showing. Step aside
 	# before _alerts.refresh() so the late-runner alert card sees the current visibility.
 	_departures_board.step_aside(_inspect.shows_passenger())
-	if _alerts.flights != flights:
-		_alerts.flights = flights
-	if _alerts.offer_desk != offer_desk:
-		_alerts.offer_desk = offer_desk
+	_alerts.flights = flights
+	_alerts.offer_desk = offer_desk
 	_alerts.refresh()
+	if sim != null:
+		SecurityForecast.end_boundary()
 	if _pa_modal_open():
 		_pa_ticker.clear_now()
 	elif _pa_ticker.visible:
@@ -739,6 +774,7 @@ func refresh() -> void:
 		for i in _speed_buttons.size():
 			var on := clock.paused if i == 0 else not clock.paused and clock.speed == i
 			_speed_buttons[i].set_pressed_no_signal(on)
+	_process_key = _dirty_key()
 
 
 func _build_quiet_chip() -> void:
@@ -749,9 +785,9 @@ func _build_quiet_chip() -> void:
 	_quiet_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_quiet_chip.visible = false
 	var label := Label.new()
-	label.text = _quiet_chip_text()
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_quiet_chip.add_child(label)
+	_set_quiet_chip_text()
 	add_child(_quiet_chip)
 
 
@@ -762,17 +798,14 @@ func _is_quiet_night() -> bool:
 	return minute < NIGHT_END_MINUTE or minute >= NIGHT_START_MINUTE
 
 
-func _quiet_chip_text() -> String:
-	if _is_quiet_night():
-		return tr("Quiet night: fast-forwarding")
-	return tr("Quiet stretch: fast-forwarding")
-
-
 func _set_quiet_chip_text() -> void:
 	if _quiet_chip.get_child_count() > 0:
-		var quiet_label := _quiet_chip.get_child(0) as Label
-		if quiet_label != null:
-			quiet_label.text = _quiet_chip_text()
+		var msg := (
+			tr("Quiet night: fast-forwarding")
+			if _is_quiet_night()
+			else tr("Quiet stretch: fast-forwarding")
+		)
+		(_quiet_chip.get_child(0) as Label).text = msg
 
 
 ## Shows the chip while the clock fast-forwards, under the clock panel's real
@@ -1093,6 +1126,7 @@ func is_debug_open() -> bool:
 func set_debug_open(value: bool) -> void:
 	if _debug_panel != null:
 		_debug_panel.visible = value
+		_hud_rev += 1
 		_inspect.fit()
 		_staff_inspect.fit()
 
@@ -1177,19 +1211,20 @@ func _drop_debug_nodes() -> void:
 
 ## The Debug toggle beside the bar's right end, or lifted a bar height when the
 ## bar leaves no room (BottomDocks); its panel stays a gap above the toggle.
+func _menu_bar_w() -> float:
+	var menu := get_node_or_null("../BuildMenu") as BuildMenu
+	if not is_instance_valid(menu) or not menu.is_node_ready():
+		return 0.0
+	return menu.bar().get_combined_minimum_size().x
+
+
 func _place_debug_docks() -> void:
 	if not is_inside_tree() or _debug_docks.size() < 2:
 		return
 	var viewport := get_viewport()
 	if viewport == null:
 		return
-	var menu := get_node_or_null("../BuildMenu") as BuildMenu
-	var bar_w := (
-		0.0
-		if not is_instance_valid(menu) or not menu.is_node_ready()
-		else menu.bar().get_combined_minimum_size().x
-	)
-	var beside := BottomDocks.beside_bar(viewport.get_visible_rect().size.x, bar_w)
+	var beside := BottomDocks.beside_bar(viewport.get_visible_rect().size.x, _menu_bar_w())
 	var corner_bottom := BottomDocks.bottom(beside)
 	var panel_bottom := BuildMenu.MARGIN + BuildMenu.BAR_H + BuildMenu.GAP
 	if not beside:
@@ -1226,13 +1261,8 @@ func _fit_follow() -> void:
 	var viewport := get_viewport()
 	if viewport == null:
 		return
+	var bar_w := _menu_bar_w()
 	var layer_w := viewport.get_visible_rect().size.x
-	var menu := get_node_or_null("../BuildMenu") as BuildMenu
-	var bar_w := (
-		0.0
-		if not is_instance_valid(menu) or not menu.is_node_ready()
-		else menu.bar().get_combined_minimum_size().x
-	)
 	var bottom := BottomDocks.left_floor_bottom(layer_w, bar_w)
 	var width := BottomDocks.left_corner_width(layer_w, 160.0, PassengerInspect.MAX_W)
 	_follow_card.anchor_left = 0.0
@@ -1251,35 +1281,20 @@ func _fit_follow() -> void:
 ## intro's hold, so the clock runs at the player's own speed unless another
 ## hold still pauses it. Later calls find nothing open and do nothing.
 func _close_intro() -> void:
-	_intro_ring_delay_s = 0.0
-	if (
-		_intro_layer == null
-		and _intro_ring == null
-		and _intro == null
-		and _intro_hold == ClockHolds.NONE
-	):
-		return
-	var layer := _intro_layer
-	var continued := _intro != null and _intro.is_dismissed()
-	_free_intro_ring()
-	_intro_layer = null
-	_intro = null
-	if is_instance_valid(layer) and not layer.is_queued_for_deletion():
-		layer.queue_free()
-	_set_intro_camera_gated(false)
-	if not continued:
-		_incidents_prompt_pending = false
-	if is_instance_valid(clock):
-		clock.holds.release(_intro_hold)
-	_intro_hold = ClockHolds.NONE
+	_teardown_intro(_intro != null and _intro.is_dismissed())
 
 
 ## A load replaced the world and dropped every hold: the intro ends without
 ## asking the new-game incident question, so the loaded game keeps its own
 ## incident setting. Its hold is already gone, as incident_panel's is.
 func _end_intro_on_load() -> void:
-	_incidents_prompt_pending = false
+	_teardown_intro(false)
+
+
+func _teardown_intro(keep_prompt: bool) -> void:
 	_intro_ring_delay_s = 0.0
+	if not keep_prompt:
+		_incidents_prompt_pending = false
 	if (
 		_intro_layer == null
 		and _intro_ring == null
@@ -1329,12 +1344,8 @@ func _gate_camera(closed: bool) -> void:
 ## True when this HUD belongs to the running scene: a normal launch or a
 ## change_scene, not a probe or test that adds the scene under root by hand.
 func _in_current_scene() -> bool:
-	if not is_inside_tree():
-		return false
-	var tree := get_tree()
-	if tree == null:
-		return false
-	var current := tree.current_scene
+	var tree := get_tree() if is_inside_tree() else null
+	var current := tree.current_scene if tree != null else null
 	return current != null and (current == self or current.is_ancestor_of(self))
 
 
@@ -1389,13 +1400,14 @@ func _pa_bottom() -> float:
 func _pa_modal_open() -> bool:
 	if _camera_gates > 0 or demo_end_card.is_open():
 		return true
-	if _hints != null and _hints.help_sheet() != null and _hints.help_sheet().is_open():
-		return true
-	if _planner != null and _planner.is_node_ready() and _planner.is_open():
+	var help_open := (
+		_hints != null and _hints.help_sheet() != null and _hints.help_sheet().is_open()
+	)
+	if help_open or (_planner != null and _planner.is_node_ready() and _planner.is_open()):
 		return true
 	if not is_inside_tree():
 		return false
-	var offers := get_node_or_null("../OfferPanel") as OfferPanel
+	var offers := _resolve_offer_panel()
 	return offers != null and offers.is_node_ready() and offers.is_open()
 
 
@@ -1428,9 +1440,7 @@ func _on_doors_closed(flight_id: String) -> void:
 
 
 func _incidents_modal_open() -> bool:
-	if _pa_modal_open():
-		return true
-	if _intro != null or _intro_hold != ClockHolds.NONE:
+	if _pa_modal_open() or _intro != null or _intro_hold != ClockHolds.NONE:
 		return true
 	if _unlock_guide != null and _unlock_guide.is_open():
 		return true
@@ -1438,23 +1448,25 @@ func _incidents_modal_open() -> bool:
 
 
 func _on_clock_ticked(tick: int) -> void:
-	if not _incidents_prompt_pending:
+	if (
+		not _incidents_prompt_pending
+		or clock == null
+		or clock.paused
+		or flights == null
+		or flights.opened_tick < 0
+	):
 		return
-	if clock == null or clock.paused:
-		return
-	if flights == null or flights.opened_tick < 0:
-		return
-	if not is_instance_valid(_game_menu) or not _game_menu.is_inside_tree():
+	if (
+		not is_instance_valid(_game_menu)
+		or not _game_menu.is_inside_tree()
+		or _incidents_modal_open()
+	):
 		return
 	if _game_menu.director != null and _game_menu.director.is_enabled():
 		_incidents_prompt_pending = false
 		return
-	if _incidents_modal_open():
-		return
-	if (
-		GameCalendar.day_of(tick, clock.epoch)
-		> GameCalendar.day_of(flights.opened_tick, clock.epoch)
-	):
+	var cur_day := GameCalendar.day_of(tick, clock.epoch)
+	if cur_day > GameCalendar.day_of(flights.opened_tick, clock.epoch):
 		_incidents_prompt_pending = false
 		_game_menu.ask_incidents()
 
@@ -1468,11 +1480,7 @@ func _on_follow_late_requested(flight_id: String) -> void:
 	var p := sim.get_passenger(id)
 	if p == null or not views.shows(p):
 		return
-	if landside_views != null:
-		landside_views.select(0)
-	_built.clear()
-	_clear_staff_selection()
-	_reveal_frames = 0
+	_clear_other_selections(false)
 	views.select(id)
 	if camera != null:
 		camera.follow(views.follow_anchor)
@@ -1489,20 +1497,12 @@ func _on_focus_gate_requested(gate_id: String) -> void:
 	if binding.is_empty():
 		return
 	var desk_id := int(binding.get("desk", 0))
-	var grid := (
-		sim.grid
-		if sim != null and sim.grid != null
-		else (build_mode.grid if build_mode != null else null)
-	)
+	var grid := sim.grid if sim != null else null
+	if grid == null and build_mode != null:
+		grid = build_mode.grid
 	if desk_id == 0 or grid == null or grid.get_object(desk_id).is_empty():
 		return
-	if landside_views != null:
-		landside_views.select(0)
-	if views != null:
-		views.select(0)
-	_built.clear()
-	_clear_staff_selection()
-	_reveal_frames = 0
+	_clear_other_selections(true)
 	if camera != null:
 		var target := AlertSources.object_point(grid, desk_id)
 		camera.glide_to(target, minf(camera.distance, AlertStack.JUMP_DISTANCE))
@@ -1520,27 +1520,29 @@ func _bind_staff_panel() -> void:
 		panel.member_selected.connect(_on_staff_member_selected)
 
 
-func _on_staff_member_selected(member_id: int) -> void:
+func _is_staff_retired(m: StaffMember) -> bool:
+	return (
+		m == null
+		or m.leaving
+		or m.state in [StaffMember.State.WALKING_OUT, StaffMember.State.OFF_SHIFT]
+	)
+
+
+func _resolve_staff() -> void:
 	if staff == null:
 		staff = get_node_or_null("../Staff") as StaffSim
 	if staff_views == null:
 		staff_views = get_node_or_null("../StaffCharacters") as StaffCharacters
+
+
+func _on_staff_member_selected(member_id: int) -> void:
+	_resolve_staff()
 	var m := staff.get_member(member_id) if staff != null and member_id != 0 else null
-	if (
-		m == null
-		or m.leaving
-		or m.state == StaffMember.State.WALKING_OUT
-		or m.state == StaffMember.State.OFF_SHIFT
-	):
+	if _is_staff_retired(m):
 		_clear_staff_selection()
 		refresh()
 		return
-	if landside_views != null:
-		landside_views.select(0)
-	if views != null:
-		views.select(0)
-	_built.clear()
-	_reveal_frames = 0
+	_clear_other_selections(true)
 	_set_staff_selection(member_id)
 	refresh()
 
@@ -1591,8 +1593,7 @@ class FollowCard:
 		sync()
 
 	func sync() -> void:
-		if label == null:
-			return
-		var want := label.visible and label.text != ""
-		if visible != want:
-			visible = want
+		if label != null:
+			var want := label.visible and label.text != ""
+			if visible != want:
+				visible = want

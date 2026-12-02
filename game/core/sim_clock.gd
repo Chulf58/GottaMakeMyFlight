@@ -38,6 +38,7 @@ extends Node
 ## sees the same E on a tick. A clock never held keeps E at 0. Both are saved.
 
 signal ticked(tick: int)
+signal frame_flushed(tick: int)
 
 const TICK_RATE := 20
 const STEP := 1.0 / TICK_RATE
@@ -112,6 +113,9 @@ var _player_paused := false
 ## True while `ticked` is being emitted, so SaveGame can refuse to save or
 ## load from inside a tick.
 var _in_tick := false
+## True while inside advance()'s step loop so views can coalesce multi-tick
+## scene updates until frame_flushed.
+var _stepping_frame := false
 
 
 func _init() -> void:
@@ -132,6 +136,7 @@ func advance(real_delta: float) -> void:
 	var fast := is_fast_forwarding()
 	_accumulator += real_delta * (FAST_FORWARD_SPEED if fast else speed)
 	var steps := 0
+	_stepping_frame = true
 	while (
 		_accumulator >= STEP and steps < (FAST_FORWARD_MAX_STEPS if fast else MAX_STEPS_PER_FRAME)
 	):
@@ -150,6 +155,9 @@ func advance(real_delta: float) -> void:
 			break
 	if _accumulator >= STEP:
 		_accumulator = fposmod(_accumulator, STEP)
+	_stepping_frame = false
+	if steps > 0:
+		frame_flushed.emit(tick)
 
 
 ## Holds the calendar: E follows the tick until start_calendar(). AirportGate
@@ -169,6 +177,11 @@ func start_calendar() -> void:
 ## True from the moment a tick is emitted until every listener has returned.
 func is_in_tick() -> bool:
 	return _in_tick
+
+
+## True while advance() is stepping through ticks, before frame_flushed emits.
+func is_stepping_frame() -> bool:
+	return _stepping_frame
 
 
 ## True while a quiet-night fast-forward runs: running, with its stop ahead.

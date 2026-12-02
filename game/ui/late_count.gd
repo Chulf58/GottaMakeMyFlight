@@ -11,6 +11,8 @@ extends RefCounted
 const ALERT_KEY := &"late_runners"
 
 static var _translator := RefCounted.new()
+static var _tightest_key := []
+static var _tightest_val := {}
 
 
 ## Total running-late passengers across all flights in `counts` (by_flight()).
@@ -47,6 +49,22 @@ static func text_for(count: int) -> String:
 static func tightest_overall(sim: PassengerSim) -> Dictionary:
 	if sim == null:
 		return {}
+	var boundary_active := SecurityForecast._boundary_sim == sim
+	var bkey := []
+	if boundary_active:
+		bkey = [
+			SecurityForecast._boundary_seq,
+			sim.get_instance_id(),
+			sim.tick,
+			sim.revision,
+			sim.env_revision,
+			SecurityForecast.every_tick,
+		]
+		if bkey == _tightest_key:
+			return _tightest_val
+	var own_boundary := SecurityForecast._boundary_sim == null
+	if own_boundary:
+		SecurityForecast.begin_boundary(sim)
 	var total := 0
 	var best_id := 0
 	var best_flight := ""
@@ -62,9 +80,13 @@ static func tightest_overall(sim: PassengerSim) -> Dictionary:
 			best_id = p.id
 			best_flight = p.flight_id
 			best_slack = slack
-	if total == 0:
-		return {}
-	return {"id": best_id, "flight": best_flight, "total": total}
+	if own_boundary:
+		SecurityForecast.end_boundary()
+	var out := {} if total == 0 else {"id": best_id, "flight": best_flight, "total": total}
+	if boundary_active:
+		_tightest_key = bkey
+		_tightest_val = out
+	return out
 
 
 ## Self-clearing AlertBoard cause for running-late passengers when the
@@ -116,6 +138,9 @@ static func _late_detail(flights: FlightSim, flight_id: String) -> String:
 static func tightest_passenger(sim: PassengerSim, flight_id: String) -> int:
 	if sim == null or flight_id == "":
 		return 0
+	var own_boundary := SecurityForecast._boundary_sim == null
+	if own_boundary:
+		SecurityForecast.begin_boundary(sim)
 	var doors_close := sim.flights.doors_close_tick(flight_id) if sim.flights != null else -1
 	var best_id := 0
 	var best_slack := 0
@@ -134,6 +159,8 @@ static func tightest_passenger(sim: PassengerSim, flight_id: String) -> int:
 		if best_id == 0 or slack < best_slack or (slack == best_slack and p.id < best_id):
 			best_id = p.id
 			best_slack = slack
+	if own_boundary:
+		SecurityForecast.end_boundary()
 	return best_id
 
 

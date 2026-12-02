@@ -66,6 +66,9 @@ var _aprons_site: SiteDefinition
 ## Derived: the forecast's known walkers (own_times() entries) on _known_tick.
 var _known: Array = []
 var _known_tick := -1
+var _known_rev := -1
+var _known_env_rev := -1
+var _plane_schedules := {}
 
 
 ## The key of the plane door a walk outside ends at.
@@ -108,6 +111,9 @@ func clear_derived() -> void:
 	_aprons.clear()
 	_known.clear()
 	_known_tick = -1
+	_known_rev = -1
+	_known_env_rev = -1
+	_plane_schedules.clear()
 
 
 ## The walk outside from exit door `door`: {"points", "mm", "plane"}, with
@@ -429,14 +435,78 @@ static func checked(
 func queued(sim: PassengerSim, p: Passenger, own: Dictionary) -> int:
 	if own["plane"] == null:
 		return own["plane_tick"]
+	var sched := _plane_schedule(sim, own["plane"])
+	var plane_entries: Array = sched["entries"]
+	if plane_entries.is_empty():
+		return own["plane_tick"]
+	var by_id: Dictionary = sched["by_id"]
+	if by_id.has(p.id):
+		var ke: Dictionary = by_id[p.id]
+		if (
+			ke["door"] == own["door"]
+			and ke["door_tick"] == own["door_tick"]
+			and ke["plane_tick"] == own["plane_tick"]
+			and ke["trail"] == own["trail"]
+			and int(ke.get("enter_tick", -1)) == int(own.get("enter_tick", -1))
+			and sim.get_passenger(p.id) == p
+			and (own["door_tick"] >= 0 or own["trail"] >= gap_mm_behind(p))
+		):
+			return int(sched["arrive"].get(p.id, own["plane_tick"]))
+	elif own["door_tick"] >= 0:
+		var door: int = own["door"]
+		if (
+			own["door_tick"] > int(sched["door_free_end"].get(door, -JourneyForecast.NEVER))
+			and own["door_tick"] > int(sched["corridor_free_end"].get(door, -JourneyForecast.NEVER))
+			and own["door_tick"] > int(sched["max_door_tick"].get(door, -JourneyForecast.NEVER))
+			and own["plane_tick"] > int(sched["plane_free_end"])
+		):
+			return own["plane_tick"]
 	var mine := own.duplicate()
 	mine["id"] = p.id
 	var entries := [mine]
-	for e: Dictionary in known(sim):
-		if e["plane"] == own["plane"] and e["id"] != p.id:
+	for e: Dictionary in plane_entries:
+		if e["id"] != p.id:
 			entries.append(e)
 	if entries.size() == 1:
 		return own["plane_tick"]
+	return _simulate_plane(sim, p, entries, p.id)
+
+
+func _plane_schedule(sim: PassengerSim, plane: Variant) -> Dictionary:
+	known(sim)
+	if _plane_schedules.has(plane):
+		return _plane_schedules[plane]
+	var entries := []
+	var by_id := {}
+	var max_door_tick := {}
+	for e: Dictionary in _known:
+		if e["plane"] == plane:
+			entries.append(e)
+			by_id[e["id"]] = e
+			if e["door_tick"] >= 0:
+				var door: int = e["door"]
+				max_door_tick[door] = maxi(
+					int(max_door_tick.get(door, -JourneyForecast.NEVER)), int(e["door_tick"])
+				)
+	var state := {}
+	if not entries.is_empty():
+		_simulate_plane(sim, null, entries, 0, state)
+	var sched := {
+		"entries": entries,
+		"by_id": by_id,
+		"arrive": state.get("arrive", {}),
+		"plane_free_end": state.get("plane_free_end", -JourneyForecast.NEVER),
+		"door_free_end": state.get("door_free_end", {}),
+		"corridor_free_end": state.get("corridor_free_end", {}),
+		"max_door_tick": max_door_tick,
+	}
+	_plane_schedules[plane] = sched
+	return sched
+
+
+func _simulate_plane(
+	sim: PassengerSim, p: Passenger, entries: Array, stop_id := 0, out_state: Dictionary = {}
+) -> int:
 	var outside := []
 	var inside := {}
 	var door_free := {}
@@ -444,12 +514,14 @@ func queued(sim: PassengerSim, p: Passenger, own: Dictionary) -> int:
 	var outside_free := {}
 	var popped := {}
 	var overtaken := {}
+	var self_id := p.id if p != null else -1
 	for e: Dictionary in entries:
 		if e["door_tick"] < 0:
 			outside.append([e["plane_tick"], e["id"], e])
 			# Still in its door file: the next walker indoors waits for it.
-			var out_gap := gap_mm_behind(sim.get_passenger(e["id"]))
-			if e["trail"] < out_gap and e["id"] != p.id:
+			var ep := p if (p != null and e["id"] == self_id) else sim.get_passenger(e["id"])
+			var out_gap := gap_mm_behind(ep)
+			if e["trail"] < out_gap and e["id"] != stop_id:
 				var free: int = sim.tick + JourneyForecast.walk_ticks(out_gap - e["trail"]) + 1
 				door_free[e["door"]] = maxi(door_free.get(e["door"], free), free)
 				corridor_free[e["door"]] = maxi(corridor_free.get(e["door"], free), free)
@@ -465,6 +537,7 @@ func queued(sim: PassengerSim, p: Passenger, own: Dictionary) -> int:
 		(inside[door] as Array).sort()
 	var o := 0
 	var plane_free := -JourneyForecast.NEVER
+	var arrive_map := {}
 	while true:
 		# The next walker to the plane door: the first outside, or the first
 		# indoors at each door, whichever is due soonest. A later-entering
@@ -496,7 +569,7 @@ func queued(sim: PassengerSim, p: Passenger, own: Dictionary) -> int:
 		if best.is_empty():
 			break
 		var arrive := maxi(best[0], plane_free)
-		var best_p := p if best[1] == p.id else sim.get_passenger(best[1])
+		var best_p := p if (p != null and best[1] == self_id) else sim.get_passenger(best[1])
 		var best_gap_mm := gap_mm_behind(best_p)
 		var best_step_ticks := step_ticks_for(best_p)
 		plane_free = arrive + best_step_ticks
@@ -523,9 +596,14 @@ func queued(sim: PassengerSim, p: Passenger, own: Dictionary) -> int:
 				var delays: Array = overtaken.get(door, [])
 				delays.append([int(picked.get("enter_tick", sim.tick)), walk_gap])
 				overtaken[door] = delays
-		if best[1] == p.id:
+		if stop_id != 0 and best[1] == stop_id:
 			return arrive
-	return own["plane_tick"]
+		arrive_map[best[1]] = arrive
+	out_state["arrive"] = arrive_map
+	out_state["plane_free_end"] = plane_free
+	out_state["door_free_end"] = door_free
+	out_state["corridor_free_end"] = corridor_free
+	return entries[0]["plane_tick"] if stop_id != 0 else 0
 
 
 func _next_door_pick(
@@ -579,7 +657,7 @@ func _clears_corridor(
 		if start >= enter:
 			continue
 		prev_rem = _next_corridor_rem(u, start, enter, out_free, prev_walk_gap, has_prev, prev_rem)
-		var u_p := p if u["id"] == p.id else sim.get_passenger(u["id"])
+		var u_p := p if (p != null and u["id"] == p.id) else sim.get_passenger(u["id"])
 		prev_walk_gap = JourneyForecast.walk_ticks(gap_mm_behind(u_p))
 		has_prev = true
 	for j in range(until_idx):
@@ -590,7 +668,7 @@ func _clears_corridor(
 		if start >= enter:
 			return false
 		prev_rem = _next_corridor_rem(w, start, enter, out_free, prev_walk_gap, has_prev, prev_rem)
-		var w_p := p if w["id"] == p.id else sim.get_passenger(w["id"])
+		var w_p := p if (p != null and w["id"] == p.id) else sim.get_passenger(w["id"])
 		prev_walk_gap = JourneyForecast.walk_ticks(gap_mm_behind(w_p))
 		has_prev = true
 		if cand_rem >= prev_rem:
@@ -625,10 +703,17 @@ static func _next_corridor_rem(
 ## known from its security forecast, one replay per station for all it holds
 ## (_cleared_at()).
 func known(sim: PassengerSim) -> Array:
-	if _known_tick == sim.tick:
+	if (
+		_known_tick == sim.tick
+		and _known_rev == sim.revision
+		and _known_env_rev == sim.env_revision
+	):
 		return _known
 	_known_tick = sim.tick
+	_known_rev = sim.revision
+	_known_env_rev = sim.env_revision
 	_known = []
+	_plane_schedules.clear()
 	var screened := {}
 	for id in sim.passenger_ids():
 		var q := sim.get_passenger(id)
