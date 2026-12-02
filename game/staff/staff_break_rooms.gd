@@ -20,7 +20,7 @@ static func ready_rooms(grid: BuildGrid) -> Array[int]:
 	var ids := grid.room_ids()
 	ids.sort()
 	for id in ids:
-		if is_ready(grid, id):
+		if grid.get_room(id).get("type", &"") == ROOM_TYPE and is_ready(grid, id):
 			out.append(id)
 	return out
 
@@ -109,15 +109,14 @@ static func recovery_bonus_percent(grid: BuildGrid, room_id: int) -> int:
 static func nearest_break(staff: StaffSim, m: StaffMember) -> Dictionary:
 	if staff == null or staff.sim == null or staff.sim.grid == null:
 		return {}
-	var grid := staff.sim.grid
-	var rooms := ready_rooms(grid)
+	var rooms := staff.ready_break_rooms()
 	if rooms.is_empty():
 		return {}
 	var taken := _taken_spots(staff, m.id)
-	var seat_pick := _best_seat_break(staff, m, grid, rooms, taken)
+	var seat_pick := _best_seat_break(staff, m, rooms, taken)
 	if not seat_pick.is_empty():
 		return seat_pick
-	return _best_floor_break(staff, m, grid, rooms, taken)
+	return _best_floor_break(staff, m, rooms, taken)
 
 
 static func _taken_spots(staff: StaffSim, skip_id: int) -> Dictionary:
@@ -134,7 +133,6 @@ static func _taken_spots(staff: StaffSim, skip_id: int) -> Dictionary:
 static func _best_seat_break(
 	staff: StaffSim,
 	m: StaffMember,
-	grid: BuildGrid,
 	rooms: Array[int],
 	taken: Dictionary,
 ) -> Dictionary:
@@ -142,7 +140,7 @@ static func _best_seat_break(
 	var best_mm := 0
 	for room_id in rooms:
 		var tried := {}
-		for seat in seats_in(grid, room_id):
+		for seat in staff.break_room_seats(room_id):
 			var spot: Vector2i = seat["approach"]
 			if taken.has(spot) or tried.has(spot):
 				continue
@@ -160,14 +158,13 @@ static func _best_seat_break(
 static func _best_floor_break(
 	staff: StaffSim,
 	m: StaffMember,
-	grid: BuildGrid,
 	rooms: Array[int],
 	taken: Dictionary,
 ) -> Dictionary:
 	var best := {}
 	var best_mm := 0
 	for room_id in rooms:
-		for spot in spots_in(grid, room_id):
+		for spot in staff.break_room_spots(room_id):
 			if taken.has(spot):
 				continue
 			var way := StaffPosts.path_in(staff, m, spot)

@@ -118,6 +118,19 @@ var _counters_dirty := true
 var _gate_desks: Array[int] = []
 var _gate_desks_dirty := true
 var _last_unclaimed_sig := 0
+var _bound_grid: BuildGrid
+var _break_rooms_dirty := true
+var _break_rooms_env_rev := -1
+var _ready_break_rooms: Array[int] = []
+var _ready_break_room_set: Dictionary = {}
+var _break_recovery_bonus: Dictionary = {}
+var _break_room_seats: Dictionary = {}
+var _break_room_spots: Dictionary = {}
+var _post_cache_dirty := true
+var _post_cache_env_rev := -1
+var _workable_cache: Dictionary = {}
+var _spot_cache: Dictionary = {}
+var _station_role_set: Dictionary = {}
 
 
 func _init() -> void:
@@ -128,11 +141,11 @@ func _init() -> void:
 ## Called by PassengerSim.bind() once its layout is built.
 func bind(with_sim: PassengerSim) -> void:
 	sim = with_sim
+	_bound_grid = sim.grid
 	sim.grid.graph_changed.connect(_on_graph_changed)
 	sim.grid.edit_applied.connect(_on_edit_applied)
 	sim.messes.claim_dropped.connect(_on_claim_dropped)
-	_counters_dirty = true
-	_gate_desks_dirty = true
+	_invalidate_grid_caches()
 	_reconcile()
 
 
@@ -380,7 +393,13 @@ func staff_at(station: int, slot := StaffMember.Slot.PRIMARY) -> int:
 ## Where the member working `station` in `slot` stands (StaffPosts.spot()),
 ## or BuildObjectDef.NO_CELL.
 func spot_of(station: int, slot := StaffMember.Slot.PRIMARY) -> Vector2i:
-	return StaffPosts.spot(sim.grid, sim.layout, station, slot)
+	if sim == null or sim.grid == null or sim.layout == null or station == 0:
+		return BuildObjectDef.NO_CELL
+	_ensure_post_cache()
+	var key := Vector2i(station, int(slot))
+	if not _spot_cache.has(key):
+		_spot_cache[key] = StaffPosts.spot(sim.grid, sim.layout, station, slot)
+	return _spot_cache[key] as Vector2i
 
 
 ## Whether staff can never work `station` because an old save left its staff
@@ -472,8 +491,7 @@ func from_snapshot(data: Dictionary) -> bool:
 	_members.assign(loaded["members"])
 	closures.assign(loaded["closed"])
 	faults.assign(loaded["faults"])
-	_counters_dirty = true
-	_gate_desks_dirty = true
+	_invalidate_grid_caches()
 	rederive()
 	_last_unclaimed_sig = (
 		int(loaded["last_unclaimed_sig"])
@@ -766,14 +784,14 @@ func _reconcile() -> void:
 		if m.role == StaffMember.Role.RAMP:
 			continue
 		if m.station != 0:
-			var workable := StaffPosts.workable(sim.grid, sim.layout, m.station, m.slot)
-			if not workable or not stations_of(m.role).has(m.station):
+			var workable := is_post_workable(m.station, m.slot)
+			if not workable or not _is_station_of_role(m.role, m.station):
 				_release(m)
 		if closures.release_due(m):
 			_release(m)
 		if m.is_on_break():
 			if (
-				not StaffBreakRooms.is_ready(sim.grid, m.break_room)
+				not is_break_room_ready(m.break_room)
 				or m.break_spot == StaffMember.NO_CELL
 				or not sim.grid.is_walkable(m.break_spot)
 				or sim.grid.room_at(m.break_spot) != m.break_room
@@ -1230,11 +1248,116 @@ func _set_state(m: StaffMember, state: StaffMember.State) -> void:
 	member_state_changed.emit(m.id, state)
 
 
+func _invalidate_grid_caches() -> void:
+	_counters_dirty = true
+	_gate_desks_dirty = true
+	_break_rooms_dirty = true
+	_post_cache_dirty = true
+
+
+func _can_hold_grid_cache() -> bool:
+	return sim != null and sim.grid != null and (forecast or sim.grid == _bound_grid)
+
+
+func _ensure_break_rooms_cache() -> void:
+	var env_rev := sim.env_revision if sim != null else -1
+	if not _break_rooms_dirty and env_rev == _break_rooms_env_rev and _can_hold_grid_cache():
+		return
+	_ready_break_rooms.clear()
+	_ready_break_room_set.clear()
+	_break_recovery_bonus.clear()
+	_break_room_seats.clear()
+	_break_room_spots.clear()
+	if sim == null or sim.grid == null:
+		_break_rooms_dirty = false
+		_break_rooms_env_rev = env_rev
+		return
+	for room_id in sim.grid.room_ids():
+		if sim.grid.get_room(room_id).get("type", &"") == StaffBreakRooms.ROOM_TYPE:
+			if StaffBreakRooms.is_ready(sim.grid, room_id):
+				_ready_break_rooms.append(room_id)
+				_ready_break_room_set[room_id] = true
+	_break_rooms_env_rev = env_rev
+	_break_rooms_dirty = not _can_hold_grid_cache()
+
+
+func ready_break_rooms() -> Array[int]:
+	_ensure_break_rooms_cache()
+	return _ready_break_rooms
+
+
+func is_break_room_ready(room_id: int) -> bool:
+	if room_id <= 0:
+		return false
+	_ensure_break_rooms_cache()
+	return _ready_break_room_set.has(room_id)
+
+
+func break_recovery_bonus(room_id: int) -> int:
+	if not is_break_room_ready(room_id):
+		return 0
+	if not _break_recovery_bonus.has(room_id):
+		var level := int(RoomPrestige.evaluate_room(sim.grid, room_id)["level"])
+		_break_recovery_bonus[room_id] = RoomPrestige.break_recovery_bonus_percent(level)
+	return int(_break_recovery_bonus[room_id])
+
+
+func break_room_seats(room_id: int) -> Array[Dictionary]:
+	if not is_break_room_ready(room_id):
+		return []
+	if not _break_room_seats.has(room_id):
+		_break_room_seats[room_id] = StaffBreakRooms.seats_in(sim.grid, room_id)
+	var cached: Array[Dictionary] = _break_room_seats[room_id]
+	return cached
+
+
+func break_room_spots(room_id: int) -> Array[Vector2i]:
+	if not is_break_room_ready(room_id):
+		return []
+	if not _break_room_spots.has(room_id):
+		_break_room_spots[room_id] = StaffBreakRooms.spots_in(sim.grid, room_id)
+	var cached: Array[Vector2i] = _break_room_spots[room_id]
+	return cached
+
+
+func _ensure_post_cache() -> void:
+	var env_rev := sim.env_revision if sim != null else -1
+	if not _post_cache_dirty and env_rev == _post_cache_env_rev and _can_hold_grid_cache():
+		return
+	_workable_cache.clear()
+	_spot_cache.clear()
+	_station_role_set.clear()
+	if env_rev != _post_cache_env_rev:
+		_counters_dirty = true
+		_gate_desks_dirty = true
+	_post_cache_env_rev = env_rev
+	_post_cache_dirty = not _can_hold_grid_cache()
+
+
+func _is_station_of_role(role: StaffMember.Role, station: int) -> bool:
+	_ensure_post_cache()
+	if not _station_role_set.has(role):
+		var role_set := {}
+		for id in stations_of(role):
+			role_set[id] = true
+		_station_role_set[role] = role_set
+	return (_station_role_set[role] as Dictionary).has(station)
+
+
+func is_post_workable(station: int, slot: StaffMember.Slot) -> bool:
+	if sim == null or sim.grid == null or sim.layout == null or station == 0:
+		return false
+	_ensure_post_cache()
+	var key := Vector2i(station, int(slot))
+	if not _workable_cache.has(key):
+		_workable_cache[key] = StaffPosts.workable(sim.grid, sim.layout, station, slot)
+	return bool(_workable_cache[key])
+
+
 ## An edit touched a walking member's path: it plans again on its next step.
 ## Stations that went are let go at once, so a save never names one.
 func _on_graph_changed(cells: Array[Vector2i]) -> void:
-	_counters_dirty = true
-	_gate_desks_dirty = true
+	_invalidate_grid_caches()
 	var touched := {}
 	for cell in cells:
 		touched[cell] = true
@@ -1265,7 +1388,6 @@ func _on_claim_dropped(id: int, cleaner: int) -> void:
 ## Any edit can change which counters are usable. A room edit changes no walk
 ## graph, so graph_changed never follows it: posts are reconciled here then.
 func _on_edit_applied(_edit: BuildEdit, result: BuildResult) -> void:
-	_counters_dirty = true
-	_gate_desks_dirty = true
+	_invalidate_grid_caches()
 	if result.dirty_cells.is_empty():
 		_reconcile()

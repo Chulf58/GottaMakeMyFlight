@@ -267,10 +267,13 @@ func current_metrics() -> Dictionary:
 		made_total = unlocks.made_total()
 	elif passengers != null:
 		made_total = passengers.made_count()
-	var rating_stars := rating.stars() if rating != null else 0.0
+	var rating_stars := 0.0
 	var made_ratio := -1.0
-	if rating != null and rating.has_data():
-		made_ratio = float(rating.parts().get("made_share", -1.0))
+	if rating != null:
+		var rparts := rating.parts()
+		rating_stars = float(rparts["stars"])
+		if int(rparts["passengers"]) > 0:
+			made_ratio = float(rparts["made_share"])
 	var has_security_lane := false
 	if (
 		passengers != null
@@ -292,6 +295,9 @@ func current_metrics() -> Dictionary:
 ## Evaluates live metrics, pays one-time grants to Wallet, and fires celebration UI.
 func evaluate_live() -> Array[Dictionary]:
 	if _loading:
+		return []
+	var max_star := DEMO_MAX_STAR if DemoMode.is_demo() else MAX_STAR
+	if _earned_star >= max_star:
 		return []
 	var awarded := evaluate(current_metrics(), DemoMode.is_demo())
 	for award in awarded:
