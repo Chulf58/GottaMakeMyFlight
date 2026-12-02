@@ -93,6 +93,27 @@ static func sync_passenger(
 	repack_amount: float,
 	snapping: bool,
 ) -> void:
+	if (
+		moving
+		and not snapping
+		and not node.has_meta(&"fidget_pose")
+		and (not record.has("last_tick") or now >= float(record["last_tick"]))
+		and not record.has("wait_since")
+		and not record.has("fade_since")
+		and not record.has("close_call_since")
+		and not record.has("react_since")
+		and not record.has("repack_since")
+		and p.stage != Passenger.Stage.SECURITY
+		and p.stage != Passenger.Stage.TO_EXIT
+		and p.stage != Passenger.Stage.APRON
+		and p.stage != Passenger.Stage.CHECKIN_QUEUE
+		and p.stage != Passenger.Stage.SECURITY_QUEUE
+		and p.stage != Passenger.Stage.CAFE_QUEUE
+	):
+		record["last_tick"] = now
+		record["stage"] = p.stage
+		record["moving"] = true
+		return
 	if record.has("last_tick") and now < float(record["last_tick"]):
 		record.clear()
 	record["last_tick"] = now
@@ -140,6 +161,16 @@ static func tick_frame(
 		record.clear()
 		reset(node)
 		return
+	if (
+		not node.has_meta(&"fidget_pose")
+		and record.get("moving", false)
+		and not record.has("wait_since")
+		and not record.has("fade_since")
+		and not record.has("close_call_since")
+		and not record.has("react_since")
+		and not record.has("repack_since")
+	):
+		return
 	var freedom := arm_freedom(sim, props, p, node, now)
 	var right_free: bool = freedom["arms"][0]
 	var left_free: bool = freedom["arms"][1]
@@ -173,7 +204,13 @@ static func arm_freedom(
 		and not p.is_moving()
 		and p.security_work > 0
 	)
-	if sim != null:
+	var prop_bags: Array = props._held.get(p.id, {}).get("bags", []) if props != null else []
+	var has_props := not prop_bags.is_empty()
+	var checked_hand := SecurityLooks.checked_hand(sim, p) if sim != null else -1
+	var has_carry := (
+		p.carry_on > 0 or p.stage == Passenger.Stage.SECURITY or checked_hand >= 0 or has_props
+	)
+	if sim != null and has_carry:
 		if (
 			not body_check
 			and (
@@ -192,15 +229,12 @@ static func arm_freedom(
 				arms[SecurityLooks.worn_side(i)] = false
 			elif carry != SecurityLooks.Carry.BACK:
 				arms[SecurityLooks.hand_of(sim, p, i)] = false
-		var checked_hand := SecurityLooks.checked_hand(sim, p)
 		if checked_hand >= 0:
 			arms[checked_hand] = false
 	if props != null:
 		if not body_check and (props.tuck_of(p.id) > 0.0 or props.front_weight_of(p.id) > 0.0):
 			arms = [false, false]
-		var prop_info := props.props_of(p.id)
-		var bag_count := (prop_info.get("bags", []) as Array).size()
-		for i in bag_count:
+		for i in prop_bags.size():
 			if props.transfer_progress(p.id, i) < 1.0:
 				transferring = true
 	if node != null and node.has_meta(&"carry_rig"):

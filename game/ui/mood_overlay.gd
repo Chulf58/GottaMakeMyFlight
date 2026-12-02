@@ -139,6 +139,7 @@ func _init() -> void:
 	multimesh.mesh = quad
 	_tint.multimesh = multimesh
 	_tint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_tint.custom_aabb = AABB(Vector3(-500.0, -5.0, -500.0), Vector3(1000.0, 10.0, 1000.0))
 	add_child(_tint)
 
 
@@ -323,6 +324,30 @@ static func prestige_cells(grid: BuildGrid) -> Dictionary:
 				if grid.room_at(cell) == room_id:
 					cells[cell] = float(level)
 	return cells
+
+
+## The Late mode's disc mesh, one instance per late passenger, none drawn yet.
+static func make_late_marks() -> MultiMeshInstance3D:
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.42
+	disc.bottom_radius = 0.42
+	disc.height = 0.01
+	disc.radial_segments = 32
+	disc.rings = 1
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.96, 0.62, 0.18, 0.8)
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	disc.material = material
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.mesh = disc
+	multimesh.visible_instance_count = 0
+	var marks := MultiMeshInstance3D.new()
+	marks.name = "LateMarks"
+	marks.multimesh = multimesh
+	marks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return marks
 
 
 ## Color used on the floor MultiMesh for `value` in `target_mode`.

@@ -138,6 +138,7 @@ const SPRITES := ["NeedIcon0", "NeedIcon1", "NeedIcon2"]
 static var _textures: Dictionary = {}
 ## The clips clip_weight() has reported broken (clip name -> true).
 static var _clip_errors: Dictionary = {}
+static var _empty_needs: Array[Need] = []
 
 
 ## Which needs something built can meet, as need -> bool (decision crowd-need-
@@ -176,9 +177,17 @@ static func provided(sim: PassengerSim) -> Dictionary:
 ## `built` (provided()) maps to false is left out too; a need it does not name
 ## is not gated, so the default, an empty `built`, gates nothing.
 static func shown(p: Passenger, wishing := false, built := {}) -> Array[Need]:
+	if (
+		(
+			p.hunger < CafeSim.HUNGRY_AT
+			and p.toilet_need < ToiletSim.NEED_AT
+			and not BoredomSim.is_bored(p)
+		)
+		or p.stage == Passenger.Stage.MISSED
+		or p.stage == Passenger.Stage.MADE
+	):
+		return _empty_needs
 	var out: Array[Need] = []
-	if p.stage == Passenger.Stage.MISSED or p.stage == Passenger.Stage.MADE:
-		return out
 	var at_facility := StageKinds.location(p.stage) == StageKinds.Location.FACILITY_SEAT
 	var facility := StageKinds.facility(p.stage)
 	var eating := at_facility and facility == StageKinds.Facility.CAFE
@@ -224,6 +233,8 @@ static func make_sprite(sprite_name: String) -> Sprite3D:
 ## Keeps the needs on the node (&"need_kinds") for layout()'s mask and the
 ## count clusters (NeedCluster).
 static func show_needs(node: Node3D, needs: Array[Need]) -> void:
+	if node.has_meta(&"need_kinds") and (node.get_meta(&"need_kinds") as Array) == needs:
+		return
 	for i in SPRITES.size():
 		var sprite := node.get_node(SPRITES[i]) as Sprite3D
 		sprite.visible = i < needs.size()

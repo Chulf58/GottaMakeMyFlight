@@ -149,9 +149,20 @@ static func color_of(badness: float, mode := Mode.MOOD) -> Color:
 
 ## Whether the passenger stands on the terminal floor or at a gate seat, where
 ## the overlay draws it: not on the road, the apron, a facility seat or done.
+## Missed passengers still dismayed or walking out inside the terminal
+## (MissedPhase.PAUSE / TO_ENTRANCE / STUCK_WAIT) stand on the floor and are included.
 static func on_floor(p: Passenger) -> bool:
 	if p.walking_outside():
 		return false
+	if p.stage == Passenger.Stage.MISSED:
+		return (
+			p.missed_phase
+			in [
+				Passenger.MissedPhase.PAUSE,
+				Passenger.MissedPhase.TO_ENTRANCE,
+				Passenger.MissedPhase.STUCK_WAIT,
+			]
+		)
 	var where := StageKinds.location(p.stage)
 	return where == StageKinds.Location.FLOOR or where == StageKinds.Location.GATE_SEAT
 

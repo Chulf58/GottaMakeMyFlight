@@ -451,16 +451,62 @@ static func crossing() -> AABB:
 ## `furniture` a piece of furniture, of `grid`; a piece of def `but` is left
 ## out (stamp_clear(): the gate chair rows).
 static func blocked(grid: BuildGrid, poses: Array, box: AABB, furniture: bool, but := &"") -> bool:
+	var cache := _grid_cache(grid)
+	var wall_cache: Dictionary = cache.get_or_add("walls", {})
+	var piece_cache: Dictionary = cache.get_or_add("pieces", {})
+	var box_center := box.get_center()
 	for pose: Transform3D in poses:
+		var middle := pose * box_center
+		var under := grid.world_to_cell(middle)
+		var walls := _walls_cached(grid, under, wall_cache)
+		var pieces := _pieces_cached(grid, under, but, piece_cache) if furniture else []
+		if walls.is_empty() and pieces.is_empty():
+			continue
 		var shape := _box(pose, box)
-		var middle: Vector3 = shape[0]
-		var near := walls_near(grid, middle)
-		if furniture:
-			near.append_array(pieces_near(grid, middle, but))
-		for other: Array in near:
+		for other: Array in walls:
 			if _overlap(shape, other) > 0.0:
 				return true
+		if furniture:
+			for other: Array in pieces:
+				if _overlap(shape, other) > 0.0:
+					return true
 	return false
+
+
+static func _grid_cache(grid: BuildGrid) -> Dictionary:
+	if not grid.has_meta(&"_ps_watched"):
+		grid.set_meta(&"_ps_watched", true)
+		var wr: WeakRef = weakref(grid)
+		var invalidate := func() -> void:
+			var g: BuildGrid = wr.get_ref() as BuildGrid
+			if g != null and g.has_meta(&"_ps_cache"):
+				(g.get_meta(&"_ps_cache") as Dictionary).clear()
+		grid.edit_applied.connect(func(_e: BuildEdit, _r: BuildResult) -> void: invalidate.call())
+		grid.graph_changed.connect(func(_c: Array[Vector2i]) -> void: invalidate.call())
+	if not grid.has_meta(&"_ps_cache"):
+		var fresh := {}
+		grid.set_meta(&"_ps_cache", fresh)
+		return fresh
+	return grid.get_meta(&"_ps_cache") as Dictionary
+
+
+static func _walls_cached(grid: BuildGrid, under: Vector2i, wall_cache: Dictionary) -> Array:
+	if wall_cache.has(under):
+		return wall_cache[under]
+	var built := _build_walls_near(grid, under)
+	wall_cache[under] = built
+	return built
+
+
+static func _pieces_cached(
+	grid: BuildGrid, under: Vector2i, but: StringName, piece_cache: Dictionary
+) -> Array:
+	var bucket: Dictionary = piece_cache.get_or_add(but, {})
+	if bucket.has(under):
+		return bucket[under]
+	var built := _build_pieces_near(grid, under, but)
+	bucket[under] = built
+	return built
 
 
 ## [half width, bag length] of a roller at scale 1 (bag_box()), as x and z.
@@ -479,9 +525,12 @@ static func _bag_size() -> Vector3:
 ## leaves-count-as-obstacles-for-a-pulled-rol). The leaves are always open (no
 ## door closes) and count whether or not the cutaway draws them.
 static func walls_near(grid: BuildGrid, at: Vector3) -> Array:
+	return _build_walls_near(grid, grid.world_to_cell(at))
+
+
+static func _build_walls_near(grid: BuildGrid, under: Vector2i) -> Array:
 	var out := []
 	var seen := {}
-	var under := grid.world_to_cell(at)
 	var thick := BuildView.WALL_THICKNESS
 	var half := Vector3(0.5 + thick / 2.0, BuildView.WALL_HEIGHT / 2.0, thick / 2.0)
 	for dx in range(-REACH_CELLS, REACH_CELLS + 1):
@@ -536,9 +585,12 @@ static func _leaves_at(xf: Transform3D) -> Array:
 ## (piece_boxes()), once per piece. An entrance or exit door is left out: its
 ## frame's box would close the way through, and walls_near() has its leaves.
 static func pieces_near(grid: BuildGrid, at: Vector3, but := &"") -> Array:
+	return _build_pieces_near(grid, grid.world_to_cell(at), but)
+
+
+static func _build_pieces_near(grid: BuildGrid, under: Vector2i, but := &"") -> Array:
 	var out := []
 	var seen := {}
-	var under := grid.world_to_cell(at)
 	for dx in range(-REACH_CELLS, REACH_CELLS + 1):
 		for dy in range(-REACH_CELLS, REACH_CELLS + 1):
 			var id := grid.object_at(under + Vector2i(dx, dy))
@@ -612,6 +664,12 @@ static func _box(xf: Transform3D, aabb: AABB) -> Array:
 ## How far two oriented boxes (_box()) overlap: the least overlap over the 15
 ## separating axes, 0 when one separates them.
 static func _overlap(a: Array, b: Array) -> float:
+	var apart: Vector3 = b[0] - a[0]
+	var ha: Vector3 = a[2]
+	var hb: Vector3 = b[2]
+	var l1 := ha.x + ha.y + ha.z + hb.x + hb.y + hb.z
+	if apart.length_squared() > l1 * l1:
+		return 0.0
 	var axes: Array[Vector3] = []
 	axes.append_array(a[1])
 	axes.append_array(b[1])
@@ -620,7 +678,6 @@ static func _overlap(a: Array, b: Array) -> float:
 			var cross := u.cross(v)
 			if cross.length_squared() > 1e-6:
 				axes.append(cross.normalized())
-	var apart: Vector3 = b[0] - a[0]
 	var least := INF
 	for axis in axes:
 		var gap := _radius(a, axis) + _radius(b, axis) - absf(apart.dot(axis))

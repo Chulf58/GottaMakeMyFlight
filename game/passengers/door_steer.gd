@@ -53,10 +53,10 @@ const CASE_FRONT_M := 1.2
 ## The steer of passenger `p` drawn by `views` at sim time `now`: offset_at()
 ## of where the sim puts it, with side_of() its bags.
 static func offset_of(views: PassengerViews, p: Passenger, now: float) -> Vector3:
-	var bags := []
-	var props := views.carry_on_props()
-	for i in (props.props_of(p.id)["bags"] as Array).size():
-		bags.append(props.bag_state(p.id, i))
+	var held: Dictionary = views.carry_on_props()._held.get(p.id, {})
+	var bags: Array = held.get("bags", [])
+	if bags.is_empty():
+		return Vector3.ZERO
 	var side := side_of(bags, now)
 	if side == 0.0:
 		return Vector3.ZERO
@@ -75,6 +75,17 @@ static func offset_of(views: PassengerViews, p: Passenger, now: float) -> Vector
 ## the one drawn ("home") until a draw stamps the move, then its start
 ## ("was"), so the side does not depend on when frames are drawn.
 static func side_of(bags: Array, now: float) -> float:
+	if bags.is_empty():
+		return 0.0
+	var has_roller := false
+	for bag: Dictionary in bags:
+		if int(bag.get("kind", -1)) == SecurityLooks.Kind.ROLLER:
+			has_roller = true
+			break
+	if not has_roller:
+		return 0.0
+	if bags.size() == 1:
+		return clampf(_eased(bags[0], now, true), -1.0, 1.0)
 	var pulls: Array[float] = []
 	var holds: Array[float] = []
 	for bag: Dictionary in bags:
@@ -156,26 +167,58 @@ static func offset_at(grid: BuildGrid, here: Vector3, heading: Vector2, side: fl
 ## `here`, each [def, its way out (world x, z), how far `here` is from its
 ## plane, how far from its axis].
 static func doors_near(grid: BuildGrid, here: Vector3) -> Array:
+	var cache := _door_cache(grid)
+	var doors: Array = cache.get("list", [])
+	if doors.is_empty():
+		return []
 	var found := []
-	var seen := {}
 	var under := grid.world_to_cell(here)
-	for dx in range(-REACH_CELLS, REACH_CELLS + 1):
-		for dy in range(-REACH_CELLS, REACH_CELLS + 1):
-			var id := grid.object_at(under + Vector2i(dx, dy))
-			if id == 0 or seen.has(id):
-				continue
-			seen[id] = true
-			var record := grid.get_object(id)
-			if not BuildCatalog.is_passenger_door(record["def"]):
-				continue
-			var step := DoorPlacement.back_step(record["facing"])
-			var out := Vector2(step)
-			var plane := grid.cell_to_world(record["anchor"]) + Vector3(step.x, 0.0, step.y) * 0.5
-			var rel := Vector2(here.x - plane.x, here.z - plane.z)
-			found.append(
-				[record["def"], out, absf(rel.dot(out)), absf(rel.dot(Vector2(out.y, -out.x)))]
-			)
+	for entry: Array in doors:
+		var anchor: Vector2i = entry[4]
+		if absi(anchor.x - under.x) > REACH_CELLS + 1 or absi(anchor.y - under.y) > REACH_CELLS + 1:
+			continue
+		var cells: Array = entry[5]
+		var in_reach := false
+		for c: Vector2i in cells:
+			if absi(c.x - under.x) <= REACH_CELLS and absi(c.y - under.y) <= REACH_CELLS:
+				in_reach = true
+				break
+		if not in_reach:
+			continue
+		var out: Vector2 = entry[1]
+		var plane: Vector3 = entry[2]
+		var rel := Vector2(here.x - plane.x, here.z - plane.z)
+		found.append([entry[0], out, absf(rel.dot(out)), absf(rel.dot(Vector2(out.y, -out.x)))])
 	return found
+
+
+static func _door_cache(grid: BuildGrid) -> Dictionary:
+	if not grid.has_meta(&"_ds_watched"):
+		grid.set_meta(&"_ds_watched", true)
+		var wr: WeakRef = weakref(grid)
+		var invalidate := func() -> void:
+			var g: BuildGrid = wr.get_ref() as BuildGrid
+			if g != null:
+				g.remove_meta(&"_ds_cache")
+		grid.edit_applied.connect(func(_e: BuildEdit, _r: BuildResult) -> void: invalidate.call())
+		grid.graph_changed.connect(func(_c: Array[Vector2i]) -> void: invalidate.call())
+	if grid.has_meta(&"_ds_cache"):
+		return grid.get_meta(&"_ds_cache") as Dictionary
+	var doors := []
+	for id in grid.object_ids():
+		var record := grid.get_object(id)
+		var def_id: StringName = record["def"]
+		if not BuildCatalog.is_passenger_door(def_id):
+			continue
+		var step := DoorPlacement.back_step(record["facing"])
+		var out := Vector2(step)
+		var anchor: Vector2i = record["anchor"]
+		var plane := grid.cell_to_world(anchor) + Vector3(step.x, 0.0, step.y) * 0.5
+		var cells := BuildCatalog.get_def(def_id).footprint(anchor, record["facing"])
+		doors.append([def_id, out, plane, id, anchor, cells])
+	var built := {"list": doors}
+	grid.set_meta(&"_ds_cache", built)
+	return built
 
 
 ## Whether passenger `p` of `sim`, with bags `kinds` at homes `homes`
