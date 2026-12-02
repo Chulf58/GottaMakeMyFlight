@@ -92,6 +92,39 @@ func test_every_car_on_a_berth_path_keeps_its_corners_on_the_asphalt() -> void:
 	assert_int(checked).is_greater(2000)
 
 
+func test_every_car_on_a_berth_path_clears_forecourt_bollards() -> void:
+	var paths := LandsidePaths.new(STARTER)
+	var bollards: Array[Vector2] = []
+	var bollard_r := 0.15
+	for spec in LandsideStreetDressing.prop_specs():
+		if spec["kind"] == "bollard":
+			var p: Vector3 = spec["pos"]
+			bollards.append(Vector2(p.x, p.z))
+			bollard_r = float((spec["half"] as Vector2).x)
+	assert_int(bollards.size()).is_greater(10)
+	var min_clear := INF
+	var hits: Array[String] = []
+	for i in paths.berth_path.size():
+		var points := paths.berth_path[i]
+		var total := LandsideDefinition.length_mm(points)
+		for mm in range(0, total + 1, 100):
+			var poly := _suv_footprint(points, mm)
+			for corner in poly:
+				for bp in bollards:
+					var clear := corner.distance_to(bp) - bollard_r
+					min_clear = minf(min_clear, clear)
+					if clear < 0.04:
+						hits.append(
+							(
+								"berth %d %dmm corner %s near bollard %s (%.3f m)"
+								% [i, mm, corner, bp, clear]
+							)
+						)
+	print("berth bollard min_clear=%.3f m hits=%s" % [min_clear, hits.slice(0, 4)])
+	assert_array(hits).is_empty()
+	assert_float(min_clear).is_greater_equal(0.04)
+
+
 func test_every_airport_bus_on_a_bay_path_keeps_its_corners_on_the_asphalt() -> void:
 	var paths := LandsidePaths.new(STARTER)
 	var checked := 0

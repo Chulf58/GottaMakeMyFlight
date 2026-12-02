@@ -260,6 +260,39 @@ func test_the_multi_storey_has_no_arms_to_lift() -> void:
 	assert_float(_arm_box(ENTRY).end.y).is_less(2.0)
 
 
+func test_surface_lot_barrier_posts_clear_road_lanes_and_hatched_stalls() -> void:
+	var spot := STARTER.lots[SURFACE]
+	var lot := _views.places().lot_node(SURFACE)
+	var apron := lot.find_child("TP_Parking_01A_Apron", true, false) as MeshInstance3D
+	assert_object(apron).is_not_null()
+	var apron_box := (lot.transform * apron.transform) * apron.get_aabb()
+	var gate_x := spot.access[spot.access.size() - 1].x
+	var exit_x := spot.exit[0].x
+	var front_stall_z := spot.slots[0].z
+	for arm_name in [ENTRY, EXIT]:
+		var arm_node := lot.find_child(arm_name, true, false) as Node3D
+		var pivot := _pivot_in_places(arm_node)
+		# Post base is 0.6 m square around pivot (z -37.8..-37.2), inside apron tabs
+		# and clear of road (z <= -41.25), lanes (28.0 / 35.4), and stalls (z >= -32.7).
+		assert_float(pivot.x - 0.3).is_greater_equal(apron_box.position.x)
+		assert_float(pivot.x + 0.3).is_less_equal(apron_box.end.x)
+		assert_float(pivot.z - 0.3).is_greater_equal(apron_box.position.z)
+		assert_float(pivot.z + 0.3).is_less_equal(apron_box.end.z)
+		assert_float(pivot.z - 0.3).is_greater(-40.0)
+		assert_float(absf(pivot.x - gate_x)).is_greater_equal(3.0)
+		assert_float(absf(pivot.x - exit_x)).is_greater_equal(3.0)
+		assert_float(front_stall_z - (pivot.z + 0.3)).is_greater_equal(4.5)
+
+
+func _pivot_in_places(node: Node3D) -> Vector3:
+	var t := Transform3D()
+	var n: Node = node
+	while n != null and n != _views.places():
+		t = (n as Node3D).transform * t
+		n = n.get_parent()
+	return t.origin
+
+
 ## The JSON text of the sim's save part, as a save file holds it.
 func _save() -> Dictionary:
 	return JSON.parse_string(JSON.stringify(_sim.to_snapshot(ArrivalBookings.new(), _t - 1)))
