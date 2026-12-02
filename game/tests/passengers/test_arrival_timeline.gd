@@ -6,13 +6,14 @@ extends GdUnitTestSuite
 ## them and their pending arrivals, and the flight timeline and contract
 ## fields stay as they were.
 
-## 10:20: the occurrence departs at tick 5200, its first state is at 2460, it
-## is issued at 60 and its doors close at 5140.
+## 10:20: the occurrence departs at tick 5200, its medium first state is at
+## 2140 (MEDIUM_DEBOARDING_TICKS = 420), it is issued at 0 (clamped) and its
+## doors close at 5140.
 const CONTRACT := "ARR"
 const OCCURRENCE := "ARR-d0"
 const MINUTE := 620
-const FIRST := 2460
-const ISSUED := 60
+const FIRST := 2140
+const ISSUED := 0
 const DEPARTURE := 5200
 const BOOKED := 40
 ## The one-off flight's first state in the save tests.
@@ -53,7 +54,7 @@ func test_the_occurrence_exists_before_its_first_passenger_spawns() -> void:
 	var terms := TestFlightContracts.terms(CONTRACT, MINUTE)
 	terms["booked_passengers"] = BOOKED
 	assert_bool(_a.flights.accept_contract(terms)).is_true()
-	_a.run_to(FIRST + PassengerTestWorld.doors_tick() - PassengerSim.LAST_SPAWN_LEAD_TICKS)
+	_a.run_to(_a.flights.doors_close_tick(OCCURRENCE) - PassengerSim.LAST_SPAWN_LEAD_TICKS)
 	assert_int(_a.flights.state_start(OCCURRENCE, FlightSim.State.SCHEDULED)).is_equal(FIRST)
 	assert_int(_a.flights.state_start(OCCURRENCE, FlightSim.State.PUSHBACK)).is_equal(DEPARTURE)
 	assert_int(_issued_at).is_equal(ISSUED)
@@ -173,9 +174,9 @@ func test_a_save_before_the_first_state_keeps_arrival_types_and_plays_out_the_sa
 	_b = _load(_save(_a))
 	assert_str(_b.signature()).is_equal(_a.signature())
 	assert_array(_types(_b)).is_equal(_types(_a))
-	var doors := _a.flights.doors_close_tick(PassengerTestWorld.FLIGHT)
+	var pushback := _a.flights.state_start(PassengerTestWorld.FLIGHT, FlightSim.State.PUSHBACK)
 	var first_bad := -1
-	while _a.clock.tick <= doors and first_bad < 0:
+	while _a.clock.tick <= pushback and first_bad < 0:
 		_a.step()
 		_b.step()
 		if _a.signature() != _b.signature() or _types(_a) != _types(_b):

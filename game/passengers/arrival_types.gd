@@ -35,7 +35,7 @@ const RUSHED_SPAN_TICKS := 300
 ## Compact charters (shorter BOARDING than FlightSim.PHASE_TICKS[BOARDING]) keep
 ## a wider spawn lead before doors close, bounded below BOARDING so all charter
 ## passengers still arrive before boarding opens.
-const CHARTER_LAST_SPAWN_LEAD_TICKS := 800
+const CHARTER_LAST_SPAWN_LEAD_TICKS := 960
 const BOARDING_SPAWN_BUFFER_TICKS := 160
 
 

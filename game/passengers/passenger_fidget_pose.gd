@@ -167,11 +167,20 @@ static func arm_freedom(
 ) -> Dictionary:
 	var arms := [true, true]
 	var transferring := false
+	var body_check := (
+		p.stage == Passenger.Stage.SECURITY
+		and p.security_phase == SecurityRuntime.Phase.BODY_CHECK
+		and not p.is_moving()
+		and p.security_work > 0
+	)
 	if sim != null:
 		if (
-			SecurityLooks.in_booth_passage(sim, p)
-			or SecurityLooks.in_arch_passage(sim, p)
-			or SecurityLooks.carry_front(sim, p)
+			not body_check
+			and (
+				SecurityLooks.in_booth_passage(sim, p)
+				or SecurityLooks.in_arch_passage(sim, p)
+				or SecurityLooks.carry_front(sim, p)
+			)
 		):
 			arms = [false, false]
 		var homes := SecurityLooks.bag_homes(sim, p)
@@ -187,7 +196,7 @@ static func arm_freedom(
 		if checked_hand >= 0:
 			arms[checked_hand] = false
 	if props != null:
-		if props.tuck_of(p.id) > 0.0 or props.front_weight_of(p.id) > 0.0:
+		if not body_check and (props.tuck_of(p.id) > 0.0 or props.front_weight_of(p.id) > 0.0):
 			arms = [false, false]
 		var prop_info := props.props_of(p.id)
 		var bag_count := (prop_info.get("bags", []) as Array).size()

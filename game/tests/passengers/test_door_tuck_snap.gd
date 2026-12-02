@@ -58,6 +58,15 @@ func _corridor_walker(start := 2) -> Passenger:
 	p.cafe_cooldown = 1000000
 	while p.stage != Passenger.Stage.TO_GATE and _world.clock.tick < MAX_TICK:
 		_world.step()
+	while (
+		(
+			_views.security_offset(p.id) != Vector3.ZERO
+			or _views.carry_on_props().tuck_of(p.id) > 0.0
+		)
+		and _world.clock.tick < MAX_TICK
+	):
+		await _frame()
+	assert_int(p.stage).is_equal(Passenger.Stage.TO_GATE)
 	assert_bool(_world.sim.cafes.try_visit(p)).is_true()
 	# Walls on both sides of a stretch of the route ahead (a corridor no change
 	# of hand clears, as a doorway): the roller tucks there.
@@ -79,7 +88,7 @@ func _corridor_walker(start := 2) -> Passenger:
 
 
 func test_a_snap_beside_a_wall_draws_the_roller_tucked_at_once() -> void:
-	var p := _corridor_walker(1)
+	var p := await _corridor_walker(1)
 	var props := _views.carry_on_props()
 	var tucked := false
 	while not tucked and p.stage != Passenger.Stage.CAFE_SEATED and _world.clock.tick < MAX_TICK:
@@ -112,7 +121,7 @@ func test_a_snap_before_the_walls_keeps_the_tuck_that_was_coming() -> void:
 	# far ahead as a walking guest does, not a standing one's few centimetres.
 	# The corridor starts four cells on (outside the cafe room), so the guest
 	# is walking when the tuck turns on.
-	var p := _corridor_walker(4)
+	var p := await _corridor_walker(4)
 	var props := _views.carry_on_props()
 	var on := false
 	while not on and p.stage != Passenger.Stage.CAFE_SEATED and _world.clock.tick < MAX_TICK:

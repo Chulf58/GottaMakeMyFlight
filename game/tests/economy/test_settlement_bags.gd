@@ -159,12 +159,15 @@ func test_the_waiting_fee_is_cut_when_the_bag_misses_its_cutoff() -> void:
 	_make_it(p)
 	_world.run_to(bag.cutoff_tick)
 	assert_int(bag.state).is_equal(Bag.State.MISSED)
-	# Running to the cutoff also lets the booked passengers fly, with no bag
-	# in this unhooked sim, so each pays the whole fee.
-	var others := _world.sim.made_count()
-	assert_int(others).is_greater(0)
-	assert_int(_world.sim.wallet.balance).is_equal(_cut() + others * FEE)
 	assert_array(_settlement.to_snapshot()["bags_awaited"]).is_empty()
+	var at_cutoff := _world.sim.made_count()
+	assert_int(_world.sim.wallet.balance).is_equal(_cut() + at_cutoff * FEE)
+	# Deboard hold (DEBOARD_HOLD_CAP_TICKS = 240) lets the booked passengers finish
+	# boarding after bag cutoff; by doors close all fly with no bag and pay whole FEE.
+	_world.run_to(_world.flights.doors_close_tick(OCCURRENCE))
+	var others := _world.sim.made_count()
+	assert_int(others).is_equal(BOOKED)
+	assert_int(_world.sim.wallet.balance).is_equal(_cut() + others * FEE)
 
 
 func test_the_waiting_fee_is_paid_whole_when_the_bag_is_loaded() -> void:

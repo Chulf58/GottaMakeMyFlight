@@ -258,7 +258,7 @@ func test_security_alarm_reaction_and_yield_to_repack_and_walk() -> void:
 
 	while (
 		p.security_phase == SecurityRuntime.Phase.SCAN
-		and p.security_work > SecurityLooks.BASIC_EXIT_WALK_TICKS - 2
+		and p.security_work > SecurityLooks.BASIC_HOLD_WALK_TICKS - 2
 		and sec.world.clock.tick < 1500
 	):
 		sec.world.step()
@@ -1193,3 +1193,120 @@ func test_arm_freedom_uses_bag_kind_for_and_locks_checked_suitcase_hand() -> voi
 	assert_int(SecurityLooks.checked_hand(world.sim, p_co)).is_equal(0)
 	assert_bool(free_co["arms"][0]).is_false()
 	assert_bool(free_co["arms"][1]).is_false()
+
+
+func test_arm_freedom_during_body_check_keeps_empty_hands_free_and_locks_held_bags() -> void:
+	var sec := SecurityTestWorld.make(false, 13)
+	_worlds.append(sec.world)
+	var views := _track_views(sec.world)
+	var empty_id := sec.send(0, false, true)
+	var case_id := 0
+	for _i in 30:
+		var cand := sec.send(1, false, true)
+		var pc := sec.world.passenger(cand)
+		if SecurityLooks.bag_kind(pc, 0) == SecurityLooks.Kind.CASE:
+			case_id = cand
+			break
+	assert_int(case_id).is_greater(0)
+
+	var pe := sec.world.passenger(empty_id)
+	var pc := sec.world.passenger(case_id)
+	var props := views.carry_on_props()
+	var saw_empty := false
+	var saw_case := false
+	var sampled_case := false
+	for _step in 2000:
+		sec.world.step()
+		views.draw()
+		if (
+			not saw_empty
+			and pe.stage == Passenger.Stage.SECURITY
+			and pe.security_phase == SecurityRuntime.Phase.BODY_CHECK
+		):
+			saw_empty = true
+			var free_e := PassengerFidgetPose.arm_freedom(
+				sec.world.sim, props, pe, views.node_for(empty_id), float(sec.world.clock.tick)
+			)
+			assert_bool(free_e["arms"][0]).is_true()
+			assert_bool(free_e["arms"][1]).is_true()
+		if (
+			pc.stage == Passenger.Stage.SECURITY
+			and pc.security_phase == SecurityRuntime.Phase.BODY_CHECK
+			and not pc.is_moving()
+			and pc.security_work > 0
+		):
+			saw_case = true
+			var hand := SecurityLooks.hand_of(sec.world.sim, pc, 0)
+			var case_node := views.node_for(case_id)
+			var free_c := PassengerFidgetPose.arm_freedom(
+				sec.world.sim, props, pc, case_node, float(sec.world.clock.tick)
+			)
+			assert_bool(free_c["arms"][hand]).is_false()
+			assert_bool(free_c["arms"][1 - hand]).is_true()
+			if (
+				not sampled_case
+				and pc.security_work <= SecurityRuntime.BODY_CHECK_TICKS - 6
+				and pc.security_work > 4
+			):
+				sampled_case = true
+				assert_float(props.tuck_of(case_id)).is_greater(0.99)
+				assert_float(props.front_weight_of(case_id)).is_greater(0.99)
+				var case_mod := _fidget_of(case_node)
+				assert_object(case_mod).is_not_null()
+				assert_bool(case_mod.active).is_true()
+				assert_int(case_mod.mode).is_equal(PassengerFidgetPose.Mode.ALARM)
+				var sk := _skeleton(case_node)
+				var player := case_node.get_node("AnimationPlayer") as AnimationPlayer
+				var prev_speed := player.speed_scale
+				player.speed_scale = 0.0
+				var held_bone := "Arm.R" if hand == 0 else "Arm.L"
+				var free_bone := "Arm.L" if hand == 0 else "Arm.R"
+				var free_delta := await _sample_delta(views, sk, case_mod, [free_bone])
+				var held_delta := await _sample_delta(views, sk, case_mod, [held_bone])
+				player.speed_scale = prev_speed
+				assert_float(free_delta).is_greater(0.8)
+				assert_float(held_delta).is_less(0.01)
+		if saw_empty and sampled_case:
+			break
+	assert_bool(saw_empty).is_true()
+	assert_bool(saw_case).is_true()
+	assert_bool(sampled_case).is_true()
+
+	# Security lane: arms stay free during stationary BODY_CHECK, then immediately
+	# re-tuck via CarryArm during the [arch -> pickup] exit walk.
+	var lane_sec := SecurityTestWorld.make(true, 17)
+	_worlds.append(lane_sec.world)
+	var lviews := _track_views(lane_sec.world)
+	var lprops := lviews.carry_on_props()
+	var lid := lane_sec.send(0, false, true)
+	var lp := lane_sec.world.passenger(lid)
+	var saw_lane_hold := false
+	var saw_arch_walk := false
+	for _step in 2000:
+		lane_sec.world.step()
+		lviews.draw()
+		if (
+			lp.stage == Passenger.Stage.SECURITY
+			and lp.security_phase == SecurityRuntime.Phase.BODY_CHECK
+		):
+			var lnode := lviews.node_for(lid)
+			var lfree := PassengerFidgetPose.arm_freedom(
+				lane_sec.world.sim, lprops, lp, lnode, float(lane_sec.world.clock.tick)
+			)
+			if not lp.is_moving() and lp.security_work > 0:
+				saw_lane_hold = true
+				assert_bool(lfree["arms"][0]).is_true()
+				assert_bool(lfree["arms"][1]).is_true()
+			elif lp.is_moving():
+				saw_arch_walk = true
+				assert_bool(SecurityLooks.in_arch_passage(lane_sec.world.sim, lp)).is_true()
+				assert_float(lprops.tuck_of(lid)).is_greater(0.99)
+				assert_bool(lfree["arms"][0]).is_false()
+				assert_bool(lfree["arms"][1]).is_false()
+				var rig: Dictionary = lnode.get_meta(&"carry_rig")
+				for arm: CarryArm in rig.get("arms", []):
+					assert_bool(arm.active).is_true()
+					assert_float(arm.front_weight).is_greater(0.99)
+				break
+	assert_bool(saw_lane_hold).is_true()
+	assert_bool(saw_arch_walk).is_true()
