@@ -163,8 +163,18 @@ func test_operations_hides_four_loose_core_parts_and_orders_security_progression
 	var i_scanner := tools.find(BuildMode.Tool.SCANNER)
 	assert_int(i_scanner).is_greater_equal(0)
 	assert_int(tools[i_scanner + 1]).is_equal(BuildMode.Tool.SECURITY_LANE)
-	assert_int(tools[i_scanner + 2]).is_equal(BuildMode.Tool.SEARCH_TABLE)
-	assert_int(tools[i_scanner + 3]).is_equal(BuildMode.Tool.CONFISCATION_BIN)
+	assert_bool(tools.has(BuildMode.Tool.SEARCH_TABLE)).is_false()
+	assert_bool(tools.has(BuildMode.Tool.CONFISCATION_BIN)).is_false()
+	(
+		assert_array(BuildMenuCatalog.SECURITY_LANE_TOOLS)
+		. is_equal(
+			[
+				BuildMode.Tool.SECURITY_LANE,
+				BuildMode.Tool.SEARCH_TABLE,
+				BuildMode.Tool.CONFISCATION_BIN,
+			]
+		)
+	)
 
 
 func test_security_lane_has_distinct_thumbnail_and_sharpened_item_info() -> void:

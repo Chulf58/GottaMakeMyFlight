@@ -124,6 +124,12 @@ static func build_tray(menu: BuildMenu) -> void:
 		var button := make_card(menu, tool)
 		pool.add_child(button)
 		menu._cards[tool] = button
+	for tool: BuildMode.Tool in BuildMenuCatalog.SECURITY_LANE_ADDONS:
+		if BuildMenuCatalog.item(tool).is_empty():
+			continue
+		var button := make_card(menu, tool)
+		pool.add_child(button)
+		menu._cards[tool] = button
 	build_room_context(menu)
 
 
@@ -144,7 +150,7 @@ static func build_room_context(menu: BuildMenu) -> void:
 	back.text = _words.back_label()
 	back.focus_mode = Control.FOCUS_NONE
 	back.theme_type_variation = &"HudButtonCompact"
-	back.pressed.connect(menu.exit_room_context)
+	back.pressed.connect(menu.exit_context)
 	header.add_child(back)
 	var title := menu._room_title
 	title.name = "RoomContextTitle"
@@ -316,22 +322,28 @@ static func rebuild_room_context_cards(menu: BuildMenu) -> void:
 	menu._starter_kit_cards.clear()
 	menu._starter_kit_price_labels.clear()
 	var grid: BuildGrid = menu.build_mode.grid if menu.build_mode != null else null
-	menu._room_entries = BuildMenuCatalog.room_context_entries(
-		menu._room_context_type, grid, menu._room_context_id
-	)
+	if menu.is_security_lane_context():
+		menu._room_entries = BuildMenuCatalog.security_lane_context_entries()
+	else:
+		menu._room_entries = BuildMenuCatalog.room_context_entries(
+			menu._room_context_type, grid, menu._room_context_id
+		)
 	for entry: Dictionary in menu._room_entries:
 		var tool: BuildMode.Tool = entry["tool"]
 		var btn := make_card(menu, tool, menu._room_price_labels)
 		btn.mouse_entered.connect(menu._on_card_hovered.bind(tool))
 		menu._room_grid.add_child(btn)
 		menu._room_cards[tool] = btn
-	if StarterRoomKits.has_kit(menu._room_context_type):
+	if not menu.is_security_lane_context() and StarterRoomKits.has_kit(menu._room_context_type):
 		var kit_btn := make_starter_kit_card(menu, menu._room_context_type)
 		menu._room_grid.add_child(kit_btn)
 		menu._starter_kit_cards[menu._room_context_type] = kit_btn
 
 
 static func refresh_room_context_state(menu: BuildMenu) -> void:
+	if menu.is_security_lane_context():
+		_refresh_security_lane_context_state(menu)
+		return
 	var type := RoomTypes.get_type(menu._room_context_type)
 	if type == null:
 		return
@@ -358,6 +370,30 @@ static func refresh_room_context_state(menu: BuildMenu) -> void:
 	menu._room_entries = BuildMenuCatalog.room_context_entries(
 		menu._room_context_type, grid, menu._room_context_id
 	)
+	_layout_context_cards(menu, true)
+
+
+static func _refresh_security_lane_context_state(menu: BuildMenu) -> void:
+	menu._room_title.text = _words.security_lane_items_title()
+	var grid: BuildGrid = menu.build_mode.grid if menu.build_mode != null else null
+	menu._security_lane_arch_id = menu._validated_security_arch_id(menu._security_lane_arch_id)
+	if grid == null or menu._security_lane_arch_id == 0:
+		menu._room_summary.visible = false
+		menu._room_summary.text = ""
+	else:
+		var lanes := grid.recognised_lanes()
+		menu._room_summary.visible = true
+		if lanes.is_complete(menu._security_lane_arch_id):
+			menu._room_summary.text = DisplayWords.ready()
+			menu._room_summary.theme_type_variation = &"HudGoodText"
+		else:
+			menu._room_summary.text = lanes.status_words(menu._security_lane_arch_id)
+			menu._room_summary.theme_type_variation = &"HudAttentionText"
+	menu._room_entries = BuildMenuCatalog.security_lane_context_entries()
+	_layout_context_cards(menu, false)
+
+
+static func _layout_context_cards(menu: BuildMenu, with_starter_kit: bool) -> void:
 	var front_cards: Array[Control] = []
 	var teaser_cards: Array[Control] = []
 	for entry: Dictionary in menu._room_entries:
@@ -378,7 +414,7 @@ static func refresh_room_context_state(menu: BuildMenu) -> void:
 			front_cards.append(btn)
 	var ordered: Array[Control] = []
 	ordered.append_array(front_cards)
-	if menu._starter_kit_cards.has(menu._room_context_type):
+	if with_starter_kit and menu._starter_kit_cards.has(menu._room_context_type):
 		var kit_btn := menu._starter_kit_cards[menu._room_context_type] as ItemCardButton
 		var unlocks: BuildUnlocks = menu.build_mode.unlocks if menu.build_mode != null else null
 		var required := menu.build_mode.require_unlocks if menu.build_mode != null else false
@@ -775,3 +811,6 @@ class Words:
 
 	func room_items_title(room_name: String) -> String:
 		return tr("{room} items").format({"room": room_name})
+
+	func security_lane_items_title() -> String:
+		return room_items_title(BuildMenuCatalog.shown("Security lane"))

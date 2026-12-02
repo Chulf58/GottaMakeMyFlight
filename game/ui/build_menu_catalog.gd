@@ -43,8 +43,6 @@ const CATEGORIES := [
 			BuildMode.Tool.SCREEN,
 			BuildMode.Tool.SCANNER,
 			BuildMode.Tool.SECURITY_LANE,
-			BuildMode.Tool.SEARCH_TABLE,
-			BuildMode.Tool.CONFISCATION_BIN,
 			BuildMode.Tool.BELT,
 			BuildMode.Tool.BAG_ROOM,
 			BuildMode.Tool.BAGGAGE_CLAIM,
@@ -131,6 +129,19 @@ const NO_CATEGORY := -1
 const TEMPLATES_PAGE := -2
 ## The open state while the Contextual Room-Items tray is active.
 const ROOM_CONTEXT := -3
+## The open state while the Contextual Security Lane sub-tray is active.
+const SECURITY_LANE_CONTEXT := -4
+## Ordered tools shown inside the Contextual Security Lane sub-tray.
+const SECURITY_LANE_TOOLS: Array[BuildMode.Tool] = [
+	BuildMode.Tool.SECURITY_LANE,
+	BuildMode.Tool.SEARCH_TABLE,
+	BuildMode.Tool.CONFISCATION_BIN,
+]
+## Optional Security Lane add-on tools hidden from the main Operations tab.
+const SECURITY_LANE_ADDONS: Array[BuildMode.Tool] = [
+	BuildMode.Tool.SEARCH_TABLE,
+	BuildMode.Tool.CONFISCATION_BIN,
+]
 ## Room-only furniture tools hidden from main category tabs, mapped to their owning RoomTypes id(s).
 const ROOM_TOOL_OWNERS := {
 	BuildMode.Tool.BAY_DOOR: [&"bag_room"],
@@ -241,7 +252,8 @@ const ITEMS := {
 	BuildMode.Tool.AWARD_TROPHY: ["Award trophy", "statue_indoor", ""],
 }
 ## Kept empty as an alias target (BuildMenu.LANE_ITEMS); the 4 loose core lane
-## parts are hidden from BuildMenuCatalog tabs and item() (ruling 709d31d6).
+## parts are hidden from BuildMenuCatalog tabs and item() (ruling 08248cca,
+## superseding 709d31d6).
 const LANE_ITEMS := {}
 ## Hover details that say what the placed thing needs to work, in the warning
 ## colour: a bag room does nothing without a belt end.
@@ -430,7 +442,13 @@ static func room_tool_for(room_type: StringName) -> BuildMode.Tool:
 	return BuildMode.Tool.NONE
 
 
-## Every tool with a build menu card (main category tools plus room-only furniture).
+## Whether `tool` is an optional Security Lane add-on hidden from main tabs.
+static func is_security_lane_addon(tool: BuildMode.Tool) -> bool:
+	return SECURITY_LANE_ADDONS.has(tool)
+
+
+## Every tool with a build menu card (main category tools, room-only furniture,
+## and contextual Security Lane add-ons).
 static func all_catalog_tools() -> Array[BuildMode.Tool]:
 	var out: Array[BuildMode.Tool] = []
 	for i in remove_category():
@@ -440,6 +458,29 @@ static func all_catalog_tools() -> Array[BuildMode.Tool]:
 	for tool: BuildMode.Tool in ROOM_TOOL_OWNERS:
 		if not out.has(tool):
 			out.append(tool)
+	for tool: BuildMode.Tool in SECURITY_LANE_ADDONS:
+		if not out.has(tool):
+			out.append(tool)
+	return out
+
+
+## Ordered entries for the Contextual Security Lane sub-tray: the 1-click
+## Security lane kit followed by optional Search table and Confiscation bin.
+static func security_lane_context_entries() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for tool: BuildMode.Tool in SECURITY_LANE_TOOLS:
+		(
+			out
+			. append(
+				{
+					"tool": tool,
+					"mandatory": false,
+					"satisfied": false,
+					"missing": false,
+					"room_tool": false,
+				}
+			)
+		)
 	return out
 
 

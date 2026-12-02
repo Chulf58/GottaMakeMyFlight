@@ -210,6 +210,27 @@ func test_every_card_fits_at_plus_forty_percent() -> void:
 				shrunk += 1 if small else 0
 				_assert_shrink_matches_need(label, small, where)
 			_assert_inside(card)
+	_menu.enter_security_lane_context()
+	await _frames(2)
+	for entry: Dictionary in BuildMenuCatalog.security_lane_context_entries():
+		var tool: BuildMode.Tool = entry["tool"]
+		var card := _menu.card(tool)
+		if card == null or not card.is_visible_in_tree() or seen.has(tool):
+			continue
+		seen[tool] = true
+		cards += 1
+		_assert_card_size(card)
+		for label in _labels(card):
+			var where := "security_lane tool %d '%s'" % [tool, label.text]
+			assert_int(label.get_line_count()).override_failure_message(where).is_less_equal(2)
+			assert_int(label.get_visible_line_count()).override_failure_message(where).is_equal(
+				label.get_line_count()
+			)
+			wrapped += 1 if label.get_line_count() == 2 else 0
+			var small := label.get_theme_font_size(&"font_size") < 14
+			shrunk += 1 if small else 0
+			_assert_shrink_matches_need(label, small, where)
+		_assert_inside(card)
 	print("cards=%d wrapped=%d shrunk=%d" % [cards, wrapped, shrunk])
 	assert_int(cards).is_greater(60)
 	assert_int(wrapped).is_greater(0)

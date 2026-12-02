@@ -56,6 +56,7 @@ const REMOVE_CATEGORY := BuildMenuCatalog.REMOVE_CATEGORY
 const NO_CATEGORY := BuildMenuCatalog.NO_CATEGORY
 const TEMPLATES_PAGE := BuildMenuCatalog.TEMPLATES_PAGE
 const ROOM_CONTEXT := BuildMenuCatalog.ROOM_CONTEXT
+const SECURITY_LANE_CONTEXT := BuildMenuCatalog.SECURITY_LANE_CONTEXT
 const ITEMS := BuildMenuCatalog.ITEMS
 const LANE_ITEMS := BuildMenuCatalog.LANE_ITEMS
 const CARD_NEEDS := BuildMenuCatalog.CARD_NEEDS
@@ -167,6 +168,7 @@ var _starter_kit_cards: Dictionary = {}
 var _starter_kit_price_labels: Dictionary = {}
 var _room_context_type: StringName = &""
 var _room_context_id := 0
+var _security_lane_arch_id := 0
 var _back_category := NO_CATEGORY
 var _selection: BuiltSelection
 var _category_buttons: Array[Button] = []
@@ -328,7 +330,7 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if (
-		is_room_context()
+		is_context_open()
 		and event.is_action_pressed("build_tool_none")
 		and (build_mode == null or build_mode.tool == BuildMode.Tool.NONE)
 	):
@@ -338,9 +340,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			and build_mode.starter_kit.is_active()
 		):
 			return
-		if _selection != null and _selection.kind == BuiltSelection.Kind.ROOM:
+		if _has_selected_room() or _has_selected_security_lane():
 			return
-		exit_room_context()
+		exit_context()
 		get_viewport().set_input_as_handled()
 
 
@@ -382,12 +384,24 @@ func is_room_context() -> bool:
 	return _open == ROOM_CONTEXT and _room_context_type != &""
 
 
+func is_security_lane_context() -> bool:
+	return _open == SECURITY_LANE_CONTEXT
+
+
+func is_context_open() -> bool:
+	return is_room_context() or is_security_lane_context()
+
+
 func room_context_type() -> StringName:
 	return _room_context_type if is_room_context() else &""
 
 
 func room_context_id() -> int:
 	return _room_context_id if is_room_context() else 0
+
+
+func security_lane_context_arch_id() -> int:
+	return _security_lane_arch_id if is_security_lane_context() else 0
 
 
 func room_back_button() -> Button:
@@ -412,10 +426,28 @@ func enter_room_context(room_type: StringName, room_id: int = 0) -> void:
 		return
 	if _open >= 0 and _open < remove_category():
 		_back_category = _open
+	elif not is_room_context():
+		_back_category = NO_CATEGORY
 	_set_staff_open(false)
+	_security_lane_arch_id = 0
 	_room_context_type = room_type
 	_room_context_id = _validated_room_id(room_id)
 	_open = ROOM_CONTEXT
+	_rebuild_room_context_cards()
+	_sync()
+
+
+## Enters Contextual Security Lane sub-tray for `SECURITY_LANE` or a built lane click.
+func enter_security_lane_context(arch_id: int = 0) -> void:
+	if _open >= 0 and _open < remove_category():
+		_back_category = _open
+	elif not is_security_lane_context():
+		_back_category = NO_CATEGORY
+	_set_staff_open(false)
+	_room_context_type = &""
+	_room_context_id = 0
+	_security_lane_arch_id = _validated_security_arch_id(arch_id)
+	_open = SECURITY_LANE_CONTEXT
 	_rebuild_room_context_cards()
 	_sync()
 
@@ -425,14 +457,29 @@ func enter_room_context(room_type: StringName, room_id: int = 0) -> void:
 func exit_room_context() -> void:
 	if not is_room_context():
 		return
+	exit_context()
+
+
+## Exits Contextual Security Lane sub-tray, returning to the parent tab (if opened from one)
+## or closing the tray.
+func exit_security_lane_context() -> void:
+	if not is_security_lane_context():
+		return
+	exit_context()
+
+
+## Exits whichever contextual sub-tray (Room or Security Lane) is open.
+func exit_context() -> void:
+	if not is_context_open():
+		return
 	var return_cat := _back_category
 	_clear_room_context_state()
-	if _selection != null and _selection.kind == BuiltSelection.Kind.ROOM:
-		_selection.clear()
 	if return_cat >= 0 and return_cat < remove_category() and _category_buttons[return_cat].visible:
 		_open = return_cat
 	else:
 		_open = NO_CATEGORY
+	if _selection != null and (_has_selected_room() or _has_selected_security_lane()):
+		_selection.clear()
 	_browsing = true
 	if build_mode != null:
 		build_mode.set_tool(BuildMode.Tool.NONE)
@@ -473,7 +520,7 @@ func tray_height() -> float:
 		return TRAY_H
 	if _open == TEMPLATES_PAGE:
 		return templates_page.needed_height() + _tray_pad_y()
-	if is_room_context():
+	if is_context_open():
 		var visible_count := _visible_room_card_count()
 		var cols := maxi(1, _room_grid.columns)
 		var row_count := maxi(1, ceili(float(maxi(1, visible_count)) / float(cols)))
@@ -540,44 +587,58 @@ func press_starter_kit(kit_id: StringName) -> bool:
 ## furniture, closing Staff if open) and briefly pulses its card so a checklist
 ## jump highlights where to build. Returns false when hidden.
 func focus_tool(tool: BuildMode.Tool) -> bool:
-	if (
-		int(_card_states.get(tool, BuildMenuCatalog.CardState.OPEN))
-		== BuildMenuCatalog.CardState.HIDDEN
-	):
+	if _is_tool_hidden(tool):
 		return false
-	if BuildMenuCatalog.is_room_only_tool(tool):
-		var owners := BuildMenuCatalog.room_owners_of(tool)
-		if owners.is_empty():
-			return false
-		var target_type: StringName = owners[0]
-		if is_room_context() and owners.has(_room_context_type):
-			target_type = _room_context_type
-		var target_id := (
-			_room_context_id if is_room_context() and _room_context_type == target_type else 0
-		)
-		_browsing = true
-		if build_mode != null:
-			build_mode.set_tool(BuildMode.Tool.NONE)
-		_browsing = false
-		enter_room_context(target_type, target_id)
-		_pulse_card(tool)
-		return true
+	if BuildMenuCatalog.is_room_only_tool(tool) or BuildMenuCatalog.is_security_lane_addon(tool):
+		return _focus_context_tool(tool)
 	var cat := category_of(tool)
-	if cat < 0 or cat >= remove_category() or not _cards.has(tool):
-		return false
-	if cat >= _category_buttons.size() or not _category_buttons[cat].visible:
+	if (
+		cat < 0
+		or cat >= remove_category()
+		or not _cards.has(tool)
+		or cat >= _category_buttons.size()
+		or not _category_buttons[cat].visible
+	):
 		return false
 	_clear_room_context_state()
 	_set_staff_open(false)
 	_open = cat
 	templates_page.scroll_horizontal = 0
+	_clear_tool_browsing()
+	_sync()
+	_pulse_card(tool)
+	return true
+
+
+func _focus_context_tool(tool: BuildMode.Tool) -> bool:
+	if BuildMenuCatalog.is_security_lane_addon(tool):
+		if _is_security_lane_tab_or_tool_hidden():
+			return false
+		var target_arch := _security_lane_arch_id if is_security_lane_context() else 0
+		_clear_tool_browsing()
+		enter_security_lane_context(target_arch)
+		_pulse_card(tool)
+		return true
+	var owners := BuildMenuCatalog.room_owners_of(tool)
+	if owners.is_empty():
+		return false
+	var target_type: StringName = owners[0]
+	if is_room_context() and owners.has(_room_context_type):
+		target_type = _room_context_type
+	var target_id := (
+		_room_context_id if is_room_context() and _room_context_type == target_type else 0
+	)
+	_clear_tool_browsing()
+	enter_room_context(target_type, target_id)
+	_pulse_card(tool)
+	return true
+
+
+func _clear_tool_browsing() -> void:
 	_browsing = true
 	if build_mode != null:
 		build_mode.set_tool(BuildMode.Tool.NONE)
 	_browsing = false
-	_sync()
-	_pulse_card(tool)
-	return true
 
 
 func pulsed_tool() -> BuildMode.Tool:
@@ -642,7 +703,7 @@ func category_button(index: int) -> Button:
 
 
 func card(tool: BuildMode.Tool) -> Button:
-	if is_room_context() and _room_cards.has(tool):
+	if is_context_open() and _room_cards.has(tool):
 		return _room_cards[tool]
 	return _cards.get(tool)
 
@@ -714,7 +775,7 @@ func card_price_text(tool: BuildMode.Tool) -> String:
 
 
 func card_price_label(tool: BuildMode.Tool) -> Label:
-	if is_room_context() and _room_price_labels.has(tool):
+	if is_context_open() and _room_price_labels.has(tool):
 		return _room_price_labels[tool]
 	return _price_labels[tool]
 
@@ -839,7 +900,10 @@ func _on_tool_changed(tool: BuildMode.Tool) -> void:
 				and build_mode.starter_kit != null
 				and build_mode.starter_kit.is_active()
 			)
-			if is_room_context() and (_has_selected_room() or kit_active):
+			if (
+				(is_room_context() and (_has_selected_room() or kit_active))
+				or (is_security_lane_context() and _has_selected_security_lane())
+			):
 				_sync()
 				_show_status()
 				return
@@ -865,7 +929,16 @@ func _on_tool_changed(tool: BuildMode.Tool) -> void:
 				enter_room_context(room_type, keep_id)
 				_show_status()
 				return
-		elif is_room_context() and _room_cards.has(tool):
+		elif tool == BuildMode.Tool.SECURITY_LANE:
+			if _is_security_lane_tab_or_tool_hidden():
+				_clear_room_context_state()
+				_open = NO_CATEGORY
+			else:
+				var keep_arch := _security_lane_arch_id if is_security_lane_context() else 0
+				enter_security_lane_context(keep_arch)
+				_show_status()
+				return
+		elif is_context_open() and _room_cards.has(tool):
 			if card_hidden:
 				_clear_room_context_state()
 				_open = NO_CATEGORY
@@ -876,6 +949,14 @@ func _on_tool_changed(tool: BuildMode.Tool) -> void:
 				_open = NO_CATEGORY
 			else:
 				enter_room_context(owners[0], 0)
+				_show_status()
+				return
+		elif BuildMenuCatalog.is_security_lane_addon(tool):
+			if card_hidden or _is_security_lane_tab_or_tool_hidden():
+				_clear_room_context_state()
+				_open = NO_CATEGORY
+			else:
+				enter_security_lane_context(0)
 				_show_status()
 				return
 		else:
@@ -921,7 +1002,7 @@ func sync_tray_bounds() -> void:
 		var visible_count := _visible_card_count(_open)
 		if visible_count > 0:
 			_rows[_open].columns = mini(visible_count, tray_columns())
-	elif is_room_context():
+	elif is_context_open():
 		var room_visible := _visible_room_card_count()
 		if room_visible > 0:
 			_room_grid.columns = mini(room_visible, tray_columns())
@@ -931,7 +1012,7 @@ func sync_tray_bounds() -> void:
 		if _open == TEMPLATES_PAGE:
 			templates_page.update_width()
 			content_w = templates_page.custom_minimum_size.x
-		elif is_room_context():
+		elif is_context_open():
 			var cols := maxi(1, _room_grid.columns)
 			var grid_w := float(cols) * CARD_SIZE.x + float(maxi(0, cols - 1)) * float(CARD_SEP)
 			content_w = maxf(grid_w, minf(_room_header_min_width(), tray_max_inner_width()))
@@ -941,7 +1022,7 @@ func sync_tray_bounds() -> void:
 		var pad_x := _tray_pad_x()
 		var w := clampf(content_w + pad_x, 0.0, max_w)
 		_tray.custom_minimum_size = Vector2(w, h)
-		if is_room_context():
+		if is_context_open():
 			_room_box.reset_size()
 		_tray_root.reset_size()
 		_tray.reset_size()
@@ -971,7 +1052,7 @@ func _on_balance_changed(_balance: int) -> void:
 func _refresh_money() -> void:
 	_money.text = BuildMenuCatalog.money_text(_wallet, MONEY_TEXT)
 	_refresh_money_table(_cards, _price_labels)
-	if is_room_context():
+	if is_context_open():
 		_refresh_money_table(_room_cards, _room_price_labels)
 		_refresh_starter_kit_money()
 	refresh_preview()
@@ -1033,7 +1114,10 @@ func _refresh_cards() -> void:
 		_card_states[tool] = state
 		var card_btn := _cards[tool] as ItemCardButton
 		_update_card_visuals(tool, card_btn, _price_labels[tool] as Label)
-		if BuildMenuCatalog.is_room_only_tool(tool):
+		if (
+			BuildMenuCatalog.is_room_only_tool(tool)
+			or BuildMenuCatalog.is_security_lane_addon(tool)
+		):
 			card_btn.visible = state != BuildMenuCatalog.CardState.HIDDEN
 	var cats := categories()
 	for i in cats.size():
@@ -1055,6 +1139,13 @@ func _refresh_cards() -> void:
 			and not _category_buttons[room_cat].visible
 		)
 		if room_tab_hidden or _is_tool_hidden(room_tool):
+			_clear_room_context_state()
+			_open = NO_CATEGORY
+			closed_hidden = true
+		else:
+			_refresh_room_context_state()
+	elif is_security_lane_context():
+		if _is_security_lane_tab_or_tool_hidden():
 			_clear_room_context_state()
 			_open = NO_CATEGORY
 			closed_hidden = true
@@ -1331,7 +1422,7 @@ func exit_build_mode() -> void:
 	_stop_pulse()
 	_clear_room_context_state()
 	_open = NO_CATEGORY
-	if _selection != null and _selection.kind == BuiltSelection.Kind.ROOM:
+	if _selection != null and (_has_selected_room() or _has_selected_security_lane()):
 		_selection.clear()
 	if build_mode != null:
 		build_mode.templates.disarm()
@@ -1418,8 +1509,8 @@ func _sync() -> void:
 		_rows[i].visible = i == _open
 	if _open >= 0 and _open < remove_category():
 		_apply_row_layout(_open)
-	_room_box.visible = is_room_context()
-	if is_room_context():
+	_room_box.visible = is_context_open()
+	if is_context_open():
 		_refresh_room_context_state()
 	for i in _category_buttons.size():
 		var on := _open == i or (i == remove_category() and tool == BuildMode.Tool.REMOVE)
@@ -1436,7 +1527,7 @@ func _sync() -> void:
 	)
 	for kit_id: StringName in _starter_kit_cards:
 		_starter_kit_cards[kit_id].set_pressed_no_signal(kit_id == armed_kit)
-	var pulse_in_context := is_room_context() and _room_cards.has(_pulsed_tool)
+	var pulse_in_context := is_context_open() and _room_cards.has(_pulsed_tool)
 	if (
 		_pulsed_tool != BuildMode.Tool.NONE
 		and not pulse_in_context
@@ -1503,7 +1594,7 @@ func _retranslate() -> void:
 	for tool: BuildMode.Tool in BuildMenuCatalog.all_catalog_tools():
 		if _cards.has(tool):
 			_update_card_visuals(tool, _cards[tool] as ItemCardButton, _price_labels[tool] as Label)
-	if is_room_context():
+	if is_context_open():
 		_refresh_room_context_state()
 	_rotate_hint.text = RotateHint.text()
 	if _holding:
@@ -1529,15 +1620,58 @@ func _has_selected_room() -> bool:
 	return _selection != null and _selection.kind == BuiltSelection.Kind.ROOM
 
 
+func _has_selected_security_lane() -> bool:
+	if _selection == null or _selection.kind != BuiltSelection.Kind.OBJECT:
+		return false
+	if build_mode == null or build_mode.grid == null:
+		return false
+	var record := build_mode.grid.get_object(_selection.id)
+	if record.is_empty():
+		return false
+	var def_id := StringName(record["def"])
+	return SecurityLanes.is_part(def_id) or SecurityLanes.is_attachment(def_id)
+
+
+func _selected_security_lane_arch_id() -> int:
+	if not _has_selected_security_lane():
+		return 0
+	var record := build_mode.grid.get_object(_selection.id)
+	var def_id := StringName(record["def"])
+	if def_id == SecurityLanes.ARCH:
+		return _selection.id
+	var lanes := build_mode.grid.recognised_lanes()
+	if SecurityLanes.is_part(def_id):
+		return lanes.lane_of_piece(_selection.id)
+	return lanes.lane_of_attachment(_selection.id)
+
+
+func _is_security_lane_tab_or_tool_hidden() -> bool:
+	var ops := category_of(BuildMode.Tool.SECURITY_LANE)
+	var tab_hidden := (
+		ops >= 0 and ops < _category_buttons.size() and not _category_buttons[ops].visible
+	)
+	return tab_hidden or _is_tool_hidden(BuildMode.Tool.SECURITY_LANE)
+
+
 func _validated_room_id(room_id: int) -> int:
 	if room_id == 0 or build_mode == null or build_mode.grid == null:
 		return 0
 	return 0 if build_mode.grid.get_room(room_id).is_empty() else room_id
 
 
+func _validated_security_arch_id(arch_id: int) -> int:
+	if arch_id <= 0 or build_mode == null or build_mode.grid == null:
+		return 0
+	var record := build_mode.grid.get_object(arch_id)
+	if record.is_empty() or StringName(record["def"]) != SecurityLanes.ARCH:
+		return 0
+	return arch_id
+
+
 func _clear_room_context_state() -> void:
 	_room_context_type = &""
 	_room_context_id = 0
+	_security_lane_arch_id = 0
 	_back_category = NO_CATEGORY
 	_room_entries.clear()
 	if build_mode != null and build_mode.starter_kit != null:
@@ -1603,7 +1737,7 @@ func _on_grid_edit_applied(edit: BuildEdit, result: BuildResult) -> void:
 		if by_room_tool:
 			_pulse_first_missing_room_tool()
 		return
-	if is_room_context():
+	if is_context_open():
 		_refresh_room_context_state()
 		_clear_pulse_if_room_ready()
 		_sync_tray_layout()
@@ -1612,7 +1746,7 @@ func _on_grid_edit_applied(edit: BuildEdit, result: BuildResult) -> void:
 func _on_grid_graph_changed(_cells: Array[Vector2i]) -> void:
 	if awards != null:
 		_refresh_money()
-	if is_room_context():
+	if is_context_open():
 		_refresh_room_context_state()
 		_clear_pulse_if_room_ready()
 		_sync_tray_layout()
@@ -1660,14 +1794,17 @@ func _on_built_selection_changed() -> void:
 		if not room.is_empty():
 			enter_room_context(StringName(room["type"]), _selection.id)
 			return
+	if _has_selected_security_lane() and not _is_security_lane_tab_or_tool_hidden():
+		enter_security_lane_context(_selected_security_lane_arch_id())
+		return
 	var kit_active := (
 		build_mode != null and build_mode.starter_kit != null and build_mode.starter_kit.is_active()
 	)
 	if (
-		is_room_context()
+		is_context_open()
 		and (build_mode == null or (build_mode.tool == BuildMode.Tool.NONE and not kit_active))
 	):
-		exit_room_context()
+		exit_context()
 
 
 func _on_templates_armed_changed() -> void:
