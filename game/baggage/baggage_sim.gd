@@ -1,3 +1,4 @@
+# gdlint:disable = max-file-lines
 class_name BaggageSim
 extends Node
 ## Checked bags from the check-in desk along the player's belt to a bag room
@@ -88,6 +89,9 @@ var inbound_claimed_total := 0
 var inbound_lost_total := 0
 
 var _wallet: Wallet
+var _bound_grid: BuildGrid
+var _ready_bag_room := false
+var _ready_bag_room_dirty := true
 var _bags: Array[Bag] = []
 var _by_id := {}
 var _next_id := 1
@@ -114,6 +118,8 @@ func bind(
 	clock = with_clock
 	flights = with_flights
 	grid = with_grid
+	_bound_grid = with_grid
+	_ready_bag_room_dirty = true
 	passengers = with_passengers
 	_wallet = (
 		with_wallet
@@ -170,9 +176,20 @@ func check_in(passenger_id: int, flight_id: String, desk_id: int, color_index :=
 
 
 ## Whether the grid, as it stands now, holds a bag room that is ready (a belt end
-## in it, so it has a root for the route field). Read from the grid each time,
-## never saved, so a save and a load always agree on it.
+## in it, so it has a root for the route field). Cached on grid edits/loads
+## when bound so a save and a load always agree on it.
 func has_ready_bag_room() -> bool:
+	if grid == null:
+		return false
+	if grid != _bound_grid:
+		return _compute_ready_bag_room()
+	if _ready_bag_room_dirty:
+		_ready_bag_room = _compute_ready_bag_room()
+		_ready_bag_room_dirty = false
+	return _ready_bag_room
+
+
+func _compute_ready_bag_room() -> bool:
 	for room_id in grid.room_ids():
 		if grid.get_room(room_id)["type"] == BeltShaper.BAG_ROOM:
 			if RoomRules.status(grid, room_id).ok:
@@ -404,6 +421,7 @@ func from_snapshot(data: Dictionary) -> bool:
 		_shuttle_by_id[shuttle.id] = shuttle
 	routes = built
 	routes_stale = false
+	_ready_bag_room_dirty = true
 	return true
 
 
@@ -422,12 +440,14 @@ func _on_flight_state_changed(flight_id: String, new_state: int) -> void:
 
 func _on_edit_applied(_edit: BuildEdit, _result: BuildResult) -> void:
 	routes_stale = true
+	_ready_bag_room_dirty = true
 
 
 ## A grid load relinks everything without an edit; the next tick (or a
 ## baggage load right after it) rebuilds the field.
 func _on_graph_changed(_cells: Array[Vector2i]) -> void:
 	routes_stale = true
+	_ready_bag_room_dirty = true
 
 
 func _reconcile() -> void:

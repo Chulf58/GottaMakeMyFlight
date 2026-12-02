@@ -22,7 +22,7 @@ static func step_energy(staff: StaffSim) -> void:
 					m.energy_ticks = 0
 					m.energy = maxi(m.energy - 1, StaffMember.ENERGY_MIN)
 			StaffMember.State.ON_BREAK:
-				var bonus := StaffBreakRooms.recovery_bonus_percent(staff.sim.grid, m.break_room)
+				var bonus := staff.break_recovery_bonus(m.break_room)
 				m.energy_ticks += StaffMember.RECOVERY_BASE_RATE + bonus
 				while m.energy_ticks >= StaffMember.RECOVERY_THRESHOLD:
 					m.energy_ticks -= StaffMember.RECOVERY_THRESHOLD
@@ -60,7 +60,7 @@ static func update_breaks(staff: StaffSim, begin_break: Callable, end_break: Cal
 			end_break.call(m)
 	if staff.is_off_shift() or staff.sim.layout == null:
 		return
-	if StaffBreakRooms.ready_rooms(staff.sim.grid).is_empty():
+	if staff.ready_break_rooms().is_empty():
 		return
 	for id in staff.member_ids():
 		var m := staff.get_member(id)
