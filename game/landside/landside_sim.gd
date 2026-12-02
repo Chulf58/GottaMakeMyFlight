@@ -1052,7 +1052,13 @@ func _pull_out(v: LandsideVehicle, leader: int, leader_kind: LandsideVehicle.Kin
 	var join_axis := paths.bay_join_axis[bay] if is_bus else paths.berth_join_mm[v.stop]
 	var gap := gap_between(leader_kind, v.kind)
 	var room := join + leader - gap - join_axis
-	v.pos_mm = maxi(v.pos_mm, mini(mini(v.pos_mm + SPEED_MM, end), room))
+	var out_cap := end
+	var enter_axis := paths.road_out_axis(0, is_bus)
+	for o in _members(LandsideVehicle.Lane.ROAD_OUT, -1):
+		var o_axis := paths.road_out_axis(o.pos_mm, o.kind == LandsideVehicle.Kind.BUS)
+		var deficit := maxi(0, enter_axis + gap_between(o.kind, v.kind) - o_axis)
+		out_cap = mini(out_cap, end - deficit)
+	v.pos_mm = maxi(v.pos_mm, mini(mini(v.pos_mm + SPEED_MM, out_cap), room))
 	if v.pos_mm >= join:
 		_release_berths(v)
 	if v.pos_mm == end and _lane_clear(LandsideVehicle.Lane.ROAD_OUT, -1, v.kind):

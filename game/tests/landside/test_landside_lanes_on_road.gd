@@ -189,6 +189,63 @@ func test_moving_bus_and_car_never_overlap_on_road_in_or_road_out() -> void:
 	assert_int(checked).is_greater(1800)
 
 
+func test_leaving_bus_on_bay_path_never_overlaps_road_out_car() -> void:
+	var sim: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(sim.use_definition(STARTER)).is_true()
+	assert_bool(sim.build_curb(0)).is_true()
+	assert_bool(sim.build_curb(1)).is_true()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var overlaps: Array[String] = []
+	var checked := 0
+
+	# Sweep bay 0 (starter) and bay 1 (bay_0) leaving BUS behind CAR entering road_out at 0..16000 mm.
+	for bay in [0, 1]:
+		for start_car_mm in [0, 2000, 6000, 10000, 14000]:
+			sim.use_definition(STARTER)
+			sim.build_curb(0)
+			sim.build_curb(1)
+			var car_id := sim.add_vehicle(
+				LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP, [] as Array[int]
+			)
+			var car := sim.get_vehicle(car_id)
+			car.lane = LandsideVehicle.Lane.ROAD_OUT
+			car.pos_mm = start_car_mm
+			var bus_id := sim.add_vehicle(
+				LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+			)
+			var bus := sim.get_vehicle(bus_id)
+			bus.lane = LandsideVehicle.Lane.BERTH
+			bus.stop = bay * 2
+			bus.stage = LandsideVehicle.Stage.LEAVE
+			bus.pos_mm = sim.paths.bay_stand[bay]
+			sim._rederive()
+
+			for t in 180:
+				sim.step(t, true, rng)
+				var c_now := sim.get_vehicle(car_id)
+				var b_now := sim.get_vehicle(bus_id)
+				if c_now == null or b_now == null:
+					break
+				checked += 1
+				var c_poly := _suv_footprint(
+					sim.paths.path(c_now.lane, c_now.lot, c_now.stop, false), c_now.pos_mm
+				)
+				var b_poly := _bus_footprint(
+					sim.paths.path(b_now.lane, b_now.lot, b_now.stop, true), b_now.pos_mm
+				)
+				if _polys_overlap(c_poly, b_poly):
+					overlaps.append(
+						(
+							"bay %d start=%d t=%d bus@%d(%d) car@%d"
+							% [bay, start_car_mm, t, b_now.pos_mm, b_now.lane, c_now.pos_mm]
+						)
+					)
+
+	assert_array(overlaps).is_empty()
+	assert_int(checked).is_greater(500)
+
+
 func _check_bus_polyline(label: String, points: PackedVector3Array, off: Array[String]) -> int:
 	var checked := 0
 	var total := LandsideDefinition.length_mm(points)
