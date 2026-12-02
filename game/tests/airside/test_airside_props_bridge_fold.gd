@@ -23,6 +23,8 @@ const GRID_M := 0.25
 const REACH_SLACK_M := 0.05
 ## Kit.world_tris() grows each triangle's box by 0.001 m.
 const BOX_SLACK_M := 0.002
+const PASSENGER_RADIUS_M := 0.35
+const MIN_CORNER_CLEARANCE_M := 0.65
 
 var _airside: Airside
 var _stand := StandPlacement.make(1, 20.0, -230.0)
@@ -245,6 +247,65 @@ func test_the_03_to_04_hand_over_never_draws_the_bridge_into_a_plane() -> void:
 		assert_int(under.x).is_equal(0)
 	plane.get_parent().free()
 	assert_bool(entry["folded"]).is_true()
+
+
+## Exterior apron_walk segments (after stepping out of Mount_ApronDoor) stay
+## outside Fold_Cap's full XZ AABB plus PASSENGER_RADIUS_M (0.35 m), and clear
+## the body-height wall/corner footprint by at least MIN_CORNER_CLEARANCE_M.
+## Control: the legacy 0.60 m step-out fails the corner clearance bar.
+func test_apron_walk_clears_fold_cap_aabb_by_passenger_radius() -> void:
+	var entry: Dictionary = _airside.props.bridges["A"]
+	var cap := entry["joints"][&"Fold_Cap"] as Node3D
+	var plane := _park(ON_FOOT)
+	assert_bool(entry["folded"]).is_true()
+	var cap_box := _box_of(cap)
+	var body_box := _body_box_of(cap, 2.0)
+	var pose := JetBridgePose.pose_for(_stand, ON_FOOT, false, _ground())
+	var walk: PackedVector3Array = pose["apron_walk"]
+	var min_full := _min_xz_gap(walk, cap_box)
+	var min_body := _min_xz_gap(walk, body_box)
+	var old_walk := PackedVector3Array(walk)
+	var old_exit: Vector3 = pose["mounts"][&"Mount_ApronDoor"] - (pose["normal"] as Vector3) * 0.60
+	old_walk[2] = Vector3(old_exit.x, _ground(), old_exit.z)
+	var old_body := _min_xz_gap(old_walk, body_box)
+	var line := (
+		"apron_walk corner clearance: full_aabb=%.3f m (> %.2f), body_wall=%.3f m (>= %.2f);"
+		+ " legacy 0.60 m control=%.3f m"
+	)
+	print(line % [min_full, PASSENGER_RADIUS_M, min_body, MIN_CORNER_CLEARANCE_M, old_body])
+	assert_float(min_full).is_greater(PASSENGER_RADIUS_M)
+	assert_float(min_body).is_greater_equal(MIN_CORNER_CLEARANCE_M)
+	assert_float(old_body).is_less(MIN_CORNER_CLEARANCE_M)
+	plane.get_parent().free()
+
+
+func _body_box_of(node: Node3D, max_y_local: float) -> AABB:
+	var box := AABB()
+	var first := true
+	var root := _airside.props.bridges["A"]["node"] as Node3D
+	var ground := float(root.global_position.y)
+	for t: Dictionary in Kit.world_tris(node):
+		var tb: AABB = t["box"]
+		if tb.position.y - ground > max_y_local:
+			continue
+		box = tb if first else box.merge(tb)
+		first = false
+	return box
+
+
+func _min_xz_gap(walk: PackedVector3Array, box: AABB) -> float:
+	var rect := Rect2(box.position.x, box.position.z, box.size.x, box.size.z)
+	var best := INF
+	for i in range(2, walk.size() - 1):
+		var a := walk[i]
+		var b := walk[i + 1]
+		var steps := maxi(1, ceili(a.distance_to(b) / 0.05))
+		for k in steps + 1:
+			var pt := a.lerp(b, float(k) / steps)
+			var xz := Vector2(pt.x, pt.z)
+			var clamped := xz.clamp(rect.position, rect.end)
+			best = minf(best, xz.distance_to(clamped))
+	return best
 
 
 ## Vertical rays on a GRID_M grid over the bridge's visible footprint, from its

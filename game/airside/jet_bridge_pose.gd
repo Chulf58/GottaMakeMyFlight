@@ -98,8 +98,8 @@ const APRON_END_OUT_M := 1.30
 ## leaving > 0.09 m body margin beyond BODY_M = 0.25 m).
 const APRON_END_AFT_M := 0.20
 ## Step straight out from Mount_ApronDoor so walkers clear the vestibule wall
-## before angling past plane 03's propeller disc and wing strut.
-const APRON_DOOR_OUT_M := 0.60
+## and outer corner (including body radius) before angling toward plane 03.
+const APRON_DOOR_OUT_M := 0.95
 ## Intermediate apron-walk waypoint for plane 03: out along the door normal so
 ## walkers pass clear of the spinning propeller disc and outboard of the low
 ## wing strut before stepping in beside the main wheel.
