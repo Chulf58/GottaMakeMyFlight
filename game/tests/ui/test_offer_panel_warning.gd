@@ -261,3 +261,15 @@ func test_a_load_drops_the_ending_and_keeps_one_warning() -> void:
 	for line in _stack.history_lines():
 		warnings += 1 if line.contains(OfferPanel.WARNING_TITLE) else 0
 	assert_int(warnings).is_equal(1)
+
+
+func test_zero_offers_button_is_teal_normally_and_coral_only_while_rating_warns() -> void:
+	assert_str(_panel.toggle_button().text).is_equal("Offers (0)")
+	assert_str(String(_panel.toggle_button().theme_type_variation)).is_equal("HudButtonTeal")
+	_miss(10)
+	assert_bool(_rating.warning()).is_true()
+	assert_str(_panel.toggle_button().text).is_equal("Offers (0)")
+	assert_str(String(_panel.toggle_button().theme_type_variation)).is_equal("HudButtonCoral")
+	_make(100)
+	assert_bool(_rating.warning()).is_false()
+	assert_str(String(_panel.toggle_button().theme_type_variation)).is_equal("HudButtonTeal")

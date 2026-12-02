@@ -32,13 +32,17 @@ func test_result_card_colours_match_miss_tiers() -> void:
 	# Partial misses (made > missed) -> ordinary cream card (no variation).
 	card.show_result(_summary(6, 2))
 	assert_str(String(card.theme_type_variation)).is_equal("")
-	# Heavy misses (made <= missed, including tie, zero made, and (0, 0)) -> coral.
+	# Heavy misses (made <= missed, including tie and zero made with misses) -> coral.
 	card.show_result(_summary(3, 3))
 	assert_str(String(card.theme_type_variation)).is_equal("HudCardCoral")
 	card.show_result(_summary(0, 4))
 	assert_str(String(card.theme_type_variation)).is_equal("HudCardCoral")
+	# Zero departing passengers evaluated ((0, 0) with no reasons) -> never coral.
 	card.show_result(_summary(0, 0))
-	assert_str(String(card.theme_type_variation)).is_equal("HudCardCoral")
+	assert_str(String(card.theme_type_variation)).is_equal("")
+	assert_bool(FlightResultPanel.has_result(_summary(0, 0))).is_false()
+	assert_bool(FlightResultPanel.has_result(_summary(0, 1))).is_true()
+	assert_bool(FlightResultPanel.has_result(_summary(1, 0))).is_true()
 
 
 func test_close_call_line_is_shown_when_positive_and_translated() -> void:
