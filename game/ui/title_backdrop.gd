@@ -99,7 +99,7 @@ var _cloud_material: ShaderMaterial
 
 func _ready() -> void:
 	name = "TitleBackdrop"
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build()
 	_apply_animation(0.0)
@@ -134,7 +134,7 @@ func diorama_root() -> Node3D:
 func _build() -> void:
 	_viewport_container = SubViewportContainer.new()
 	_viewport_container.name = "ViewportContainer"
-	_viewport_container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_viewport_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_viewport_container.stretch = true
 	_viewport_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_viewport_container)
@@ -683,7 +683,7 @@ func _build_scrim_overlay() -> void:
 	scrim.texture = tex
 	scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	scrim.stretch_mode = TextureRect.STRETCH_SCALE
-	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(scrim)
 
