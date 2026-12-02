@@ -1176,10 +1176,8 @@ func _build_debug() -> void:
 	corner.add_to_group(BottomDocks.RIGHT_FLOOR_GROUP)
 	dock.add_to_group(BottomDocks.RIGHT_FLOOR_GROUP)
 	_debug_docks = [corner, dock]
-	_place_debug_docks()
-	get_viewport().size_changed.connect(_place_debug_docks)
 	var menu := get_node_or_null("../BuildMenu") as BuildMenu
-	BottomDocks.connect_menu_clearance(menu, _place_debug_docks)
+	BottomDocks.wire_debug_docks(menu, dock, _place_debug_docks, [_inspect, _staff_inspect])
 	_debug_panel.name = "DebugPanel"
 	_debug_panel.visible = false
 	_debug_panel.custom_minimum_size = Vector2(DEBUG_W, 0.0)
@@ -1231,6 +1229,7 @@ func _place_debug_docks() -> void:
 		var bottom := bottoms.x if i == 0 else bottoms.y
 		_debug_docks[i].offset_top = -bottom
 		_debug_docks[i].offset_bottom = -bottom
+	BottomDocks.refit_controls([_inspect, _staff_inspect])
 
 
 ## A column anchored to the bottom-right corner, MARGIN in, with its bottom edge
@@ -1516,6 +1515,8 @@ func _bind_staff_panel() -> void:
 	_bound_staff_panel = panel
 	if not panel.member_selected.is_connected(_on_staff_member_selected):
 		panel.member_selected.connect(_on_staff_member_selected)
+	if debug_tools:
+		BottomDocks.connect_staff_panel(panel, _place_debug_docks)
 
 
 func _is_staff_retired(m: StaffMember) -> bool:

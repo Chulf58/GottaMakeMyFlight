@@ -279,7 +279,7 @@ static func menu_clearance(
 	return {"bar_w": bar_w, "tray_open": tray_open, "stack_top": stack_top}
 
 
-## Connects `callback` to the BuildMenu signals that affect bottom clearance.
+## Connects `callback` to BuildMenu and BOTTOM_STACK_GROUP controls that affect bottom clearance.
 static func connect_menu_clearance(menu: BuildMenu, callback: Callable) -> void:
 	if menu == null:
 		return
@@ -287,10 +287,52 @@ static func connect_menu_clearance(menu: BuildMenu, callback: Callable) -> void:
 		menu.bar().minimum_size_changed.connect(callback)
 	for ctrl in [menu.tray(), menu.status_card()]:
 		if ctrl != null:
-			if not ctrl.visibility_changed.is_connected(callback):
-				ctrl.visibility_changed.connect(callback)
-			if not ctrl.resized.is_connected(callback):
-				ctrl.resized.connect(callback)
+			_connect_box_signals(ctrl, callback)
+	var unbind_cb := callback.unbind(1)
+	if not menu.staff_toggled.is_connected(unbind_cb):
+		menu.staff_toggled.connect(unbind_cb)
+	connect_staff_panel(menu.get_node_or_null("../StaffPanel") as StaffPanel, callback)
+	var tree := menu.get_tree() if menu.is_inside_tree() else null
+	for node in tree.get_nodes_in_group(BOTTOM_STACK_GROUP) if tree != null else []:
+		_connect_box_signals(node as Control, callback)
+
+
+## Connects `callback` to `staff_panel`'s card visibility and resize signals.
+static func connect_staff_panel(staff_panel: StaffPanel, callback: Callable) -> void:
+	if staff_panel != null:
+		_connect_box_signals(staff_panel.card(), callback)
+
+
+static func _connect_box_signals(ctrl: Control, callback: Callable) -> void:
+	if ctrl == null:
+		return
+	if not ctrl.visibility_changed.is_connected(callback):
+		ctrl.visibility_changed.connect(callback)
+	if not ctrl.resized.is_connected(callback):
+		ctrl.resized.connect(callback)
+
+
+## Calls fit() on each live, in-tree control in `controls`.
+static func refit_controls(controls: Array) -> void:
+	for item in controls:
+		var ctrl := item as Control
+		if is_instance_valid(ctrl) and ctrl.is_inside_tree() and ctrl.has_method(&"fit"):
+			ctrl.call(&"fit")
+
+
+## Wires `place_docks` to viewport/menu/staff-card clearance signals and
+## refits `inspectors` when `dock` resizes.
+static func wire_debug_docks(
+	menu: BuildMenu, dock: Control, place_docks: Callable, inspectors: Array
+) -> void:
+	place_docks.call()
+	var vp := dock.get_viewport()
+	if vp != null and not vp.size_changed.is_connected(place_docks):
+		vp.size_changed.connect(place_docks)
+	connect_menu_clearance(menu, place_docks)
+	var refit := refit_controls.bind(inspectors)
+	if not dock.resized.is_connected(refit):
+		dock.resized.connect(refit)
 
 
 ## Returns Vector2(corner_bottom, panel_bottom) for DebugCorner and DebugPanelDock:
