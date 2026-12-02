@@ -163,14 +163,20 @@ func test_an_on_duty_member_off_its_post_or_at_an_unusable_station_is_refused() 
 	var before_load := StaffTestKit.signature(_a.staff)
 	assert_bool(_a.staff.from_snapshot(off_post)).is_false()
 	assert_str(StaffTestKit.signature(_a.staff)).is_equal(before_load)
-	# A wall across the scanner's passage closes it: the scanner is no longer
-	# usable, so the saved member cannot be on duty there.
-	var passage: Array = _a.sim.layout.passages[m.station]
-	var last: Vector2i = passage[passage.size() - 1]
-	var inside: Vector2i = passage[passage.size() - 2]
-	var side := BuildGrid.SIDE_STEP.find(last - inside)
+	# Opening an exterior wall breaks the terminal's enclosure so the scanner is
+	# no longer usable, and the saved member cannot be on duty there.
 	var scanner := m.station
-	assert_bool(_a.grid.apply(BuildEdit.place_wall(inside, side)).ok).is_true()
+	(
+		assert_bool(
+			(
+				_a
+				. grid
+				. apply(BuildEdit.remove_wall(ReferenceTerminal.FLOOR_MIN, BuildGrid.Side.WEST))
+				. ok
+			)
+		)
+		. is_true()
+	)
 	assert_bool(_a.sim.layout.is_usable(scanner)).is_false()
 	before_load = StaffTestKit.signature(_a.staff)
 	assert_bool(_a.staff.from_snapshot(good)).is_false()

@@ -25,7 +25,7 @@ func _boot(size: Vector2i) -> void:
 	_clock = auto_free(SimClock.new()) as SimClock
 	_sim.open_airport()
 	_sim.gate_source = func() -> Array[String]: return GATES
-	for spec: Array in [["X", 600, "Oslo"], ["Y", 660, "Rome"], ["Z", 1230, "Paris"]]:
+	for spec: Array in [["X", 600, "Stockholm"], ["Y", 660, "Frankfurt"], ["Z", 1230, "Amsterdam"]]:
 		var terms := TestFlightContracts.terms(spec[0], spec[1])
 		terms["destination"] = spec[2]
 		assert_bool(_sim.accept_contract(terms)).is_true()

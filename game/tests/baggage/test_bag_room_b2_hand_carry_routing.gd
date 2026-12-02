@@ -759,11 +759,11 @@ func test_save_v51_round_trips_mid_to_bag_room_transfer_out_and_transfer_in() ->
 	assert_int(s_entry.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
 	assert_bool(save.save_to_file(_save_path)).is_true()
 	var raw_entry: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_save_path))
-	assert_int(int(raw_entry["save_version"])).is_equal(52)
-	var v51 := raw_entry.duplicate(true)
-	v51["save_version"] = 51
+	assert_int(int(raw_entry["save_version"])).is_equal(SaveGame.SAVE_VERSION)
+	var stale := raw_entry.duplicate(true)
+	stale["save_version"] = SaveGame.SAVE_VERSION - 1
 	var reject := _boot_main(51204)
-	assert_bool(SaveTestKit.save_game(reject).load_world(v51)).is_false()
+	assert_bool(SaveTestKit.save_game(reject).load_world(stale)).is_false()
 	var loaded_entry := _boot_main(51205)
 	assert_bool(SaveTestKit.save_game(loaded_entry).load_from_file(_save_path)).is_true()
 	var le_shuttle: BaggageShuttle = (

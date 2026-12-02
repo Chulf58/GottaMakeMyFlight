@@ -653,13 +653,26 @@ func _pose_of(model: String) -> Dictionary:
 
 
 ## The contract `id` of `airline`'s medium plane, leaving `later_min` after
-## the bootstrap minute; returns its flight id.
+## the medium bootstrap minute; returns its flight id.
 func _contract(id: String, airline: String, later_min: int) -> String:
+	var med_min := (
+		6 * 60
+		+ ceili(
+			(
+				float(
+					FlightTimetable.departure_offset(
+						TaxiTimes.BASE, -1, FlightSim.MEDIUM_DEBOARDING_TICKS
+					)
+				)
+				/ GameCalendar.TICKS_PER_MINUTE
+			)
+		)
+	)
 	var terms := {
 		"id": id,
 		"airline": airline,
 		"destination": "Oslo",
-		"departure_minute": TestFlightContracts.bootstrap_minute() + 10 + later_min,
+		"departure_minute": med_min + 10 + later_min,
 		"plane_size": PlaneClasses.MEDIUM,
 		"booked_passengers": 24,
 		"fee_per_passenger": 25,

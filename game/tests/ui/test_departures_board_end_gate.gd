@@ -35,7 +35,10 @@ func after_test() -> void:
 func test_ending_the_only_contract_lets_its_gate_be_removed() -> void:
 	var desk := _grid.apply(BuildEdit.place_object(GateDesks.DESK, _desk_west, 0))
 	assert_bool(desk.ok).is_true()
-	assert_bool(_flights.accept_contract(TestFlightContracts.terms("X", 620))).is_true()
+	var terms := TestFlightContracts.terms("X", 620)
+	terms["plane_size"] = PlaneClasses.SMALL
+	terms["booked_passengers"] = 8
+	assert_bool(_flights.accept_contract(terms)).is_true()
 	add_child(_planner)
 	_planner.open()
 	var refused := _grid.apply(BuildEdit.remove_object(desk.object_id))

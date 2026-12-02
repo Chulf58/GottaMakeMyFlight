@@ -46,6 +46,8 @@ func before_test() -> void:
 
 func _accept(id: String, minute: int, airline := "Gotta Air") -> void:
 	var terms := TestFlightContracts.terms(id, minute)
+	terms["plane_size"] = PlaneClasses.SMALL
+	terms["booked_passengers"] = 8
 	terms["airline"] = airline
 	assert_bool(_flights.accept_contract(terms)).is_true()
 	assert_str(_flights.contract_of(id)["gate"]).is_equal("A")
