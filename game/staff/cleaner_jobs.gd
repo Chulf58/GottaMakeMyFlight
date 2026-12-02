@@ -331,38 +331,28 @@ static func patrol_path(staff: StaffSim, m: StaffMember, tick: int) -> Array[Vec
 	var reach := grid.staff_reach()
 	var seen := {}
 	var waypoints: Array[Vector2i] = []
-	for id in grid.object_ids():
-		var rec := grid.get_object(id)
-		if StringName(rec.get("def", &"")) == MessSim.BIN_ID:
-			var spot := MessSim.approach_for(grid, rec["anchor"])
-			if spot != StaffMember.NO_CELL and _reachable_waypoint(grid, reach, starts, spot):
-				if not seen.has(spot):
-					seen[spot] = true
-					waypoints.append(spot)
-	if not reach.is_empty():
-		for cell: Vector2i in reach:
-			if (cell.x % 4 != 0 or cell.y % 4 != 0) or seen.has(cell):
-				continue
-			if not grid.is_indoor(cell) or not grid.is_walkable(cell) or grid.is_belt_cell(cell):
-				continue
-			if grid.object_at(cell) != 0:
-				continue
-			if _within_patrol_band(starts, cell, PATROL_MIN_CELLS, PATROL_MAX_CELLS):
-				seen[cell] = true
-				waypoints.append(cell)
-	elif not m.in_pool():
-		var x0 := maxi(0, m.at.x - PATROL_MAX_CELLS)
-		var x1 := mini(grid.size.x - 1, m.at.x + PATROL_MAX_CELLS)
-		var y0 := maxi(0, m.at.y - PATROL_MAX_CELLS)
-		var y1 := mini(grid.size.y - 1, m.at.y + PATROL_MAX_CELLS)
-		for y in range(y0, y1 + 1):
-			for x in range(x0, x1 + 1):
-				if x % 4 != 0 or y % 4 != 0:
-					continue
+	for spot in staff.patrol_bin_spots():
+		if _reachable_waypoint(grid, reach, starts, spot):
+			if not seen.has(spot):
+				seen[spot] = true
+				waypoints.append(spot)
+	var check_reach := not reach.is_empty()
+	for start in starts:
+		var x0 := maxi(0, start.x - PATROL_MAX_CELLS)
+		var x1 := mini(grid.size.x - 1, start.x + PATROL_MAX_CELLS)
+		var y0 := maxi(0, start.y - PATROL_MAX_CELLS)
+		var y1 := mini(grid.size.y - 1, start.y + PATROL_MAX_CELLS)
+		var xs := x0 + posmod(-x0, 4)
+		var ys := y0 + posmod(-y0, 4)
+		for y in range(ys, y1 + 1, 4):
+			for x in range(xs, x1 + 1, 4):
 				var cell := Vector2i(x, y)
+				if seen.has(cell):
+					continue
+				if check_reach and not reach.has(cell):
+					continue
 				if (
-					seen.has(cell)
-					or not grid.is_indoor(cell)
+					not grid.is_indoor(cell)
 					or not grid.is_walkable(cell)
 					or grid.is_belt_cell(cell)
 				):

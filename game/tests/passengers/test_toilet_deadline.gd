@@ -210,3 +210,42 @@ func test_standing_up_and_stepping_out_do_not_check_the_deadline() -> void:
 	assert_int(StageKinds.leg(p.stage)).is_equal(StageKinds.Leg.AIRSIDE)
 	# Back on its stall's approach cell, the row in front of the stalls.
 	assert_int(p.at.y).is_equal(4)
+
+
+func test_landside_toilet_deadline_contracts_at_tick_boundary_on_security_burst() -> void:
+	var grid := BuildGrid.new()
+	ToiletTestLayout.build(grid, 1)
+	_world = PassengerTestWorld.make(grid, FlightSim.schedule_starts(0))
+	_world.run_to(10)
+	var guest := _world.passenger(_world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	ToiletTestLayout.calm(guest)
+	guest.carry_on = 0
+	guest.liquids = false
+	guest.alarm = false
+	guest.stage = Passenger.Stage.TO_SECURITY
+	guest.stage_tick = _world.clock.tick
+	guest.at = Vector2i(20, 14) + ReferenceTerminal.offset_on(_world.grid)
+	guest.clear_path()
+	guest.toilet_need = 95
+	assert_bool(_world.sim.toilets.try_visit(guest)).is_true()
+	var visit := _world.sim.toilets.visit_of(guest.id)
+	while guest.stage != Passenger.Stage.TOILET_USE and _world.clock.tick < 500:
+		_world.step()
+	assert_int(guest.stage).is_equal(Passenger.Stage.TOILET_USE)
+	var before_burst := visit.deadline
+	# Step off the passenger's beat, then spawn a burst heading to security.
+	while (
+		posmod(_world.clock.tick + 1, PassengerSim.BEAT_TICKS)
+		== posmod(guest.id, PassengerSim.BEAT_TICKS)
+	):
+		_world.step()
+	var at := ReferenceTerminal.offset_on(_world.grid)
+	for i in 16:
+		var q := _world.passenger(_world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+		ToiletTestLayout.calm(q)
+		q.stage = Passenger.Stage.TO_SECURITY
+		q.service_end = _world.clock.tick
+		q.at = Vector2i(16, 12) + at
+		q.clear_path()
+	_world.step()
+	assert_int(visit.deadline).is_less(before_burst)

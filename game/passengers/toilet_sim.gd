@@ -209,8 +209,13 @@ func beat(p: Passenger) -> void:
 		p.toilet_need = mini(p.toilet_need + NEED_RISE, NEED_MAX)
 	var visit := visit_of(p.id)
 	if visit != null:
-		# The abandon-now forecast with live queues, once a second per visit.
-		if CHECKED_STAGES.has(p.stage) or p.stage == Passenger.Stage.STANDING_UP:
+		# The abandon-now forecast with live queues, once a second per visit;
+		# a landside visit's is forecast at every tick's boundary instead
+		# (refresh_live_deadlines()).
+		if (
+			visit.resume_stage != Passenger.Stage.TO_SECURITY
+			and (CHECKED_STAGES.has(p.stage) or p.stage == Passenger.Stage.STANDING_UP)
+		):
 			visit.deadline = _live_deadline(p, visit)
 		return
 	if p.toilet_need < NEED_AT:
@@ -239,10 +244,8 @@ func step(p: Passenger) -> void:
 		_set_stage.call(p, Passenger.Stage.TO_GATE if p.cleared else Passenger.Stage.TO_SECURITY)
 		return
 	if CHECKED_STAGES.has(p.stage):
-		if visit.resume_stage == Passenger.Stage.TO_SECURITY:
-			# The rest of a landside journey runs through the scanners, whose
-			# queues can fill between beats: forecast it again every tick.
-			visit.deadline = _live_deadline(p, visit)
+		# A landside visit's deadline was forecast at the last tick's boundary
+		# (refresh_live_deadlines()).
 		if _sim.tick >= visit.deadline:
 			_leave_early(p, visit)
 			return
@@ -377,6 +380,21 @@ func _visit_ticks(p: Passenger, walk_mm: int) -> int:
 		+ PassengerSim.SIT_DOWN_TICKS
 		+ USE_TICKS
 	)
+
+
+## The deadline of every landside visit under way, forecast again at the
+## tick's boundary, after every passenger has stepped: the rest of a landside
+## journey runs through the scanners, whose queues can fill between beats, so
+## it is forecast every tick, against one state. Its visitor checks it on
+## the next tick.
+func refresh_live_deadlines() -> void:
+	for id in _core.ids():
+		var visit := visit_of(id)
+		var p := _sim.get_passenger(id)
+		if p == null or visit.resume_stage != Passenger.Stage.TO_SECURITY:
+			continue
+		if CHECKED_STAGES.has(p.stage) or p.stage == Passenger.Stage.STANDING_UP:
+			visit.deadline = _live_deadline(p, visit)
 
 
 func _live_deadline(p: Passenger, visit: ToiletVisit) -> int:
