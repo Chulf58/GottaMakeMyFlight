@@ -113,7 +113,9 @@ func _open(clock: SimClock, flights: FlightSim, hud: PassengerHud, panel: StaffP
 
 func test_the_wallet_holds_the_starting_budget() -> void:
 	assert_int(int(_boot["balance"])).is_equal(PriceTable.STARTING_BUDGET)
-	assert_str(String(_boot["money_label"])).is_equal(str(PriceTable.STARTING_BUDGET))
+	assert_str(String(_boot["money_label"])).is_equal(
+		BuildMenuCatalog.format_thousands(PriceTable.STARTING_BUDGET)
+	)
 
 
 func test_a_new_game_is_closed_with_no_contract_and_no_flight() -> void:
@@ -132,7 +134,6 @@ func test_the_staff_hint_names_what_keeps_the_airport_closed() -> void:
 	assert_str(_boot["hint"]).is_equal(
 		(
 			"Place a check-in desk\n"
-			+ "Place Check-in (Operations)\n"
 			+ "Place Security (Operations)\n"
 			+ "Place Gate Desk (Operations)\n"
 			+ "Place Seats near the gate (Operations)"

@@ -232,6 +232,9 @@ func test_save_status_does_not_overlap_mood_toggle_or_hud_at_all_scales() -> voi
 		flights.open_airport()
 		await await_idle_frame()
 
+	var autosave_path := SaveTestKit.run_dir("playtest_ui_autosave").path_join(
+		SaveSlots.AUTOSAVE_FILES[0]
+	)
 	for ui_scale: float in LAYOUTS:
 		var layout_size: Vector2i = LAYOUTS[ui_scale]
 		_port.size = layout_size
@@ -241,7 +244,7 @@ func test_save_status_does_not_overlap_mood_toggle_or_hud_at_all_scales() -> voi
 		# 1. Resting HUD (no sheet open)
 		assert_bool(save.save_to_file(_save_path)).is_true()
 		await await_idle_frame()
-		_assert_save_msg_clear(msg, mood, menu, layout_size, ui_scale, null)
+		_assert_save_msg_clear(msg, mood, menu, layout_size, ui_scale, null, "Game saved")
 
 		# 2. Open RunwaySheet
 		runway_card.open()
@@ -250,20 +253,26 @@ func test_save_status_does_not_overlap_mood_toggle_or_hud_at_all_scales() -> voi
 		assert_bool(runway_sheet.is_visible_in_tree()).is_true()
 		assert_bool(save.save_to_file(_save_path)).is_true()
 		await await_idle_frame()
-		_assert_save_msg_clear(msg, mood, menu, layout_size, ui_scale, runway_sheet)
+		_assert_save_msg_clear(msg, mood, menu, layout_size, ui_scale, runway_sheet, "Game saved")
 		runway_card.close()
 		await await_idle_frame()
 
-		# 3. Open OfferSheet
+		# 3. Open OfferSheet + BuildMenu tray simultaneously with autosave toast
+		menu.press_category(0)
 		offer_panel.open()
 		await await_idle_frame()
 		var offer_sheet := _main.find_child("OfferSheet", true, false) as Control
 		assert_bool(offer_sheet.is_visible_in_tree()).is_true()
-		assert_bool(save.save_to_file(_save_path)).is_true()
+		assert_bool(save.save_to_file(autosave_path)).is_true()
 		await await_idle_frame()
-		_assert_save_msg_clear(msg, mood, menu, layout_size, ui_scale, offer_sheet)
+		_assert_save_msg_clear(msg, mood, menu, layout_size, ui_scale, offer_sheet, "Autosaved")
 		offer_panel.close()
+		menu.press_category(0)
 		await await_idle_frame()
+	if FileAccess.file_exists(autosave_path):
+		DirAccess.remove_absolute(autosave_path)
+	if DirAccess.dir_exists_absolute(autosave_path.get_base_dir()):
+		DirAccess.remove_absolute(autosave_path.get_base_dir())
 
 	# Verify viewport.size_changed disconnects cleanly when SaveGame exits tree.
 	var temp_port := SubViewport.new()
@@ -284,10 +293,12 @@ func _assert_save_msg_clear(
 	menu: BuildMenu,
 	layout_size: Vector2i,
 	ui_scale: float,
-	open_sheet: Control
+	open_sheet: Control,
+	expected_text := "Game saved"
 ) -> void:
 	assert_bool(msg.is_visible_in_tree()).is_true()
-	assert_str(msg.text).starts_with("Saved to ")
+	assert_str(msg.text).is_equal(expected_text)
+	assert_str(msg.text).not_contains("user://")
 	var msg_rect := msg.get_global_rect()
 	var mood_rect := mood.get_global_rect()
 	assert_float(msg_rect.size.x).is_greater(0.0)
@@ -334,3 +345,5 @@ func _assert_save_msg_clear(
 			. is_false()
 		)
 	assert_bool(msg_rect.intersects(menu.bar().get_global_rect())).is_false()
+	if menu.is_tray_open():
+		assert_bool(msg_rect.intersects(menu.tray().get_global_rect())).is_false()

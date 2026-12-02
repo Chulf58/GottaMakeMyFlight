@@ -273,3 +273,10 @@ func test_every_thumbnail_meets_vf5_opacity_and_dining_rooms_are_distinct() -> v
 				)
 				. is_greater_equal(MIN_OPAQUE_SHARE)
 			)
+
+
+func test_break_room_uses_sentence_case_in_operations_build_menu() -> void:
+	assert_str(str(BuildMenuCatalog.item(BuildMode.Tool.BREAK_ROOM)[0])).is_equal("Break room")
+	var msgids := BuildMenuCatalog.Words.new().msgids()
+	assert_bool(msgids.has("Break room")).is_true()
+	assert_bool(msgids.has("Break Room")).is_false()

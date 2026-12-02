@@ -482,6 +482,42 @@ static func sync_status_card_bottom(card: Control, bottom: float) -> void:
 	card.offset_bottom = -bottom
 
 
+static func sync_status_card_width(menu: BuildMenu, max_w: float) -> void:
+	var card := menu._status_card
+	var compact := (
+		not menu._tray.visible
+		and not menu._rotate_hint.visible
+		and not menu._cost.visible
+		and menu._status.visible
+		and menu._status.text != ""
+	)
+	var width := max_w
+	if compact:
+		var font := menu._status.get_theme_font(&"font")
+		var font_size := menu._status.get_theme_font_size(&"font_size")
+		var style := card.get_theme_stylebox(&"panel")
+		var pad_x := (
+			style.get_margin(SIDE_LEFT) + style.get_margin(SIDE_RIGHT) if style != null else 24.0
+		)
+		var text_w := 0.0
+		if font != null and font_size > 0:
+			for line in menu._status.text.split("\n"):
+				text_w = maxf(
+					text_w, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+				)
+		width = clampf(ceilf(text_w + pad_x + 16.0), minf(120.0, max_w), max_w)
+		menu._status.horizontal_alignment = (
+			HORIZONTAL_ALIGNMENT_LEFT if width >= max_w - 0.5 else HORIZONTAL_ALIGNMENT_CENTER
+		)
+	else:
+		menu._status.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var half := width * 0.5
+	if not is_equal_approx(card.offset_left, -half):
+		card.offset_left = -half
+	if not is_equal_approx(card.offset_right, half):
+		card.offset_right = half
+
+
 static func card_column(button: Button) -> VBoxContainer:
 	var column := VBoxContainer.new()
 	column.set_anchors_preset(Control.PRESET_FULL_RECT)

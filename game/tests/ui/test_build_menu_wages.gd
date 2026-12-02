@@ -84,3 +84,18 @@ func test_the_message_holds_then_gives_the_status_line_back() -> void:
 	assert_str(_text()).is_equal("Wages paid: 60")
 	_menu.end_grant_hold()
 	assert_str(_text()).is_empty()
+
+
+func test_wages_paid_status_pill_fits_text_instead_of_spanning_tray_width() -> void:
+	_menu._on_wages_paid(210, 0)
+	_menu.refresh_preview()
+	await await_idle_frame()
+	await await_idle_frame()
+	var card := _menu.status_card().get_global_rect()
+	assert_bool(_menu.status_card().visible).is_true()
+	assert_str(_text()).is_equal("Wages paid: 210")
+	assert_float(card.size.x).is_less(float(HudLayout.TRAY_W) * 0.4)
+	assert_float(card.get_center().x).is_equal_approx(1280.0 * 0.5, 1.0)
+	assert_float(card.end.y).is_equal(
+		_menu.bar().get_global_rect().position.y - float(HudLayout.GAP)
+	)

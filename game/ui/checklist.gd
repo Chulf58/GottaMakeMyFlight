@@ -90,7 +90,9 @@ static func line(text: String, done: bool, why := "", action := {}) -> Dictionar
 ## and "checkin_staying", "security_staying", "gate_staying".
 static func opening_lines(unmet: Array, counts: Dictionary) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	out.append(_path_line(unmet, counts))
+	var path_line := _path_line(unmet, counts)
+	out.append(path_line)
+	var path_tool: int = path_line["action"].get("tool", BuildMode.Tool.NONE)
 	if unmet.has(BLOCKER.STAFF_SPOT):
 		out.append(
 			line(
@@ -103,32 +105,34 @@ static func opening_lines(unmet: Array, counts: Dictionary) -> Array[Dictionary]
 				)
 			)
 		)
-	out.append(
-		_station_line(
-			"checkin",
-			_station_state(
-				unmet,
-				BLOCKER.NO_CHECKIN,
-				BLOCKER.CHECKIN_CLOSED,
-				counts,
-				"desks",
-				"checkin_staying"
+	if path_tool != BuildMode.Tool.DESK:
+		out.append(
+			_station_line(
+				"checkin",
+				_station_state(
+					unmet,
+					BLOCKER.NO_CHECKIN,
+					BLOCKER.CHECKIN_CLOSED,
+					counts,
+					"desks",
+					"checkin_staying"
+				)
 			)
 		)
-	)
-	out.append(
-		_station_line(
-			"security",
-			_station_state(
-				unmet,
-				BLOCKER.NO_SECURITY,
-				BLOCKER.SECURITY_CLOSED,
-				counts,
-				"scanners",
-				"security_staying"
+	if path_tool != BuildMode.Tool.SCANNER:
+		out.append(
+			_station_line(
+				"security",
+				_station_state(
+					unmet,
+					BLOCKER.NO_SECURITY,
+					BLOCKER.SECURITY_CLOSED,
+					counts,
+					"scanners",
+					"security_staying"
+				)
 			)
 		)
-	)
 	if unmet.has(BLOCKER.NO_GATE_AGENT) and not unmet.has(BLOCKER.NO_GATE):
 		var walking := int(counts.get("gate_staying", 0)) > 0
 		var msg := (
