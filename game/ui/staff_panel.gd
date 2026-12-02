@@ -570,9 +570,10 @@ func _on_staff_changed() -> void:
 func refresh() -> void:
 	_bind_wallet()
 	_track_opening()
-	_sync_role_columns()
-	if _roster != null:
-		_roster.refresh(_selected_role)
+	if _card.visible:
+		_sync_role_columns()
+		if _roster != null:
+			_roster.refresh(_selected_role)
 	var prep_note := ""
 	if gate != null and gate.flights != null and gate.flights.opened_tick < 0:
 		prep_note = tr("Prep time — clock starts when staff reach stations")
@@ -584,9 +585,10 @@ func refresh() -> void:
 	_checklist.set_milestone(_milestone_text())
 	_hint.visible = _hint.text != "" or not lines.is_empty()
 	_hint_box.visible = _checklist.has_visible_content() and not _hint_yielded
-	_fit_card()
-	if is_inside_tree():
-		_fit_card.call_deferred()
+	if _card.visible:
+		_fit_card()
+		if is_inside_tree():
+			_fit_card.call_deferred()
 
 
 ## "To open the airport" while closed, or "Ready: the airport opens on the next
@@ -862,6 +864,8 @@ func _on_wallet_changed(_balance: int) -> void:
 
 
 func _on_member_state(_id: int, _state: StaffMember.State) -> void:
+	if not _card.visible and (gate == null or gate.is_open()):
+		return
 	refresh()
 
 

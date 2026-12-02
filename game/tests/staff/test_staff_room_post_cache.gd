@@ -140,3 +140,27 @@ func test_post_cache_handles_counter_removal_closures_and_faults() -> void:
 	assert_bool(_w.grid.apply(BuildEdit.remove_room(room_id)).ok).is_true()
 	assert_bool(_w.staff.is_post_workable(counter_id, StaffMember.Slot.PRIMARY)).is_false()
 	assert_int(shop_m.station).is_equal(0)
+
+
+func test_staff_path_and_pool_path_caches_invalidate_on_grid_edit() -> void:
+	var from := Vector2i(10, 12)
+	var to := Vector2i(10, 10)
+	var open_way := _w.staff.staff_path(from, to)
+	assert_bool(open_way.is_empty()).is_false()
+	var pool_way := _w.staff.pool_path_in(to)
+	assert_bool(pool_way.is_empty()).is_false()
+	# Mutating the returned array must not corrupt the cache.
+	open_way.clear()
+	assert_int(_w.staff.staff_path(from, to).size()).is_greater(1)
+	# Placing a wall between `from` and `to` invalidates cached staff paths.
+	var wall_res := _w.grid.apply(BuildEdit.place_wall(Vector2i(10, 11), BuildGrid.Side.NORTH))
+	assert_bool(wall_res.ok).is_true()
+	var detoured := _w.staff.staff_path(from, to)
+	assert_bool(detoured.is_empty()).is_false()
+	assert_int(Passenger.path_mm(detoured)).is_greater(
+		Passenger.path_mm(_w.staff.staff_path(to, to))
+	)
+	assert_array(detoured).is_equal(_w.grid.find_staff_path(from, to))
+	assert_array(_w.staff.pool_path_in(to)).is_equal(
+		_w.grid.find_staff_path(_w.sim.layout.door_cell(_w.grid, _w.sim.layout.entrances[0]), to)
+	)

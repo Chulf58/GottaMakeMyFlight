@@ -306,10 +306,15 @@ func refuse(p: Passenger, browsing := false) -> void:
 
 
 ## Once a simulated second per passenger: a visit under way has its deadline
-## forecast again. Boredom itself is BoredomSim's.
+## forecast again (landside visits at every tick's boundary instead, via
+## refresh_live_deadlines()). Boredom itself is BoredomSim's.
 func beat(p: Passenger) -> void:
 	var visit := visit_of(p.id)
-	if visit != null and (CHECKED_STAGES.has(p.stage) or p.stage == Passenger.Stage.STANDING_UP):
+	if (
+		visit != null
+		and visit.resume_stage != Passenger.Stage.TO_SECURITY
+		and (CHECKED_STAGES.has(p.stage) or p.stage == Passenger.Stage.STANDING_UP)
+	):
 		visit.deadline = _live_deadline(p, visit)
 
 
@@ -332,10 +337,8 @@ func step(p: Passenger) -> void:
 		push_error("ShopSim: passenger %d is in a kiosk stage with no visit" % p.id)
 		_set_stage.call(p, Passenger.Stage.TO_GATE if p.cleared else Passenger.Stage.TO_SECURITY)
 		return
-	if visit.resume_stage == Passenger.Stage.TO_SECURITY:
-		# The rest of a landside journey runs through the scanners, whose
-		# queues can fill between beats: forecast it again every tick.
-		visit.deadline = _live_deadline(p, visit)
+	# A landside visit's deadline was forecast at the last tick's boundary
+	# (refresh_live_deadlines()).
 	# A browse that completes on the deadline tick itself still settles: the
 	# deadline is the last tick the passenger may leave the slot.
 	var browsed := (
@@ -569,6 +572,21 @@ func _admits(p: Passenger, slot: Dictionary, route: Dictionary, browsing: bool) 
 func _visit_ticks(p: Passenger, walk_mm: int, type: ServiceDef) -> int:
 	var pre := ParkRecovery.stand_up_ticks(p) if p.stage == Passenger.Stage.SEATED else 0
 	return pre + JourneyForecast.walk_ticks(walk_mm) + ARRIVE_TICKS + browse_ticks(type)
+
+
+## The deadline of every landside visit under way, forecast again at the
+## tick's boundary, after every passenger has stepped: the rest of a landside
+## journey runs through the scanners, whose queues can fill between beats, so
+## it is forecast every tick, against one state. Its visitor checks it on
+## the next tick.
+func refresh_live_deadlines() -> void:
+	for id in _core.ids():
+		var visit := visit_of(id)
+		var p := _sim.get_passenger(id)
+		if p == null or visit.resume_stage != Passenger.Stage.TO_SECURITY:
+			continue
+		if CHECKED_STAGES.has(p.stage) or p.stage == Passenger.Stage.STANDING_UP:
+			visit.deadline = _live_deadline(p, visit)
 
 
 func _live_deadline(p: Passenger, visit: ShopVisit) -> int:

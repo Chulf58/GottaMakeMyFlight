@@ -229,7 +229,17 @@ func _player_closed(stations: Array[int]) -> bool:
 	return closed
 
 
-func _on_member_state(_id: int, _state: StaffMember.State) -> void:
+func _on_member_state(id: int, _state: StaffMember.State) -> void:
+	if is_open():
+		return
+	var m := staff.get_member(id) if staff != null else null
+	if (
+		m != null
+		and m.role != StaffMember.Role.CHECKIN
+		and m.role != StaffMember.Role.SECURITY
+		and m.role != StaffMember.Role.GATE
+	):
+		return
 	changed.emit()
 
 

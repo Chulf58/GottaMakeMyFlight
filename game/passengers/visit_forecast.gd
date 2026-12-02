@@ -57,14 +57,31 @@ static func leave_ticks(
 ) -> int:
 	var after := _leaving(p, cell, resume)
 	after.boarding_tick = 0
-	var ticks := JourneyForecast.arrival_from(sim, after, 0, true, false)
+	var own := JourneyForecast.own_times(sim, after, 0, true)
+	if own.is_empty():
+		return JourneyForecast.NEVER
+	var ticks := int(own["plane_tick"])
 	if ticks >= JourneyForecast.NEVER:
 		return JourneyForecast.NEVER
+	var base_enter := int(own.get("enter_tick", -1))
+	var base_leave := maxi(base_enter, 0)
 	var latest := sim.flights.doors_close_tick(p.flight_id) - MARGIN_TICKS - ticks
 	var wait := 0
 	for i in FILE_TRIES:
 		var leave := latest - wait
-		var queued := JourneyForecast.arrival_from(sim, after, leave, true) - leave - ticks
+		var shifted := own
+		if leave < 0 or base_enter < 0:
+			shifted = JourneyForecast.own_times(sim, after, leave, true)
+		else:
+			var shift := maxi(leave + base_leave, 0) - base_leave
+			if shift != 0:
+				shifted = own.duplicate()
+				shifted["plane_tick"] = int(own["plane_tick"]) + shift
+				if int(own["door_tick"]) >= 0:
+					shifted["door_tick"] = int(own["door_tick"]) + shift
+				shifted["enter_tick"] = base_leave + shift
+		var arr := mini(sim.files.queued(sim, after, shifted), JourneyForecast.NEVER)
+		var queued := arr - leave - ticks
 		if queued <= wait:
 			break
 		wait = queued

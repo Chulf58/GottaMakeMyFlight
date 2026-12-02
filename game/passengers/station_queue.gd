@@ -270,11 +270,14 @@ static func arrive(
 		var line: Array = lines[station]
 		var queue: Dictionary = queues[station]
 		var mine_known: Array = known.get(station, [])
-		if mine_known.is_empty() or not is_same(mine_known[0], line):
-			mine_known = [line, line_index(line), {}]
+		var rver := grid.route_version()
+		if mine_known.is_empty() or not is_same(mine_known[0], line) or int(mine_known[5]) != rver:
+			mine_known = [line, line_index(line), {}, {}, {}, rver]
 			known[station] = mine_known
 		var index: Dictionary = mine_known[1]
 		var paths: Dictionary = mine_known[2]
+		var hold_bfs: Dictionary = mine_known[3]
+		var hold_paths: Dictionary = mine_known[4]
 		var admitted := -1
 		for cell: Vector2i in inside.get(station, []):
 			admitted = maxi(admitted, line.find(cell))
@@ -314,7 +317,7 @@ static func arrive(
 			else:
 				others.append(w)
 		if not others.is_empty():
-			_place_waiting(grid, others, line, index, to, free, taken, paths)
+			_place_waiting(grid, others, line, index, to, free, taken, paths, hold_bfs, hold_paths)
 	_pass_centres(queues, walkers, {}, by_id)
 	return joined
 
@@ -513,11 +516,13 @@ static func _place_waiting(
 	to: int,
 	free: int,
 	taken: Dictionary,
-	paths: Dictionary
+	paths: Dictionary,
+	hold_bfs: Dictionary = {},
+	hold_paths: Dictionary = {}
 ) -> void:
 	var limit := mini(to, line.size() - 1)
 	var tail_cell: Vector2i = line[limit]
-	var held_spots := _hold_spots(grid, index, to, free, tail_cell, taken, others.size())
+	var held_spots := _hold_spots(grid, index, to, free, tail_cell, taken, others.size(), hold_bfs)
 	var spots: Array[Vector2i] = held_spots[0]
 	var rings: Dictionary = held_spots[1]
 	var done := {}
@@ -551,7 +556,7 @@ static func _place_waiting(
 			if path.size() >= 3 and not _short_of(index, path[1], to, free):
 				w.set_path(path.duplicate())
 				continue
-		_assign_hold_spot(grid, w, index, to, free, spots, rings, taken, shut)
+		_assign_hold_spot(grid, w, index, to, free, spots, rings, taken, shut, hold_paths)
 
 
 static func _keep_moving_short(
@@ -592,30 +597,50 @@ static func _hold_spots(
 	free: int,
 	tail_cell: Vector2i,
 	taken: Dictionary,
-	need: int
+	need: int,
+	hold_bfs: Dictionary = {}
 ) -> Array:
+	var key := [to, free, tail_cell]
+	var bfs: Dictionary = hold_bfs.get(key, {})
+	if bfs.is_empty():
+		var init_frontier: Array[Vector2i] = [tail_cell]
+		bfs = {"visited": {tail_cell: true}, "frontier": init_frontier, "rings": []}
+		hold_bfs[key] = bfs
 	var spots: Array[Vector2i] = []
 	var rings := {}
-	var visited := {tail_cell: true}
-	var frontier: Array[Vector2i] = [tail_cell]
-	var ring := 0
 	var max_cells := maxi(need * 8, 48)
-	while not frontier.is_empty() and spots.size() < need and visited.size() < max_cells:
-		ring += 1
-		var next_ring: Array[Vector2i] = []
-		for cur in frontier:
-			for step: Vector2i in BuildGrid.SIDE_STEP + DIAGONAL_STEPS:
-				var near := cur + step
-				if visited.has(near) or not grid.can_passenger_route(cur, near):
-					continue
-				visited[near] = true
-				if _short_of(index, near, to, free):
-					continue
-				next_ring.append(near)
-				if not taken.has(near):
-					spots.append(near)
-					rings[near] = ring
-		frontier = next_ring
+	var bfs_rings: Array = bfs["rings"]
+	var ring_idx := 0
+	var prev_visited := 1
+	var dirs: Array[Vector2i] = []
+	while spots.size() < need and prev_visited < max_cells:
+		if ring_idx >= bfs_rings.size():
+			var frontier: Array[Vector2i] = bfs["frontier"]
+			if frontier.is_empty():
+				break
+			if dirs.is_empty():
+				dirs = BuildGrid.SIDE_STEP + DIAGONAL_STEPS
+			var visited: Dictionary = bfs["visited"]
+			var next_ring: Array[Vector2i] = []
+			for cur in frontier:
+				for step: Vector2i in dirs:
+					var near := cur + step
+					if visited.has(near) or not grid.can_passenger_route(cur, near):
+						continue
+					visited[near] = true
+					if _short_of(index, near, to, free):
+						continue
+					next_ring.append(near)
+			bfs["frontier"] = next_ring
+			bfs_rings.append({"cells": next_ring, "visited_after": visited.size()})
+		var entry: Dictionary = bfs_rings[ring_idx]
+		var ring_num := ring_idx + 1
+		for near: Vector2i in entry["cells"]:
+			if not taken.has(near):
+				spots.append(near)
+				rings[near] = ring_num
+		prev_visited = int(entry["visited_after"])
+		ring_idx += 1
 	return [spots, rings]
 
 
@@ -643,7 +668,8 @@ static func _assign_hold_spot(
 	spots: Array[Vector2i],
 	rings: Dictionary,
 	taken: Dictionary,
-	shut: Array[Vector2i]
+	shut: Array[Vector2i],
+	hold_paths: Dictionary = {}
 ) -> void:
 	var from := w.path[w.path_index + 1] if w.is_moving() else w.at
 	var best_spot := Vector2i.ZERO
@@ -671,12 +697,27 @@ static func _assign_hold_spot(
 			_stop_after_step(w)
 		taken[best_spot] = true
 		return
-	var on := grid.find_path_around(from, best_spot, shut)
-	if on.is_empty():
-		on = grid.find_path(from, best_spot)
-	if on.size() < 2 or _short_of(index, on[1], to, free):
-		return
 	if w.is_moving():
+		return
+	if (
+		maxi(absi(best_spot.x - from.x), absi(best_spot.y - from.y)) == 1
+		and grid.can_passenger_route(from, best_spot)
+		and not _short_of(index, best_spot, to, free)
+	):
+		var direct: Array[Vector2i] = [from, best_spot]
+		w.set_path(direct)
+		taken[best_spot] = true
+		return
+	var hp_key := [from, best_spot, to, free]
+	var on: Array[Vector2i]
+	if hold_paths.has(hp_key):
+		on = hold_paths[hp_key]
+	else:
+		on = grid.find_path_around(from, best_spot, shut)
+		if on.is_empty():
+			on = grid.find_path(from, best_spot)
+		hold_paths[hp_key] = on
+	if on.size() < 2 or _short_of(index, on[1], to, free):
 		return
 	var hop: Array[Vector2i] = [on[0], on[1]]
 	w.set_path(hop)

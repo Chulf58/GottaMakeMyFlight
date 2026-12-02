@@ -300,7 +300,7 @@ static func is_vacant(staff: StaffSim, station: int, slot: StaffMember.Slot) -> 
 		return false
 	if slot == StaffMember.Slot.HELPER and staff.staff_at(station) == 0:
 		return false
-	return workable(staff.sim.grid, staff.sim.layout, station, slot)
+	return staff.is_post_workable(station, slot)
 
 
 ## The grid path from `from` to `to` that staff walk
@@ -314,26 +314,18 @@ static func path(grid: BuildGrid, from: Vector2i, to: Vector2i) -> Array[Vector2
 	if from == to:
 		var here: Array[Vector2i] = [from]
 		return here
+	if not _joined(grid, from, to):
+		var none: Array[Vector2i] = []
+		return none
 	return grid.find_staff_path(from, to)
 
 
 ## The path to `to` from where `m` stands, or, for a member in the pool, the
 ## shortest from any entrance's door cell (the lower entrance id on a tie).
 static func path_in(staff: StaffSim, m: StaffMember, to: Vector2i) -> Array[Vector2i]:
-	var grid := staff.sim.grid
-	if not m.in_pool():
-		return path(grid, m.at, to)
-	var best: Array[Vector2i] = []
-	var best_mm := 0
-	for door in staff.sim.layout.entrances:
-		var way := path(grid, staff.sim.layout.door_cell(grid, door), to)
-		if way.is_empty():
-			continue
-		var mm := Passenger.path_mm(way)
-		if best.is_empty() or mm < best_mm:
-			best = way
-			best_mm = mm
-	return best
+	if m.in_pool():
+		return staff.pool_path_in(to)
+	return staff.staff_path(m.at, to)
 
 
 ## Every member, in id order.
@@ -360,7 +352,7 @@ static func _promote(staff: StaffSim, repost: Callable) -> void:
 		var m := staff.get_member(id)
 		if m.state != StaffMember.State.ON_DUTY:
 			continue
-		if path(staff.sim.grid, m.at, staff.spot_of(station)).is_empty():
+		if staff.staff_path(m.at, staff.spot_of(station)).is_empty():
 			continue
 		repost.call(m, station, StaffMember.Slot.PRIMARY)
 
@@ -403,7 +395,7 @@ static func _recall(staff: StaffSim, repost: Callable) -> void:
 		for m in _members(staff):
 			if not m.is_helper():
 				continue
-			var way := path(staff.sim.grid, m.at, target)
+			var way := staff.staff_path(m.at, target)
 			if way.is_empty():
 				continue
 			var mm := Passenger.path_mm(way)

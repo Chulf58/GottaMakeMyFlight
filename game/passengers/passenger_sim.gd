@@ -452,6 +452,8 @@ func on_tick(new_tick: int) -> void:
 	SecurityForecast.begin_boundary(self)
 	_settle_lateness()
 	cafes.refresh_live_deadlines()
+	toilets.refresh_live_deadlines()
+	shops.refresh_live_deadlines()
 	SecurityForecast.end_boundary()
 	var before_retire := _passengers.size()
 	PassengerLifecycle.retire_settled(self)

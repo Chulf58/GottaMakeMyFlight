@@ -222,6 +222,8 @@ func sync() -> void:
 		if not full.has(station):
 			_drop_sign(_signs, station)
 	for station: int in full:
+		if sim.grid.get_object(station).is_empty():
+			continue
 		var waiting := waiting_at(sim, station, int(full[station]))
 		_show_sign(
 			_signs,
@@ -317,12 +319,14 @@ func _closed_stations() -> Array[int]:
 		return out
 	var off_shift := sim.staff.is_off_shift()
 	for i in _usable_stations.size():
-		var station := _usable_stations[i]
-		if _is_usable_open(station):
+		var id := _usable_stations[i]
+		if sim.grid.get_object(id).is_empty():
 			continue
-		if off_shift and _only_off_shift_cached(station, _usable_roles[i]):
+		if _is_usable_open(id):
 			continue
-		out.append(station)
+		if off_shift and _only_off_shift_cached(id, _usable_roles[i]):
+			continue
+		out.append(id)
 	return out
 
 
@@ -332,6 +336,8 @@ func _closed_counters() -> Array[int]:
 		return out
 	var off_shift := sim.staff.is_off_shift()
 	for counter in _usable_counters:
+		if sim.grid.get_object(counter).is_empty():
+			continue
 		if _is_usable_open(counter):
 			continue
 		if off_shift and _only_off_shift_cached(counter, StaffMember.Role.SHOP):
@@ -561,6 +567,8 @@ func _sign_point(station: int) -> Vector3:
 	if _station_points.has(station):
 		return _station_points[station]
 	var record := sim.grid.get_object(station)
+	if record.is_empty() or not record.has("def"):
+		return Vector3.ZERO
 	var def := BuildCatalog.get_def(StringName(record["def"]))
 	var cells := def.footprint(record["anchor"], record["facing"])
 	var centre := BuildView.object_transform(sim.grid, cells, record["facing"]).origin
