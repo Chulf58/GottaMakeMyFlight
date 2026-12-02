@@ -104,11 +104,13 @@ static func chair_front(sim: PassengerSim, p: Passenger) -> Variant:
 ## the ease here is a straight line, and the booth's path must not be added to
 ## a sim spot already on it.
 static func offset(props: CarryOnProps, sim: PassengerSim, p: Passenger, now: Vector3) -> Vector3:
-	var held := 0
-	if StageKinds.pose(p.stage) == StageKinds.Pose.SITTING_DOWN:
-		held = held_ticks(props, sim, p)
+	if StageKinds.pose(p.stage) != StageKinds.Pose.SITTING_DOWN:
+		return Vector3.ZERO
+	var held := held_ticks(props, sim, p)
+	if held <= 0 or sim.cafes.hold_now(p) > 0:
+		return Vector3.ZERO
 	var front: Variant = chair_front(sim, p)
-	if held <= 0 or front == null or sim.cafes.hold_now(p) > 0:
+	if front == null:
 		return Vector3.ZERO
 	var into := ActivityPoses.clip_ticks(sim, p) - held
 	var u := 0.0 if into < 0 else smoothstep(0.0, PassengerSim.SIT_DOWN_TICKS - held, into)

@@ -206,3 +206,32 @@ func test_main_scene_mounts_the_overlay_on_the_passenger_sim() -> void:
 	assert_bool(text.contains('[node name="MoodOverlay" type="Node3D"')).is_true()
 	assert_bool(text.contains('script = ExtResource("42_moodoverlay")')).is_true()
 	assert_bool(text.contains('sim = NodePath("../PassengerSim")')).is_true()
+
+
+func test_toggling_on_highlights_multiple_zones_and_in_terminal_missed_pax() -> void:
+	# before_test already spawned one CHECKIN_QUEUE passenger at (3, 3).
+	var p_sec := _world.passenger(_world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	p_sec.at = Vector2i(1, 1)
+	p_sec.stage = Passenger.Stage.SECURITY_QUEUE
+	p_sec.mood = 50
+	var p_gate := _world.passenger(_world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	p_gate.at = Vector2i(6, 1)
+	p_gate.stage = Passenger.Stage.SEATED
+	p_gate.mood = 75
+	var p_missed := _world.passenger(_world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	p_missed.at = Vector2i(6, 4)
+	p_missed.stage = Passenger.Stage.MISSED
+	p_missed.missed_phase = Passenger.MissedPhase.PAUSE
+	p_missed.mood = 30
+	var overlay := _overlay()
+	assert_dict(overlay.tinted_cells()).is_empty()
+	overlay.set_shown(true)
+	var cells := overlay.tinted_cells()
+	assert_bool(cells.has(Vector2i(3, 3))).is_true()
+	assert_bool(cells.has(Vector2i(1, 1))).is_true()
+	assert_bool(cells.has(Vector2i(6, 1))).is_true()
+	assert_bool(cells.has(Vector2i(6, 4))).is_true()
+	var tint := overlay.find_child("MoodTint", true, false) as MultiMeshInstance3D
+	assert_bool(tint.visible).is_true()
+	assert_int(tint.multimesh.instance_count).is_equal(cells.size())
+	assert_int(cells.size()).is_greater_equal(15)

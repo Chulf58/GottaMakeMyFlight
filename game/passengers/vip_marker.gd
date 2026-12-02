@@ -98,6 +98,8 @@ static func make_sprite() -> Sprite3D:
 
 ## Marks or unmarks a passenger node for this tick.
 static func mark(node: Node3D, marked: bool) -> void:
+	if node.has_meta(&"vip") and bool(node.get_meta(&"vip")) == marked:
+		return
 	node.set_meta(&"vip", marked)
 	(node.get_node(SPRITE) as Sprite3D).visible = marked
 

@@ -204,7 +204,11 @@ func sync() -> void:
 			continue
 		var p := sim.get_passenger(id)
 		var homes := SecurityLooks.bag_homes(sim, p)
-		var tray_at := SecurityLooks.tray(sim, p)
+		var tray_at := (
+			SecurityLooks.tray(sim, p)
+			if p.stage == Passenger.Stage.SECURITY
+			else SecurityLooks.Tray.NONE
+		)
 		var checked_hand := SecurityLooks.checked_hand(sim, p)
 		var has_checked := checked_hand >= 0
 		# A basic scanner booth tucks the free arms in, with bags or without
@@ -229,9 +233,23 @@ func sync() -> void:
 		var hands: Array[int] = []
 		var kinds: Array[SecurityLooks.Kind] = []
 		var lifts: Array[bool] = []
-		var at_stall := StallCarry.held_by_hand(sim, p)
+		var near_row := StallCarry.beside_row(sim, p)
+		var at_stall := (
+			StallCarry.in_stall(p)
+			or (
+				(near_row or p.stage == Passenger.Stage.TOILET_WALK)
+				and StallCarry.held_by_hand(sim, p)
+			)
+		)
 		# A roller is taken in hand before the turn to the front (StallCarry).
-		var lift_stall := StallCarry.held_by_hand(sim, p, StallCarry.LIFT_LEAD_M)
+		var lift_stall := (
+			at_stall
+			or near_row
+			or (
+				p.stage == Passenger.Stage.TOILET_WALK
+				and StallCarry.held_by_hand(sim, p, StallCarry.LIFT_LEAD_M)
+			)
+		)
 		for i in homes.size():
 			kinds.append(SecurityLooks.bag_kind_for(sim, p, i))
 			var roller := kinds[i] == SecurityLooks.Kind.ROLLER
@@ -249,7 +267,7 @@ func sync() -> void:
 		var front := SecurityLooks.carry_front(sim, p) or at_stall or booth_bags
 		# A hard case beside a pulled roller goes in front through a door
 		# (DoorSteer). Kept apart: a queue stand still happens beside it.
-		var door_case := DoorSteer.case_front(sim, p, kinds, homes, lifts)
+		var door_case := kinds.size() >= 2 and DoorSteer.case_front(sim, p, kinds, homes, lifts)
 		var held: Dictionary = _held.get(id, {"tray": null, "bags": []})
 		_held[id] = held
 		# A tray kept for a bag still moving out of it stays where it was, on the
@@ -266,7 +284,7 @@ func sync() -> void:
 		held["in_stall"] = StallCarry.in_stall(p)
 		held["sit_face"] = RollerPark.sit_face(sim, p)
 		# At its booth seat (BoothRoller.fix_start()), not queuing for it.
-		held["booth"] = sim.cafes.booth_roller(p) and not is_nan(held["sit_face"])
+		held["booth"] = not is_nan(held["sit_face"]) and sim.cafes.booth_roller(p)
 		held["security"] = p.stage in [Passenger.Stage.SECURITY_QUEUE, Passenger.Stage.SECURITY]
 		held["body_check"] = (
 			p.stage == Passenger.Stage.SECURITY
@@ -359,7 +377,6 @@ func sync() -> void:
 		else:
 			held.erase("checked_bag")
 			PullSide.resolve(was, sim, views, p, kinds, homes, lifts, hands, _tick())
-		var near_row := StallCarry.beside_row(sim, p)
 		# Standing still in a queue, not turned to a front carry (RollerPark.queue_stand());
 		# a door case's turn (door_case) does not stop it.
 		var queue_still := (
@@ -367,21 +384,15 @@ func sync() -> void:
 			and not front
 			and views.tick_position(id, true).distance_to(views.tick_position(id, false)) < 0.001
 		)
+		var fw := CarryHand.front_weight(held, _tick())
 		# A roller lifted at a booth stays in hand until the turn back has ended.
 		var kept := BoothCarry.kept_lifted(
-			held,
-			kinds,
-			lifts,
-			CarryHand.front_weight(held, _tick()),
-			BoothCarry.tuck_weight(held, _tick()),
-			booth_bags
+			held, kinds, lifts, fw, BoothCarry.tuck_weight(held, _tick()), booth_bags
 		)
 		for i in kinds.size():
 			lifts[i] = lifts[i] or kept[i]
 		for i in mini(was.size(), kinds.size()):
-			if StallCarry.keeps_bar(
-				was[i], kinds[i], CarryHand.front_weight(held, _tick()), near_row
-			):
+			if StallCarry.keeps_bar(was[i], kinds[i], fw, near_row):
 				lifts[i] = true
 			# A roller going between the hand and the pull by its bar keeps its
 			# hand until it is there, and one held by its bar keeps its hand while
@@ -413,7 +424,13 @@ func sync() -> void:
 			ParkSide.choose_stand(sim, p, was[i])
 			# How far out a seat park stands it for each hand, by the body and a
 			# booth's end panel (BoothRoller.side_m()); a park's stamp keeps it.
-			if kinds[i] == SecurityLooks.Kind.ROLLER:
+			var p_loc := StageKinds.location(p.stage)
+			var at_seat := (
+				bool(held["booth"])
+				or p_loc == StageKinds.Location.GATE_SEAT
+				or p_loc == StageKinds.Location.FACILITY_SEAT
+			)
+			if kinds[i] == SecurityLooks.Kind.ROLLER and at_seat:
 				was[i]["side_now"] = [BoothRoller.side_m(sim, p, 0), BoothRoller.side_m(sim, p, 1)]
 			# A parking roller keeps home, hand and lift to the park's end; one lying, its lift.
 			RollerPark.hold_park(was[i], kinds[i], homes, hands, i, _tick(), p.collect_tick != 0)
@@ -422,9 +439,26 @@ func sync() -> void:
 		held["scale"] = SecurityLooks.bag_scale(p)
 		var spots: Array[Transform3D] = []
 		var frames: Array = []
+		var loc := StageKinds.location(p.stage)
+		var need_chair: bool = loc == StageKinds.Location.GATE_SEAT or bool(held["booth"])
+		var need_floor_base := (
+			p.stage == Passenger.Stage.SECURITY
+			or loc == StageKinds.Location.GATE_SEAT
+			or loc == StageKinds.Location.FACILITY_SEAT
+		)
 		for i in homes.size():
-			spots.append(RollerPark.floor_spot(sim, p, kinds[i], hands[i], i, homes.size()))
-			frames.append(RollerPark.chair_front(sim, p, kinds[i]))
+			var was_floor := (
+				i < was.size()
+				and (
+					int(was[i].get("home", -1)) / 4 == SecurityLooks.Home.FLOOR
+					or int(was[i].get("was", -1)) / 4 == SecurityLooks.Home.FLOOR
+				)
+			)
+			if need_floor_base or homes[i] == SecurityLooks.Home.FLOOR or was_floor:
+				spots.append(RollerPark.floor_spot(sim, p, kinds[i], hands[i], i, homes.size()))
+			else:
+				spots.append(Transform3D.IDENTITY)
+			frames.append(RollerPark.chair_front(sim, p, kinds[i]) if need_chair else null)
 		held["floor"] = spots
 		held["floor_at"] = frames
 		ActivityCarry.sync(held, sim, p, homes.size())
@@ -478,15 +512,20 @@ func sync() -> void:
 			bags[i]["by_bar"] = by_bar
 			# A returner's bags go into the tray by the distance it walks, not by
 			# a clock (SecurityLooks.put_in_share(), CarryPlace.progress_of()).
-			var step := views.tick_position(id, true).distance_to(views.tick_position(id, false))
-			CarryPlace.stamp_put_in(
-				bags[i],
-				homes[i],
-				SecurityLooks.return_walk_mm(sim, p),
-				step * 1000.0,
-				_tick(),
-				SecurityLooks.put_in_window(sim, p, i)
-			)
+			if p.stage == Passenger.Stage.SECURITY:
+				var step := views.tick_position(id, true).distance_to(
+					views.tick_position(id, false)
+				)
+				CarryPlace.stamp_put_in(
+					bags[i],
+					homes[i],
+					SecurityLooks.return_walk_mm(sim, p),
+					step * 1000.0,
+					_tick(),
+					SecurityLooks.put_in_window(sim, p, i)
+				)
+			else:
+				bags[i].erase("put_in")
 			RollerPull.step(self, bags[i], node, id, homes[i], hands[i])
 			# A roller's pick-up at a seat decides its roll on this tick, drawn or not.
 			RollerPark.roll_step(
@@ -495,10 +534,12 @@ func sync() -> void:
 		StallCarry.stamp_bar_turn(held, near_row, _tick())
 		# The tray goes once no bag is moving out of it (the hand takes a bag
 		# from the tray before the tray is gone).
-		var moving := bags.any(
-			func(b: Dictionary) -> bool:
-				return _tick() - float(b.get("changed", -INF)) < CarryLead.ticks_of(b)
-		)
+		var moving := false
+		var now_tick := _tick()
+		for b: Dictionary in bags:
+			if now_tick - float(b.get("changed", -INF)) < CarryLead.ticks_of(b):
+				moving = true
+				break
 		if tray_at == SecurityLooks.Tray.NONE and held["tray"] != null and not moving:
 			_give("security_tray", held["tray"])
 			held["tray"] = null

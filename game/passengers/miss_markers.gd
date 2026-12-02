@@ -83,6 +83,16 @@ var _dirty := true
 var _view_fov := 0.0
 var _view_height := 0.0
 var _no_captions: Array[Rect2] = []
+var _layout_dirty := true
+var _cached_grid: BuildGrid
+var _cached_staff: StaffSim
+var _usable_stations: Array[int] = []
+var _usable_roles: Array[StaffMember.Role] = []
+var _usable_counters: Array[int] = []
+var _incomplete_arches: Array[int] = []
+var _station_points: Dictionary = {}
+var _blocked_stations: Dictionary = {}
+var _unreachable_stations: Dictionary = {}
 
 
 ## Station captions no longer exist, so the need icon count badges
@@ -176,6 +186,11 @@ func _notification(what: int) -> void:
 		sync()
 
 
+func _exit_tree() -> void:
+	_unbind_grid()
+	_unbind_staff()
+
+
 ## Also called on every grid edit (graph_changed, or edit_applied for a room
 ## edit), so a paused edit that removes a station or changes its lane length
 ## updates the sign at once. The sim rebuilds its
@@ -183,14 +198,22 @@ func _notification(what: int) -> void:
 ## the same call that sets sim.grid, so no sync here can see the grid sooner.
 func sync() -> void:
 	if sim == null or sim.grid == null:
+		_unbind_grid()
+		_unbind_staff()
 		return
+	if sim.grid != _cached_grid:
+		_unbind_grid()
+		_cached_grid = sim.grid
+		_layout_dirty = true
 	if not sim.grid.graph_changed.is_connected(_on_graph_changed):
 		sim.grid.graph_changed.connect(_on_graph_changed)
 	if not sim.grid.edit_applied.is_connected(_on_edit_applied):
 		sim.grid.edit_applied.connect(_on_edit_applied)
 	_watch_staff()
-	var closed := MissSignals.closed_stations(sim)
-	var counters := ShopCounters.closed(sim)
+	if _layout_dirty:
+		_rebuild_station_cache()
+	var closed := _closed_stations()
+	var counters := _closed_counters()
 	closed.append_array(counters)
 	var full := MissSignals.full_stations(sim)
 	for station: int in closed:
@@ -219,11 +242,10 @@ func sync() -> void:
 			var repair := sim.staff.faults.repair_tick(station)
 			look = [MarkerIcons.Glyph.CLOSED, _words.scanner_fault(repair, sim.clock.epoch)]
 		_show_sign(_closed_signs, station, "ClosedSign", look[0], look[1])
-	var incomplete := MissSignals.incomplete_arches(sim)
 	for arch: int in _hint_signs.keys():
-		if not incomplete.has(arch):
+		if not _incomplete_arches.has(arch):
 			_drop_sign(_hint_signs, arch)
-	for arch in incomplete:
+	for arch in _incomplete_arches:
 		_show_sign(
 			_hint_signs,
 			arch,
@@ -231,6 +253,91 @@ func sync() -> void:
 			MarkerIcons.Glyph.TRAY_TABLE,
 			lane_status_text(MissSignals.lane_hint(sim, arch))
 		)
+
+
+func _rebuild_station_cache() -> void:
+	_layout_dirty = false
+	_station_points.clear()
+	_usable_stations.clear()
+	_usable_roles.clear()
+	_blocked_stations.clear()
+	_unreachable_stations.clear()
+	var stations: Array[int] = []
+	stations.append_array(sim.layout.desks)
+	stations.append_array(sim.layout.scanners)
+	stations.append_array(GateDesks.desk_ids(sim.grid))
+	stations.sort()
+	for station in stations:
+		if not StaffPosts.usable(sim.grid, sim.layout, station):
+			continue
+		_usable_stations.append(station)
+		if sim.layout.desks.has(station):
+			_usable_roles.append(StaffMember.Role.CHECKIN)
+		elif sim.layout.scanners.has(station):
+			_usable_roles.append(StaffMember.Role.SECURITY)
+		else:
+			_usable_roles.append(StaffMember.Role.GATE)
+		_blocked_stations[station] = StaffPosts.blocked(sim.grid, sim.layout, station)
+		_unreachable_stations[station] = StaffPosts.unreachable(
+			sim.grid, sim.layout, station, StaffMember.Slot.PRIMARY
+		)
+	_usable_counters = ShopCounters.counters(sim.grid)
+	for counter in _usable_counters:
+		_blocked_stations[counter] = StaffPosts.blocked(sim.grid, sim.layout, counter)
+		_unreachable_stations[counter] = StaffPosts.unreachable(
+			sim.grid, sim.layout, counter, StaffMember.Slot.PRIMARY
+		)
+	_incomplete_arches = MissSignals.incomplete_arches(sim)
+
+
+func _is_usable_open(station: int) -> bool:
+	if sim.staff.faults.is_faulted(station) or sim.staff.closures.is_closed(station):
+		return false
+	var mid := sim.staff.staff_at(station)
+	if mid == 0:
+		return false
+	var m := sim.staff.get_member(mid)
+	return m != null and m.state == StaffMember.State.ON_DUTY and not m.leaving
+
+
+func _only_off_shift_cached(station: int, role: StaffMember.Role) -> bool:
+	if (
+		sim.staff.closures.is_closed(station)
+		or sim.staff.faults.is_faulted(station)
+		or _blocked_stations.get(station, false)
+		or _unreachable_stations.get(station, false)
+	):
+		return false
+	return sim.staff.count(role) > 0
+
+
+func _closed_stations() -> Array[int]:
+	var out: Array[int] = []
+	if sim.staff == null:
+		return out
+	var off_shift := sim.staff.is_off_shift()
+	for i in _usable_stations.size():
+		var station := _usable_stations[i]
+		if _is_usable_open(station):
+			continue
+		if off_shift and _only_off_shift_cached(station, _usable_roles[i]):
+			continue
+		out.append(station)
+	return out
+
+
+func _closed_counters() -> Array[int]:
+	var out: Array[int] = []
+	if sim.staff == null:
+		return out
+	var off_shift := sim.staff.is_off_shift()
+	for counter in _usable_counters:
+		if _is_usable_open(counter):
+			continue
+		if off_shift and _only_off_shift_cached(counter, StaffMember.Role.SHOP):
+			continue
+		out.append(counter)
+	return out
 
 
 ## `english`, a lane-hint text SecurityLanes gave, in the player's words.
@@ -347,6 +454,7 @@ static func is_box(control: Control) -> bool:
 
 
 func _on_graph_changed(_cells: Array[Vector2i]) -> void:
+	_layout_dirty = true
 	sync()
 
 
@@ -358,6 +466,7 @@ func _on_graph_changed(_cells: Array[Vector2i]) -> void:
 ## final graph_changed, so the refresh waits for the end of the frame, one run
 ## however many room edits the batch held.
 func _on_edit_applied(_edit: BuildEdit, result: BuildResult) -> void:
+	_layout_dirty = true
 	if result.dirty_cells.is_empty() and not _room_sync_pending:
 		_room_sync_pending = true
 		_sync_after_edit.call_deferred()
@@ -370,21 +479,49 @@ func _sync_after_edit() -> void:
 
 ## Why `station` is closed (a MissSignals reason): for a counter in
 ## `counters` as for a desk or scanner (MissSignals.staff_reason()).
-func _closed_reason(station: int, counters: Array[int]) -> String:
-	if not counters.has(station):
-		return MissSignals.closed_reason(sim, station)
-	return MissSignals.staff_reason(sim, station)
+func _closed_reason(station: int, _counters: Array[int]) -> String:
+	if sim.staff.closures.is_closed(station):
+		return MissSignals.PLAYER_CLOSED_REASON
+	if sim.staff.faults.is_faulted(station):
+		return MissSignals.FAULT_REASON
+	if _blocked_stations.get(station, false):
+		return MissSignals.SPOT_BLOCKED_REASON
+	if _unreachable_stations.get(station, false):
+		return MissSignals.UNREACHABLE_REASON
+	return MissSignals.NO_STAFF_REASON
 
 
 ## A hire, a fire or a member going on duty changes which stations are closed,
 ## also while the clock is paused.
 func _watch_staff() -> void:
 	if sim.staff == null:
+		_unbind_staff()
 		return
+	if sim.staff != _cached_staff:
+		_unbind_staff()
+		_cached_staff = sim.staff
 	if not sim.staff.staff_changed.is_connected(sync):
 		sim.staff.staff_changed.connect(sync)
 	if not sim.staff.member_state_changed.is_connected(_on_member_state):
 		sim.staff.member_state_changed.connect(_on_member_state)
+
+
+func _unbind_grid() -> void:
+	if is_instance_valid(_cached_grid):
+		if _cached_grid.graph_changed.is_connected(_on_graph_changed):
+			_cached_grid.graph_changed.disconnect(_on_graph_changed)
+		if _cached_grid.edit_applied.is_connected(_on_edit_applied):
+			_cached_grid.edit_applied.disconnect(_on_edit_applied)
+	_cached_grid = null
+
+
+func _unbind_staff() -> void:
+	if is_instance_valid(_cached_staff):
+		if _cached_staff.staff_changed.is_connected(sync):
+			_cached_staff.staff_changed.disconnect(sync)
+		if _cached_staff.member_state_changed.is_connected(_on_member_state):
+			_cached_staff.member_state_changed.disconnect(_on_member_state)
+	_cached_staff = null
 
 
 func _on_member_state(_id: int, _state: StaffMember.State) -> void:
@@ -402,14 +539,18 @@ static func _text_of(signs: Dictionary, station: int) -> String:
 func _show_sign(
 	signs: Dictionary, station: int, sign_name: String, glyph: MarkerIcons.Glyph, text: String
 ) -> void:
-	if not signs.has(station):
-		signs[station] = _take_sign()
+	var sign: Sprite3D = signs.get(station)
+	if sign == null:
+		sign = _take_sign()
+		signs[station] = sign
 		_dirty = true
-	var sign: Sprite3D = signs[station]
-	sign.name = sign_name
-	sign.texture = MarkerIcons.icon(glyph)
-	sign.set_meta(&"glyph", glyph)
-	sign.set_meta(&"text", text)
+	if sign.name != sign_name:
+		sign.name = sign_name
+	if int(sign.get_meta(&"glyph", -1)) != glyph:
+		sign.texture = MarkerIcons.icon(glyph)
+		sign.set_meta(&"glyph", glyph)
+	if String(sign.get_meta(&"text", "")) != text:
+		sign.set_meta(&"text", text)
 	var point := _sign_point(station)
 	if not sign.position.is_equal_approx(point):
 		sign.position = point
@@ -417,11 +558,15 @@ func _show_sign(
 
 ## Above the middle of the station's footprint, clear of its top.
 func _sign_point(station: int) -> Vector3:
+	if _station_points.has(station):
+		return _station_points[station]
 	var record := sim.grid.get_object(station)
 	var def := BuildCatalog.get_def(StringName(record["def"]))
 	var cells := def.footprint(record["anchor"], record["facing"])
 	var centre := BuildView.object_transform(sim.grid, cells, record["facing"]).origin
-	return centre + Vector3(0.0, def.height + SIGN_LIFT_M, 0.0)
+	var pt := centre + Vector3(0.0, def.height + SIGN_LIFT_M, 0.0)
+	_station_points[station] = pt
+	return pt
 
 
 ## A billboard drawn over the world whose bottom edge sits on its position.

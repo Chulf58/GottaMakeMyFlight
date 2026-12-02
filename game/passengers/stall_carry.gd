@@ -87,10 +87,54 @@ static func held_by_hand(sim: PassengerSim, p: Passenger, lead := 0.0) -> bool:
 ## within CLEAR_M (plus `extra`) of a stall's box; standing, the walker is
 ## within that and a trail of one. Geometry only, whatever path the walker is on (a replanned
 ## path keeps it), and true for anyone there, not only a stall's last user.
+static func _stall_bounds(sim: PassengerSim) -> Rect2:
+	var stalls := sim.toilets.layout.stalls
+	var grid := sim.grid
+	if grid != null:
+		if not grid.has_meta(&"_sc_watched"):
+			grid.set_meta(&"_sc_watched", true)
+			var wr: WeakRef = weakref(grid)
+			var invalidate := func() -> void:
+				var g: BuildGrid = wr.get_ref() as BuildGrid
+				if g != null:
+					g.remove_meta(&"_sc_bounds")
+			grid.edit_applied.connect(
+				func(_e: BuildEdit, _r: BuildResult) -> void: invalidate.call()
+			)
+			grid.graph_changed.connect(func(_c: Array[Vector2i]) -> void: invalidate.call())
+		if grid.has_meta(&"_sc_bounds"):
+			var cached: Array = grid.get_meta(&"_sc_bounds")
+			if int(cached[0]) == stalls.size():
+				return cached[1] as Rect2
+	var min_x := INF
+	var max_x := -INF
+	var min_z := INF
+	var max_z := -INF
+	for stall: Dictionary in stalls:
+		var out := SecurityLooks.world_dir(stall["front"])
+		var centre: Vector3 = stall["use"] - out * ToiletLayout.USE_M
+		min_x = minf(min_x, centre.x)
+		max_x = maxf(max_x, centre.x)
+		min_z = minf(min_z, centre.z)
+		max_z = maxf(max_z, centre.z)
+	var pad := maxf(DOOR_M, BACK_M)
+	var rect := Rect2(
+		min_x - pad, min_z - pad, max_x - min_x + pad * 2.0, max_z - min_z + pad * 2.0
+	)
+	if grid != null:
+		grid.set_meta(&"_sc_bounds", [stalls.size(), rect])
+	return rect
+
+
 static func leaving(sim: PassengerSim, p: Passenger, extra := 0.0) -> bool:
+	if sim.toilets.layout.stalls.is_empty() or StageKinds.is_outside(p.stage):
+		return false
 	var at := sim.world_position(p)
+	var reach := CLEAR_M + extra + RollerPull.TRAIL_M
+	if not _stall_bounds(sim).grow(reach).has_point(Vector2(at.x, at.z)):
+		return false
 	var spot := at
-	var margin := CLEAR_M + extra + RollerPull.TRAIL_M
+	var margin := reach
 	if p.is_moving():
 		var step := Vector2(p.path[p.path_index + 1] - p.path[p.path_index]).normalized()
 		spot = at - Vector3(step.x, 0.0, step.y) * RollerPull.TRAIL_M
