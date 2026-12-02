@@ -48,6 +48,7 @@ var _load_page: VBoxContainer
 var _load_heading: Label
 var _audio_bar: HBoxContainer
 var _save_list: SaveList
+var _backdrop: TitleBackdrop
 var _message: Label
 var _message_spec := {}
 var _buttons := {}
@@ -178,6 +179,10 @@ func save_list() -> SaveList:
 	return _save_list
 
 
+func backdrop() -> TitleBackdrop:
+	return _backdrop
+
+
 ## The message on top (a refused load), "" when none shows.
 func message_text() -> String:
 	return _message.text if _message.visible else ""
@@ -186,12 +191,8 @@ func message_text() -> String:
 func _build() -> void:
 	theme = BuildMenu.HUD_THEME
 	set_anchors_preset(Control.PRESET_FULL_RECT)
-	var background := ColorRect.new()
-	background.name = "Background"
-	background.color = BACKGROUND
-	background.set_anchors_preset(Control.PRESET_FULL_RECT)
-	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(background)
+	_backdrop = TitleBackdrop.new()
+	add_child(_backdrop)
 	var column := VBoxContainer.new()
 	column.name = "Column"
 	column.set_anchors_preset(Control.PRESET_CENTER)

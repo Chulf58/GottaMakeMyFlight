@@ -283,3 +283,86 @@ func test_the_short_labels_are_translated_with_the_menu_context() -> void:
 	print("title texts: %s" % [texts])
 	for name: String in labels:
 		assert_str(texts[name]).is_equal("menu:" + labels[name])
+
+
+func test_title_screen_mounts_and_frees_animated_3d_diorama_behind_menu() -> void:
+	_build()
+	var backdrop := _title.backdrop()
+	assert_object(backdrop).is_not_null()
+	assert_object(backdrop).is_instanceof(TitleBackdrop)
+	assert_int(backdrop.get_index()).is_equal(0)
+	assert_int(backdrop.mouse_filter).is_equal(Control.MOUSE_FILTER_IGNORE)
+
+	var vp_container := backdrop.get_node_or_null("ViewportContainer") as Control
+	var scrim := backdrop.get_node_or_null("CenterScrim") as Control
+	assert_object(vp_container).is_not_null()
+	assert_object(scrim).is_not_null()
+	assert_int(vp_container.mouse_filter).is_equal(Control.MOUSE_FILTER_IGNORE)
+	assert_int(scrim.mouse_filter).is_equal(Control.MOUSE_FILTER_IGNORE)
+
+	var vp := backdrop.subviewport()
+	assert_object(vp).is_not_null()
+	assert_bool(vp.own_world_3d).is_true()
+	assert_bool(vp.audio_listener_enable_2d).is_false()
+	assert_bool(vp.audio_listener_enable_3d).is_false()
+
+	var root := backdrop.diorama_root()
+	assert_object(root).is_not_null()
+	assert_object(backdrop.camera()).is_not_null()
+	assert_object(root.get_node_or_null("WorldEnvironment")).is_not_null()
+	assert_object(root.get_node_or_null("Sun")).is_not_null()
+	assert_object(root.get_node_or_null("AnimatedActors/HeroRunwayPlane")).is_not_null()
+	assert_object(root.get_node_or_null("AnimatedActors/SkyPropPlane")).is_not_null()
+
+	# Menu buttons remain interactive in front of the backdrop.
+	_title.button("NewAirport").pressed.emit()
+	assert_bool(_title.mode_page().visible).is_true()
+
+	# Standalone lifecycle frees cleanly with zero orphans.
+	var lone := TitleBackdrop.new()
+	_port.add_child(lone)
+	lone.advance(1.5)
+	_port.remove_child(lone)
+	lone.free()
+
+
+func test_title_backdrop_animates_planes_vehicles_and_camera_over_time() -> void:
+	_build()
+	var backdrop := _title.backdrop()
+	var root := backdrop.diorama_root()
+	var cam := backdrop.camera()
+	var hero := root.get_node("AnimatedActors/HeroRunwayPlane") as Node3D
+	var sky_plane := root.get_node("AnimatedActors/SkyPropPlane") as Node3D
+	var car := root.get_node("AnimatedActors/RoadVehicle_0") as Node3D
+
+	var cam_before := cam.position
+	var hero_before := hero.position
+	var sky_before := sky_plane.position
+	var car_before := car.position
+
+	backdrop.advance(2.5)
+	assert_bool(backdrop.elapsed_time() > 2.0).is_true()
+	assert_bool(cam.position.distance_to(cam_before) > 0.05).is_true()
+	assert_bool(hero.position.distance_to(hero_before) > 1.0).is_true()
+	assert_bool(sky_plane.position.distance_to(sky_before) > 1.0).is_true()
+	assert_bool(car.position.distance_to(car_before) > 1.0).is_true()
+
+	backdrop._process(1.0)
+	assert_bool(backdrop.elapsed_time() > 3.4).is_true()
+
+	# Sweep SkyPropPlane across a full SKY_CYCLE_S (including t = 2.4..2.9 s):
+	# bounded pitch, steady horizontal speed, and smooth frame-to-frame yaw.
+	var sweep := TitleBackdrop.new()
+	_port.add_child(sweep)
+	var sweep_plane := sweep.diorama_root().get_node("AnimatedActors/SkyPropPlane") as Node3D
+	var prev_pos := sweep_plane.position
+	var prev_yaw := sweep_plane.rotation.y
+	for _i in 125:
+		sweep.advance(0.2)
+		assert_bool(absf(sweep_plane.rotation.x) < 0.6).is_true()
+		assert_bool(absf(angle_difference(prev_yaw, sweep_plane.rotation.y)) < 0.35).is_true()
+		assert_bool(sweep_plane.position.distance_to(prev_pos) > 0.1).is_true()
+		prev_pos = sweep_plane.position
+		prev_yaw = sweep_plane.rotation.y
+	_port.remove_child(sweep)
+	sweep.free()
