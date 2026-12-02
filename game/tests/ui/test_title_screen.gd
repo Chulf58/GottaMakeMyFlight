@@ -318,7 +318,30 @@ func test_title_screen_mounts_and_frees_animated_3d_diorama_behind_menu() -> voi
 	_title.button("NewAirport").pressed.emit()
 	assert_bool(_title.mode_page().visible).is_true()
 
-	# Standalone lifecycle frees cleanly with zero orphans.
+	# Standalone lifecycle frees cleanly with zero orphans, and mounting inside a
+	# 1280x720 parent resolves TitleScreen, backdrop, container, scrim, and
+	# SubViewport to the full parent rect with an active World3D environment.
+	var vp_parent := SubViewport.new()
+	vp_parent.size = Vector2i(1280, 720)
+	add_child(vp_parent)
+	var mounted := TitleScreen.new()
+	mounted.change_scene = func(_scene: String) -> Error: return OK
+	mounted.quit_game = func() -> void: pass
+	vp_parent.add_child(mounted)
+	await get_tree().process_frame
+	var m_backdrop := mounted.backdrop()
+	var m_container := m_backdrop.get_node_or_null("ViewportContainer") as Control
+	var m_scrim := m_backdrop.get_node_or_null("CenterScrim") as Control
+	var m_vp := m_backdrop.subviewport()
+	assert_vector(mounted.size).is_equal(Vector2(1280, 720))
+	assert_vector(m_backdrop.size).is_equal(Vector2(1280, 720))
+	assert_vector(m_container.size).is_equal(Vector2(1280, 720))
+	assert_vector(m_scrim.size).is_equal(Vector2(1280, 720))
+	assert_vector(m_vp.size).is_equal(Vector2i(1280, 720))
+	assert_object(m_vp.find_world_3d()).is_not_null()
+	assert_object(m_vp.find_world_3d().environment).is_not_null()
+	vp_parent.free()
+
 	var lone := TitleBackdrop.new()
 	_port.add_child(lone)
 	lone.advance(1.5)

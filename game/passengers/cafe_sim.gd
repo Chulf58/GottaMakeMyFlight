@@ -229,6 +229,8 @@ var _visits: Dictionary = {}
 var _queues: Dictionary = {}
 ## Derived: seat key -> passenger id.
 var _seats: Dictionary = {}
+## Derived: room id -> whether the room sits in an airside zone.
+var _airside_rooms: Dictionary = {}
 var _layout_dirty := true
 
 
@@ -447,6 +449,7 @@ func refresh() -> void:
 	if not _layout_dirty:
 		return
 	layout.rebuild(_sim.grid, _sim.layout)
+	_airside_rooms.clear()
 	_layout_dirty = false
 
 
@@ -1104,6 +1107,16 @@ func _has_free_seat(cafe: Dictionary) -> bool:
 	return false
 
 
+func _is_room_airside(room_id: int) -> bool:
+	if room_id <= 0:
+		return false
+	if not _airside_rooms.has(room_id):
+		var room := _sim.grid.get_room(room_id)
+		var rect: Rect2i = room.get("rect", Rect2i())
+		_airside_rooms[room_id] = GridPathing.is_airside_area(_sim.grid, rect)
+	return bool(_airside_rooms[room_id])
+
+
 func _room_under_pressure(cafe: Dictionary, vacated_seat: Dictionary) -> bool:
 	var room_id: int = cafe["room"]
 	for id: int in _visits:
@@ -1115,26 +1128,46 @@ func _room_under_pressure(cafe: Dictionary, vacated_seat: Dictionary) -> bool:
 			and _seats.get(v.seat_key, 0) != v.passenger
 		):
 			return true
+	if _sim.tick % PassengerSim.BEAT_TICKS != 0:
+		return false
+	var counter := _soonest_counter(cafe)
+	if counter.is_empty():
+		return false
+	var airside := _is_room_airside(room_id)
+	var venue_def := ServiceTypes.find_def(cafe["type"])
 	for id: int in _sim.passenger_ids():
 		var q := _sim.get_passenger(id)
-		if q != null and _passenger_wants_room(q, cafe, vacated_seat):
+		if q != null and _passenger_wants_room(q, cafe, vacated_seat, counter, venue_def, airside):
 			return true
 	return false
 
 
-func _passenger_wants_room(q: Passenger, cafe: Dictionary, vacated_seat: Dictionary) -> bool:
+func _passenger_wants_room(
+	q: Passenger,
+	cafe: Dictionary,
+	vacated_seat: Dictionary,
+	counter: Dictionary,
+	venue_def: ServiceDef,
+	airside: bool
+) -> bool:
 	if (
 		not START_STAGES.has(q.stage)
 		or StageKinds.visit_facility(_sim, q) != StageKinds.Facility.NONE
 		or q.cafe_cooldown > _sim.tick + BROWSE_RETRY_TICKS
+		or (airside and not q.cleared)
+		or (
+			q.is_departing()
+			and (
+				q.late
+				or (q.boarding_tick > 0 and _sim.tick + venue_def.dwell_ticks >= q.boarding_tick)
+			)
+		)
+		or (q.is_arriving() and (q.walking_outside() or q.arrival_stops >= q.arrival_stop_cap))
 	):
 		return false
 	var hungry := q.hunger >= HUNGRY_AT
 	var reach := 0 if hungry else _candidate_browse_reach(q)
 	if reach < 0:
-		return false
-	var counter := _soonest_counter(cafe)
-	if counter.is_empty():
 		return false
 	var lane: Array = counter["lane"]
 	if reach > 0 and Passenger.octile_mm(q.at, lane[0]) > reach:
@@ -1142,7 +1175,6 @@ func _passenger_wants_room(q: Passenger, cafe: Dictionary, vacated_seat: Diction
 	var route := _route(q, lane[queue_of(counter["id"]).size()])
 	if route.is_empty() or (reach > 0 and int(route["mm"]) > reach):
 		return false
-	var venue_def := ServiceTypes.find_def(cafe["type"])
 	var seat: Dictionary = vacated_seat if not vacated_seat.is_empty() else cafe["seats"][0]
 	var piece := _placement_of(seat)
 	var legs := {

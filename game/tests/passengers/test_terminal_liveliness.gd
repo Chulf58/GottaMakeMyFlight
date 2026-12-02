@@ -387,3 +387,63 @@ func test_lingering_guest_yields_seat_as_complete_when_full_cafe_has_waiting_pas
 		assert_int(int(paid.get(g.id, 0))).is_greater_equal(1)
 	assert_int(int(paid.get(guests[1].id, 0))).is_equal(1)
 	assert_int(int(paid.get(waiter.id, 0))).is_equal(1)
+
+
+func test_full_sit_down_venues_with_45_passengers_step_under_10ms_per_tick() -> void:
+	var built := _build_lively_terminal()
+	var grid: SiteGrid = built["grid"]
+	var world := PassengerTestWorld.make(grid, FlightSim.schedule_starts(1800), 17)
+	world.sim.site = SITE
+	world.sim.cafes.hunger_enabled = true
+	_worlds.append(world)
+
+	var at := SITE.starter_offset
+	for i in 45:
+		var p := PassengerLifecycle.spawn(
+			world.sim, PassengerTestWorld.FLIGHT, i % 2, ArrivalTypes.Type.TYPICAL, []
+		)
+		p.cafe_cooldown = 1000000
+		if i < 8:
+			# Fill airside bar & restaurant seats to 0 free seats.
+			ShopTestLayout.to_airside(world, p, 0, Vector2i(24, 5) + at)
+			p.hunger = 60
+			p.cafe_cooldown = 0
+			world.sim.cafes.try_visit(p)
+		elif i < 28:
+			# Keep 20 landside departing passengers in TO_SECURITY to exercise early rejection.
+			p.cleared = false
+			p.at = Vector2i(8, 12) + at
+			p.clear_path()
+			p.stage = Passenger.Stage.TO_SECURITY
+			p.stage_tick = world.clock.tick
+			p.hunger = 60
+			p.cafe_cooldown = 0
+		else:
+			# Airside passengers walking/waiting at gate.
+			ShopTestLayout.to_airside(world, p, 0, Vector2i(14, 5) + at)
+			p.hunger = 0
+	world.sim.mark_changed()
+
+	# Run until lingering sits at 0 free seats, then measure 100 ticks (5 full beats).
+	world.run_to(world.clock.tick + 350)
+	world.sim.tick_usec_max = 0
+	world.sim.tick_usec_total = 0
+	world.sim.ticks_measured = 0
+	for _t in 100:
+		world.step()
+
+	var avg_ms := (
+		float(world.sim.tick_usec_total) / float(maxi(world.sim.ticks_measured, 1)) / 1000.0
+	)
+	var max_ms := float(world.sim.tick_usec_max) / 1000.0
+	print("full-cafe 45-pax benchmark: avg=%.3f ms/tick max=%.3f ms/tick" % [avg_ms, max_ms])
+	(
+		assert_bool(avg_ms < 10.0)
+		. override_failure_message("avg tick too slow: %.3f ms" % avg_ms)
+		. is_true()
+	)
+	(
+		assert_bool(max_ms < 25.0)
+		. override_failure_message("max tick too slow: %.3f ms" % max_ms)
+		. is_true()
+	)

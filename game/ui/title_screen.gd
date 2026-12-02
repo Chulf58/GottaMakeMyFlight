@@ -190,7 +190,7 @@ func message_text() -> String:
 
 func _build() -> void:
 	theme = BuildMenu.HUD_THEME
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_backdrop = TitleBackdrop.new()
 	add_child(_backdrop)
 	var column := VBoxContainer.new()
