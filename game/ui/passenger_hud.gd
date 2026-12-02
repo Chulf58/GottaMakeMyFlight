@@ -667,9 +667,9 @@ func _bump_hud_rev(_a: Variant = null, _b: Variant = null) -> void:
 
 func _watch_dirty(idx: int, obj: Object, sig: StringName) -> void:
 	if obj != _watched[idx]:
-		var old: Object = _watched[idx]
-		if is_instance_valid(old) and old.is_connected(sig, _bump_hud_rev):
-			old.disconnect(sig, _bump_hud_rev)
+		var old: Variant = _watched[idx]
+		if is_instance_valid(old) and (old as Object).is_connected(sig, _bump_hud_rev):
+			(old as Object).disconnect(sig, _bump_hud_rev)
 		_watched[idx] = obj
 		_hud_rev += 1
 		if obj != null and not obj.is_connected(sig, _bump_hud_rev):
@@ -1176,11 +1176,8 @@ func _build_debug() -> void:
 	corner.add_to_group(BottomDocks.RIGHT_FLOOR_GROUP)
 	dock.add_to_group(BottomDocks.RIGHT_FLOOR_GROUP)
 	_debug_docks = [corner, dock]
-	_place_debug_docks()
-	get_viewport().size_changed.connect(_place_debug_docks)
 	var menu := get_node_or_null("../BuildMenu") as BuildMenu
-	if menu != null:
-		menu.bar().minimum_size_changed.connect(_place_debug_docks)
+	BottomDocks.wire_debug_docks(menu, dock, _place_debug_docks, [_inspect, _staff_inspect])
 	_debug_panel.name = "DebugPanel"
 	_debug_panel.visible = false
 	_debug_panel.custom_minimum_size = Vector2(DEBUG_W, 0.0)
@@ -1224,15 +1221,15 @@ func _place_debug_docks() -> void:
 	var viewport := get_viewport()
 	if viewport == null:
 		return
-	var beside := BottomDocks.beside_bar(viewport.get_visible_rect().size.x, _menu_bar_w())
-	var corner_bottom := BottomDocks.bottom(beside)
-	var panel_bottom := BuildMenu.MARGIN + BuildMenu.BAR_H + BuildMenu.GAP
-	if not beside:
-		panel_bottom = corner_bottom + HudLayout.BUTTON_H + HudLayout.GAP
+	var menu := get_node_or_null("../BuildMenu") as BuildMenu
+	var bottoms := BottomDocks.debug_dock_bottoms(
+		get_tree(), menu, viewport.get_visible_rect().size, DEBUG_W
+	)
 	for i in 2:
-		var bottom := corner_bottom if i == 0 else panel_bottom
+		var bottom := bottoms.x if i == 0 else bottoms.y
 		_debug_docks[i].offset_top = -bottom
 		_debug_docks[i].offset_bottom = -bottom
+	BottomDocks.refit_controls([_inspect, _staff_inspect])
 
 
 ## A column anchored to the bottom-right corner, MARGIN in, with its bottom edge
@@ -1518,6 +1515,8 @@ func _bind_staff_panel() -> void:
 	_bound_staff_panel = panel
 	if not panel.member_selected.is_connected(_on_staff_member_selected):
 		panel.member_selected.connect(_on_staff_member_selected)
+	if debug_tools:
+		BottomDocks.connect_staff_panel(panel, _place_debug_docks)
 
 
 func _is_staff_retired(m: StaffMember) -> bool:

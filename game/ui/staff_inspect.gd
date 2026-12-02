@@ -29,6 +29,7 @@ var _energy_fill := StyleBoxFlat.new()
 var _thought := Label.new()
 var _focus := Button.new()
 var _last_energy_state := -1
+var _syncing_size := false
 
 
 func _init() -> void:
@@ -105,6 +106,8 @@ func _init() -> void:
 
 func _ready() -> void:
 	fit()
+	if not minimum_size_changed.is_connected(_sync_compact_size):
+		minimum_size_changed.connect(_sync_compact_size)
 	get_viewport().size_changed.connect(fit)
 	var menu := get_node_or_null("../../BuildMenu") as BuildMenu
 	if menu != null and menu.is_node_ready():
@@ -163,10 +166,11 @@ func fit() -> void:
 	anchor_right = 1.0
 	anchor_top = 1.0
 	anchor_bottom = 1.0
+	var card_h := 0.0 if _has_unlaid_autowrap() else get_combined_minimum_size().y
 	offset_right = -float(HudLayout.MARGIN)
 	offset_left = -float(HudLayout.MARGIN) - width
-	offset_top = -bottom
 	offset_bottom = -bottom
+	offset_top = -bottom - card_h
 	grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	grow_vertical = Control.GROW_DIRECTION_BEGIN
 
@@ -232,8 +236,30 @@ func refresh() -> void:
 			)
 	var prev_bottom := offset_bottom
 	fit()
-	if layout_dirty or not is_equal_approx(prev_bottom, offset_bottom):
+	if (
+		not _has_unlaid_autowrap()
+		and (layout_dirty or not is_equal_approx(prev_bottom, offset_bottom))
+	):
+		_syncing_size = true
 		reset_size()
+		_syncing_size = false
+
+
+func _has_unlaid_autowrap() -> bool:
+	for label in [_role, _quirks, _activity, _thought]:
+		if label.is_visible_in_tree() and label.size.x <= 1.0:
+			return true
+	return false
+
+
+func _sync_compact_size() -> void:
+	if _syncing_size or not visible or _has_unlaid_autowrap():
+		return
+	var target := get_combined_minimum_size()
+	if not size.is_equal_approx(target):
+		_syncing_size = true
+		reset_size()
+		_syncing_size = false
 
 
 func press_focus() -> void:

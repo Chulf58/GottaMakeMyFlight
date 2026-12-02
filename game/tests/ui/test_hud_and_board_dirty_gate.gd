@@ -204,3 +204,25 @@ func test_passenger_hud_watches_rating_and_edit_applied_and_disconnects_replaced
 	_hud._process(0.016)
 	old_rating.free()
 	new_rating.free()
+
+
+func test_passenger_hud_watches_rating_handles_freed_old_object() -> void:
+	var old_rating := AirportRating.new()
+	var new_rating := AirportRating.new()
+	_hud.rating = old_rating
+	_hud.refresh()
+	old_rating.free()
+
+	_hud.rating = new_rating
+	_hud._time_label.text = "__stale__"
+	_hud._process(0.016)
+	assert_str(_hud._time_label.text).is_not_equal("__stale__")
+
+	_hud._time_label.text = "__stale__"
+	new_rating.changed.emit()
+	_hud._process(0.016)
+	assert_str(_hud._time_label.text).is_not_equal("__stale__")
+
+	_hud.rating = null
+	_hud._process(0.016)
+	new_rating.free()
