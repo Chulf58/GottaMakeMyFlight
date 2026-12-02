@@ -300,6 +300,10 @@ func role_column(role: StaffMember.Role) -> Control:
 	return _roster.role_card(role) if _roster != null else null
 
 
+func roster_columns() -> int:
+	return _roster.roster_columns() if _roster != null else 0
+
+
 func is_role_visible(role: StaffMember.Role) -> bool:
 	var col := role_column(role)
 	return col != null and col.visible
@@ -987,6 +991,8 @@ func _fit_card() -> void:
 	_card.offset_bottom = -bottom_clear
 	if not _card.size.is_equal_approx(wanted):
 		_card.size = wanted
+	if _roster != null:
+		_roster.update_columns(card_w)
 
 
 func _on_flight_state(id: String, new_state: int) -> void:

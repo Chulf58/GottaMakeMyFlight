@@ -3,8 +3,9 @@ extends GdUnitTestSuite
 ## Direction A StaffPanel tests: fixed 820x360 geometry (zero resize bounce on
 ## hire/fire across all 6 roles and UI scales 1.0/1.25/1.5), header totals &
 ## Close button, overview strip stripes/coverage/active gold tab border, and
-## tabbed 2-column member cards (name, quirks, live activity, Tier-2 energy
-## gating, Train vs Fixed speed, Locate camera glide, per-person Fire, FOCUS_NONE).
+## tabbed 3-column (2-column narrow) compact member cards (name, quirks, live
+## activity, Tier-2 energy gating, Train vs Fixed speed, Locate camera glide,
+## per-person Fire, FOCUS_NONE).
 
 const LAYOUTS := [Vector2i(1920, 1080), Vector2i(1536, 864), Vector2i(1280, 720)]
 
@@ -200,9 +201,12 @@ func test_header_payroll_close_button_and_role_tabs_with_uniform_stripes() -> vo
 	# Empty-role prompt shows after firing all members without collapsing card height.
 	var height_before := sp.card().size.y
 	sp.select_role(StaffMember.Role.CLEANER)
-	assert_str(sp.role_coverage_text(StaffMember.Role.CLEANER)).is_equal("1/0 cleaning")
+	assert_str(sp.role_coverage_text(StaffMember.Role.CLEANER)).is_equal("1 · 0 active")
+	assert_str(sp.role_coverage_text(StaffMember.Role.RAMP)).is_equal("1 · 0 active")
+	assert_str(sp.role_coverage_text(StaffMember.Role.CHECKIN)).ends_with(" stations")
 	sp.fire_button(StaffMember.Role.CLEANER).pressed.emit()
 	await _settle(2)
+	assert_str(sp.role_coverage_text(StaffMember.Role.CLEANER)).is_equal("0 · 0 active")
 	var empty_box := sp.card().find_child("EmptyRosterState", true, false) as Control
 	assert_bool(empty_box.visible).is_true()
 	assert_float(sp.card().size.y).is_equal_approx(height_before, 0.5)
@@ -294,3 +298,164 @@ func test_member_cards_show_details_locate_glides_camera_and_per_person_fire_wor
 	# Every button currently inside StaffPanel has FOCUS_NONE.
 	for node in sp.find_children("*", "BaseButton", true, false):
 		assert_int((node as BaseButton).focus_mode).is_equal(Control.FOCUS_NONE)
+
+
+func test_three_column_compact_cards_zero_overlap_and_job_coverage_fit() -> void:
+	var menu := _main.get_node("BuildMenu") as BuildMenu
+	var mode := _main.get_node("BuildMode") as BuildMode
+	var sp := _main.get_node("StaffPanel") as StaffPanel
+	var staff := _main.get_node("Staff") as StaffSim
+	var unlocks := _main.get_node("BuildUnlocks") as BuildUnlocks
+	mode.require_unlocks = true
+	unlocks.from_snapshot({"tier": 2, "made": 20, "shown": [], "seen": [], "firsts": []})
+	unlocks.tier_changed.emit(2)
+	menu.press_staff()
+	await _settle()
+
+	# 4 Cleaners & 4 Ramp agents with 0 active jobs never show "4/0", and fit 1 line across layouts.
+	for _i in 4:
+		staff.hire(StaffMember.Role.CLEANER)
+		staff.hire(StaffMember.Role.RAMP)
+	assert_str(sp.role_coverage_text(StaffMember.Role.CLEANER)).is_equal("4 · 0 active")
+	assert_str(sp.role_coverage_text(StaffMember.Role.RAMP)).is_equal("4 · 0 active")
+	var one_cleaner := staff.get_member(staff.hire(StaffMember.Role.CLEANER))
+	one_cleaner.state = StaffMember.State.ON_DUTY
+	var one_ramp := staff.get_member(staff.hire(StaffMember.Role.RAMP))
+	one_ramp.state = StaffMember.State.ON_DUTY
+	staff.rederive()
+	sp.refresh()
+	await _settle()
+	assert_str(sp.role_coverage_text(StaffMember.Role.CLEANER)).is_equal("5 · 1 active")
+	assert_str(sp.role_coverage_text(StaffMember.Role.RAMP)).is_equal("5 · 1 active")
+
+	for layout: Vector2i in LAYOUTS:
+		_port.size = layout
+		await _settle()
+		for role in [StaffMember.Role.CLEANER, StaffMember.Role.RAMP]:
+			var lbl := (
+				sp.card().find_child("%sCounts" % StaffPanel.ROLE_KEYS[role], true, false) as Label
+			)
+			assert_int(lbl.get_line_count()).is_equal(1)
+			var f := lbl.get_theme_font("font")
+			var fs := lbl.get_theme_font_size("font_size")
+			var text_w := f.get_string_size(lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+			assert_float(text_w).is_less_equal(lbl.size.x + 0.5)
+
+	# 1 hired Check-in agent stays compact (~1/3 width) at 1536x864, not stretched full width.
+	_port.size = LAYOUTS[1]
+	sp.select_role(StaffMember.Role.CHECKIN)
+	var first_ci := staff.hire(StaffMember.Role.CHECKIN)
+	await _settle()
+	var checkin_grid := sp.card().find_child("CheckinRosterGrid", true, false) as GridContainer
+	assert_int(checkin_grid.columns).is_equal(3)
+	assert_int(sp.roster_columns()).is_equal(3)
+	var single_card := sp.card().find_child("MemberCard%d" % first_ci, true, false) as Control
+	assert_float(single_card.size.x).is_less_equal(_max_card_width(checkin_grid, 3))
+
+	# 6 Check-in agents fit in 2 rows of 3 inside RosterScroll with zero clipping or button overlap.
+	var ci_ids: Array[int] = [first_ci]
+	for _i in 5:
+		ci_ids.append(staff.hire(StaffMember.Role.CHECKIN))
+	var gate_id := staff.hire(StaffMember.Role.GATE)
+	var gate_grid := sp.card().find_child("GateRosterGrid", true, false) as GridContainer
+	await _settle()
+	var scroll := sp.card().find_child("RosterScroll", true, false) as ScrollContainer
+	for layout: Vector2i in LAYOUTS:
+		_port.size = layout
+		await _settle()
+		sp.select_role(StaffMember.Role.CHECKIN)
+		await _settle(1)
+		var scroll_rect := scroll.get_global_rect()
+		var expected_cols := 3 if layout.x >= 1536 else 2
+		assert_int(checkin_grid.columns).is_equal(expected_cols)
+		assert_int(sp.roster_columns()).is_equal(expected_cols)
+		var max_card_w := _max_card_width(checkin_grid, expected_cols)
+		for idx in ci_ids.size():
+			var mid := ci_ids[idx]
+			var mcard := sp.card().find_child("MemberCard%d" % mid, true, false) as Control
+			var mrect := mcard.get_global_rect()
+			(
+				assert_float(mrect.size.x)
+				. override_failure_message(
+					(
+						"layout=%s card=%s grid=%s mrect=%s"
+						% [layout, sp.card().size, checkin_grid.size, mrect]
+					)
+				)
+				. is_less_equal(max_card_w)
+			)
+			assert_float(mrect.position.x).is_greater_equal(scroll_rect.position.x - 0.5)
+			assert_float(mrect.end.x).is_less_equal(scroll_rect.end.x + 0.5)
+			if expected_cols == 3:
+				assert_float(mrect.end.y).is_less_equal(scroll_rect.end.y + 0.5)
+			_assert_card_children_clear(mcard, mrect, mid, true)
+
+		# Fixed-speed role card (Gate) also keeps Energy + FixedSpeed non-overlapping in compact width.
+		sp.select_role(StaffMember.Role.GATE)
+		await _settle(1)
+		var gate_scroll_rect := scroll.get_global_rect()
+		var gcard := sp.card().find_child("MemberCard%d" % gate_id, true, false) as Control
+		var grect := gcard.get_global_rect()
+		assert_float(grect.size.x).is_less_equal(_max_card_width(gate_grid, expected_cols))
+		assert_float(grect.position.x).is_greater_equal(gate_scroll_rect.position.x - 0.5)
+		assert_float(grect.end.x).is_less_equal(gate_scroll_rect.end.x + 0.5)
+		_assert_card_children_clear(gcard, grect, gate_id, false)
+
+	# 7th Check-in agent (scrollbar active, ON_BREAK + Lv. 2 Train $800) stays inside RosterScroll.
+	sp.select_role(StaffMember.Role.CHECKIN)
+	var seventh_ci := staff.hire(StaffMember.Role.CHECKIN)
+	ci_ids.append(seventh_ci)
+	var m7 := staff.get_member(seventh_ci)
+	m7.state = StaffMember.State.ON_BREAK
+	m7.energy = 100
+	m7.level = 2
+	staff.rederive()
+	sp.refresh()
+	for layout: Vector2i in LAYOUTS:
+		_port.size = layout
+		await _settle()
+		var scroll_rect := scroll.get_global_rect()
+		var expected_cols := 3 if layout.x >= 1536 else 2
+		var max_card_w := _max_card_width(checkin_grid, expected_cols)
+		assert_float(checkin_grid.size.x).is_less_equal(scroll_rect.size.x + 0.5)
+		for mid in ci_ids:
+			var mcard := sp.card().find_child("MemberCard%d" % mid, true, false) as Control
+			var mrect := mcard.get_global_rect()
+			assert_float(mrect.size.x).is_less_equal(max_card_w)
+			assert_float(mrect.position.x).is_greater_equal(scroll_rect.position.x - 0.5)
+			assert_float(mrect.end.x).is_less_equal(scroll_rect.end.x + 0.5)
+			_assert_card_children_clear(mcard, mrect, mid, true)
+
+
+func _max_card_width(grid: GridContainer, cols: int) -> float:
+	if cols == 3:
+		return (grid.size.x - float(StaffPanelRoster.ROSTER_H_SEP * 2)) / 3.0 + 1.0
+	return (grid.size.x - float(StaffPanelRoster.ROSTER_H_SEP)) * 0.5 + 1.0
+
+
+func _assert_card_children_clear(
+	card: Control, card_rect: Rect2, member_id: int, trainable: bool
+) -> void:
+	var prefixes := [
+		"Member",
+		"Locate",
+		"FireMember",
+		"Quirks",
+		"Activity",
+		"EnergyLabel",
+		"EnergyBar",
+	]
+	if trainable:
+		prefixes.append_array(["Level", "Train"])
+	else:
+		prefixes.append("FixedSpeed")
+	var controls: Array[Control] = []
+	for prefix: String in prefixes:
+		var c := card.find_child("%s%d" % [prefix, member_id], true, false) as Control
+		assert_object(c).is_not_null()
+		var crect := c.get_global_rect()
+		assert_bool(crect.has_area()).is_true()
+		assert_bool(card_rect.encloses(crect)).is_true()
+		for prev in controls:
+			assert_bool(prev.get_global_rect().intersects(crect)).is_false()
+		controls.append(c)
