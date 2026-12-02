@@ -392,3 +392,137 @@ func test_holders_move_up_one_cell_each_under_the_ripple_rule() -> void:
 	print("set off %s stood %s rollers ahead %d" % [set_off, stood, rollers])
 	assert_int(rollers).is_greater(0)
 	assert_int(_world.sim.holding_of(desk).size()).is_equal(3)
+
+
+## Regression test: when a line is full (to >= line.size()), multiple waiting
+## walkers spread onto distinct cells around the tail instead of stacking on
+## the same cell.
+func test_waiting_walkers_behind_a_full_line_spread_onto_distinct_cells() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(9, 9))
+	var line: Array[Vector2i] = [Vector2i(4, 1), Vector2i(4, 2), Vector2i(4, 3), Vector2i(4, 4)]
+	var lanes := {1: line.slice(0, 2)}
+	var lines := {1: line}
+	var queues := {1: {"lane": [100, 101], "holding": [102, 103], "serving": 0}}
+	var by_id := {}
+	for i in line.size():
+		var member := Passenger.new()
+		member.id = 100 + i
+		member.at = line[i]
+		member.clear_path()
+		by_id[member.id] = member
+	var walkers: Array[Passenger] = []
+	for i in 6:
+		var w := _standing(i + 1, Vector2i(4, 7))
+		by_id[w.id] = w
+		walkers.append(w)
+	var claims := {}
+	for tick in range(1, 70):
+		StationQueue.arrive(grid, queues, lanes, lines, walkers, by_id, tick, [], claims)
+		for w in walkers:
+			if w.is_moving():
+				w.walk(PassengerSim.WALK_MM)
+	var cells := {}
+	for w in walkers:
+		assert_bool(w.is_moving()).is_false()
+		assert_bool(line.has(w.at)).is_false()
+		cells[w.at] = int(cells.get(w.at, 0)) + 1
+	print("6 waiting walkers settled on %s" % [cells])
+	assert_int(cells.size()).is_equal(6)
+	# Even when 5 walkers start stacked on the cell directly behind the tail,
+	# they fan out onto 5 distinct cells.
+	var stacked: Array[Passenger] = []
+	var stacked_by_id := {}
+	for k in by_id:
+		if k >= 100:
+			stacked_by_id[k] = by_id[k]
+	for i in 5:
+		var s := _standing(i + 20, Vector2i(4, 5))
+		stacked_by_id[s.id] = s
+		stacked.append(s)
+	for tick in range(40, 60):
+		StationQueue.arrive(grid, queues, lanes, lines, stacked, stacked_by_id, tick, [], claims)
+		for s in stacked:
+			if s.is_moving():
+				s.walk(PassengerSim.WALK_MM)
+	var spread := {}
+	for s in stacked:
+		assert_bool(s.is_moving()).is_false()
+		assert_bool(line.has(s.at)).is_false()
+		spread[s.at] = true
+	assert_int(spread.size()).is_equal(5)
+
+
+## Regression test in a real desk hall: when 1 distant claimant walks in from
+## the entrance while 5 other committed walkers wait behind a full tail, the
+## waiting walkers never stack on the same cell.
+func test_non_claimant_walkers_with_a_distant_claimant_spread_without_stacking() -> void:
+	_world = HoldLineKit.desk_hall()
+	var desk: int = _world.sim.get_meta(&"desk")
+	var line: Array = _world.sim.layout.line_of(desk)
+	for i in line.size() - 1:
+		HoldLineKit.member(_world, desk)
+	var claimant := HoldLineKit.passenger(
+		_world, HoldLineKit.HALL_DOOR + Vector2i(0, -1), Passenger.Stage.TO_CHECKIN
+	)
+	claimant.station = desk
+	_world.sim._claims[desk] = claimant.id
+	var waiters: Array[Passenger] = []
+	for i in 5:
+		var w := HoldLineKit.passenger(_world, Vector2i(8, 21), Passenger.Stage.TO_CHECKIN)
+		w.station = desk
+		waiters.append(w)
+	_world.sim._incoming[desk] = 6
+	var settled := {}
+	for i in 120:
+		_world.step()
+		settled.clear()
+		var all_stopped := true
+		for w in waiters:
+			if w.is_moving():
+				all_stopped = false
+				break
+			settled[w.at] = int(settled.get(w.at, 0)) + 1
+		if all_stopped and settled.size() == 5:
+			break
+	print("5 waiters behind distant claimant at %s" % [settled])
+	assert_int(settled.size()).is_equal(5)
+	for w in waiters:
+		assert_bool(w.is_moving()).is_false()
+		assert_bool(line.has(w.at)).is_false()
+
+
+## Regression test: a waiter in a pocket separated from `best_spot` by `line`
+## (where find_path_around is empty and find_path steps onto a `_short_of` cell)
+## rejects the fallback step instead of oscillating onto and off `line`.
+func test_pocketed_waiter_separated_by_line_does_not_oscillate_onto_held_cell() -> void:
+	# Column x = 0 holds line = [(0, 0), (0, 1)] and free cell (0, 2) behind it.
+	# Walls on x = 0 EAST at y = 0 and y = 2 leave pocket (1, 1) opening only
+	# onto line[1] = (0, 1). Waiter shares (1, 1) with blocker, so Pass 3 picks
+	# Ring-1 best_spot (0, 2) across line[1]; find_path((1, 1), (0, 2)) steps
+	# onto (0, 1), which _assign_hold_spot must reject rather than oscillate.
+	var grid := PassengerTestWorld.floored(Vector2i(2, 3))
+	for y in [0, 2]:
+		(
+			assert_bool(grid.apply(BuildEdit.place_wall(Vector2i(0, y), BuildGrid.Side.EAST)).ok)
+			. is_true()
+		)
+	var line: Array[Vector2i] = [Vector2i(0, 0), Vector2i(0, 1)]
+	var lanes := {1: line}
+	var lines := {1: line}
+	var queues := {1: {"lane": [100, 101], "holding": [], "serving": 0}}
+	var m0 := Passenger.new()
+	m0.id = 100
+	m0.at = line[0]
+	m0.clear_path()
+	var m1 := Passenger.new()
+	m1.id = 101
+	m1.at = line[1]
+	m1.clear_path()
+	var blocker := _standing(1, Vector2i(1, 1))
+	var waiter := _standing(2, Vector2i(1, 1))
+	var by_id := {100: m0, 101: m1, 1: blocker, 2: waiter}
+	var claims := {}
+	for tick in range(1, 20):
+		StationQueue.arrive(grid, queues, lanes, lines, [blocker, waiter], by_id, tick, [], claims)
+		assert_bool(waiter.is_moving()).is_false()
+		assert_that(waiter.at).is_equal(Vector2i(1, 1))

@@ -310,3 +310,93 @@ func test_main_scene_sun_keeps_tight_shadow_bias_for_cutaway_stubs() -> void:
 	assert_float(float(props.get("directional_shadow_max_distance", 0.0))).is_equal_approx(
 		410.0, 0.1
 	)
+
+
+func test_cut_door_kerb_builds_low_profile_frame_and_threshold() -> void:
+	var parts := InteriorKit.meshes(InteriorKit.DOOR_KERB)
+	assert_int(parts.size()).is_equal(2)
+	var frame_mesh := parts[0][0] as Mesh
+	var frame_box: AABB = frame_mesh.get_aabb()
+	var glass_box: AABB = (parts[1][0] as Mesh).get_aabb()
+	assert_float(frame_box.position.y).is_greater_equal(-0.001)
+	assert_float(frame_box.end.y).is_equal_approx(InteriorKit.STUB_HEIGHT, 0.001)
+	assert_float(frame_box.position.x).is_equal_approx(-0.82, 0.001)
+	assert_float(frame_box.end.x).is_equal_approx(0.82, 0.001)
+	assert_float(glass_box.end.y).is_equal_approx(InteriorKit.STUB_HEIGHT, 0.001)
+	var glass_mat := (parts[1][0] as Mesh).surface_get_material(0) as StandardMaterial3D
+	assert_object(glass_mat).is_not_null()
+	assert_bool(glass_mat.resource_path.ends_with("tp_glass.tres")).is_true()
+	var arrays := frame_mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var indices: PackedInt32Array = (
+		arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	)
+	var tri_count := verts.size() if indices.is_empty() else indices.size()
+	var dark_uv := Vector2.ZERO
+	var frame_uv := Vector2.ZERO
+	var found_dark := false
+	var found_frame := false
+	for t in range(0, tri_count - 2, 3):
+		var i0 := t if indices.is_empty() else indices[t]
+		var i1 := t + 1 if indices.is_empty() else indices[t + 1]
+		var i2 := t + 2 if indices.is_empty() else indices[t + 2]
+		var c := (verts[i0] + verts[i1] + verts[i2]) / 3.0
+		if absf(c.x) < 0.35 and c.y <= InteriorKit.DOOR_THRESHOLD_TOP + 0.001:
+			dark_uv = uvs[i0]
+			found_dark = true
+		elif absf(c.x) > 0.36 and absf(c.x) < 0.395 and c.y > 0.05:
+			frame_uv = uvs[i0]
+			found_frame = true
+	assert_bool(found_dark).is_true()
+	assert_bool(found_frame).is_true()
+	assert_bool(dark_uv.is_zero_approx()).is_false()
+	assert_bool(frame_uv.is_zero_approx()).is_false()
+	assert_bool(dark_uv.is_equal_approx(frame_uv)).is_false()
+	var door_body: Mesh = null
+	for part in InteriorKit.meshes("wall_door"):
+		if (part[1] as Transform3D).origin.is_zero_approx():
+			door_body = part[0] as Mesh
+			break
+	assert_object(door_body).is_not_null()
+	var door_uvs: PackedVector2Array = door_body.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+	(
+		assert_bool(
+			Array(door_uvs).any(func(u: Vector2) -> bool: return u.is_equal_approx(dark_uv))
+		)
+		. is_true()
+	)
+	(
+		assert_bool(
+			Array(door_uvs).any(func(u: Vector2) -> bool: return u.is_equal_approx(frame_uv))
+		)
+		. is_true()
+	)
+
+
+func test_cut_entrance_and_exit_doors_keep_a_low_doorway_frame_visible() -> void:
+	var grid := BuildGrid.new(Vector2i(8, 8))
+	for y in range(2, 5):
+		for x in range(2, 5):
+			grid.apply(BuildEdit.paint_floor(Vector2i(x, y), BuildGrid.FLOOR_TILE, 1))
+	grid.apply(BuildEdit.place_wall(Vector2i(4, 4), BuildGrid.Side.SOUTH))
+	var entrance_id := (
+		grid.apply(BuildEdit.place_object(&"entrance_door", Vector2i(3, 4), 2)).object_id
+	)
+	var exit_id := grid.apply(BuildEdit.place_object(&"exit_door", Vector2i(2, 4), 2)).object_id
+	var view := auto_free(BuildView.new()) as BuildView
+	add_child(view)
+	view.refresh(grid)
+	var entrance_node := view.object_node(entrance_id)
+	var exit_node := view.object_node(exit_id)
+	view.update_cutaway(_toward_eye(0.0))
+	assert_bool(entrance_node.visible).is_false()
+	assert_bool(exit_node.visible).is_false()
+	assert_int(view.piece_counts().get(InteriorKit.DOOR_KERB, 0)).is_equal(2)
+	assert_int(_jamb_count(view)).is_equal(4)
+	assert_array(view.cut_edges()).contains([Vector3i(3, 5, NORTH)])
+	view.update_cutaway(_toward_eye(180.0))
+	assert_bool(entrance_node.visible).is_true()
+	assert_bool(exit_node.visible).is_true()
+	assert_int(view.piece_counts().get(InteriorKit.DOOR_KERB, 0)).is_equal(0)
+	assert_int(_jamb_count(view)).is_equal(0)

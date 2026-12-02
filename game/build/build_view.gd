@@ -20,6 +20,7 @@ const WALL_PIECES := [
 	"wall_glass",
 	InteriorKit.GLASS_KERB,
 	"wall_door",
+	InteriorKit.DOOR_KERB,
 	"wall_belt_hatch",
 	"wall_post",
 ]
@@ -513,6 +514,8 @@ func _draw_walls() -> void:
 		var frame := wall_transform(_grid, Vector2i(edge.x, edge.y), edge.z)
 		for part in InteriorKit.wall_parts(_wall_kinds[edge], cut):
 			_place(placed, part[0], frame * part[1])
+		if cut and _wall_kinds[edge] == InteriorKit.WallKind.DOOR:
+			_place(placed, InteriorKit.DOOR_KERB, frame)
 	var posts := WallCutaway.posts(_wall_edges, full)
 	for vertex in posts:
 		var at := _grid.origin + Vector3(vertex.x, 0.0, vertex.y)
@@ -547,6 +550,10 @@ func _draw_door_objects(placed: Dictionary) -> void:
 		var frame := wall_transform(_grid, anchor, side)
 		for part in InteriorKit.wall_parts(InteriorKit.WallKind.DOOR, true):
 			_place(placed, part[0], frame * part[1])
+		var door_frame := Transform3D(
+			Basis(Vector3.UP, -float(record["facing"]) * PI / 2.0), frame.origin
+		)
+		_place(placed, InteriorKit.DOOR_KERB, door_frame)
 
 
 ## An edge in WallCutaway.wall_edges form: north or west of a cell, or south
@@ -691,7 +698,7 @@ func _batch(piece: String) -> Array:
 		instance.multimesh = multimesh
 		if disable_shadows:
 			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if piece == "wall_glass" and part[0] is Mesh:
+		if (piece == "wall_glass" or piece == InteriorKit.DOOR_KERB) and part[0] is Mesh:
 			var mesh := part[0] as Mesh
 			if mesh.get_surface_count() > 0:
 				var mat := mesh.surface_get_material(0)

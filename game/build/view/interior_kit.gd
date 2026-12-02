@@ -33,6 +33,9 @@ const POST_HEIGHT := 2.54
 const GLASS_KERB_TOP := STUB_HEIGHT
 ## Piece made at run time from wall_glass: its kerb only.
 const GLASS_KERB := "wall_glass_kerb"
+## Piece made at run time from wall_door: its threshold, frame posts and cut leaves.
+const DOOR_KERB := "wall_door_kerb"
+const DOOR_THRESHOLD_TOP := 0.025
 ## A cut door keeps two short jambs, each a plain wall stub this wide, centred
 ## this far either side of the door axis (the 0.8 m opening stays clear).
 const JAMB_WIDTH := 0.1
@@ -255,6 +258,8 @@ static func meshes(piece: String) -> Array:
 	if piece == GLASS_KERB:
 		for part in meshes(WALL_PIECES[WallKind.GLASS]):
 			parts.append([kerb_mesh(part[0], GLASS_KERB_TOP), part[1]])
+	elif piece == DOOR_KERB:
+		parts = _door_kerb_meshes()
 	else:
 		var root := instantiate(piece)
 		for mi in root.find_children("*", "MeshInstance3D", true, false):
@@ -321,3 +326,121 @@ static func kerb_mesh(mesh: Mesh, top: float) -> ArrayMesh:
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _compact(arrays, kept))
 		out.surface_set_material(out.get_surface_count() - 1, mesh.surface_get_material(i))
 	return out
+
+
+## Low-profile doorway frame from wall_door's materials and swatches: threshold
+## sill, cut frame posts and cut open-parked sliding glass leaves.
+static func _door_kerb_meshes() -> Array:
+	var src := meshes(WALL_PIECES[WallKind.DOOR])
+	var body: Mesh = null
+	for part in src:
+		if (part[1] as Transform3D).origin.is_zero_approx():
+			body = part[0] as Mesh
+			break
+	if body == null:
+		push_warning("InteriorKit: wall_door has no centred body mesh for DOOR_KERB")
+		return []
+	var atlas_mat := body.surface_get_material(0)
+	var arrays := body.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var indices: PackedInt32Array = (
+		arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	)
+	var tri_count := verts.size() if indices.is_empty() else indices.size()
+	var dark_uv := Vector2.ZERO
+	var frame_uv := Vector2.ZERO
+	var has_dark := false
+	var has_frame := false
+	for t in range(0, tri_count - 2, 3):
+		var i0 := t if indices.is_empty() else indices[t]
+		var i1 := t + 1 if indices.is_empty() else indices[t + 1]
+		var i2 := t + 2 if indices.is_empty() else indices[t + 2]
+		if not (uvs[i0].is_equal_approx(uvs[i1]) and uvs[i0].is_equal_approx(uvs[i2])):
+			continue
+		var c := (verts[i0] + verts[i1] + verts[i2]) / 3.0
+		if not has_dark and absf(c.x) < 0.35 and c.y < 0.02:
+			dark_uv = uvs[i0]
+			has_dark = true
+		elif not has_frame and absf(c.x) > 0.405 and absf(c.x) < 0.435 and c.y > 0.2:
+			frame_uv = uvs[i0]
+			has_frame = true
+		if has_dark and has_frame:
+			break
+	if not has_dark or not has_frame:
+		push_warning(
+			(
+				"InteriorKit: wall_door missing UV swatches for DOOR_KERB (dark=%s, frame=%s)"
+				% [has_dark, has_frame]
+			)
+		)
+	var glass_mat: Material = null
+	var glass_uv := Vector2.ZERO
+	for part in src:
+		var leaf := part[0] as Mesh
+		for s in leaf.get_surface_count():
+			var mat := leaf.surface_get_material(s)
+			if mat != atlas_mat:
+				glass_mat = mat
+				var g_uvs: PackedVector2Array = leaf.surface_get_arrays(s)[Mesh.ARRAY_TEX_UV]
+				if not g_uvs.is_empty():
+					glass_uv = g_uvs[0]
+				break
+		if glass_mat != null:
+			break
+	var frame_st := SurfaceTool.new()
+	frame_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_uv_box(
+		frame_st, Vector3(-0.36, 0.0, -0.075), Vector3(0.36, DOOR_THRESHOLD_TOP, 0.075), dark_uv
+	)
+	_add_uv_box(
+		frame_st, Vector3(-0.40, 0.0, -0.075), Vector3(-0.355, STUB_HEIGHT, 0.075), frame_uv
+	)
+	_add_uv_box(frame_st, Vector3(0.355, 0.0, -0.075), Vector3(0.40, STUB_HEIGHT, 0.075), frame_uv)
+	for sign_x: float in [-1.0, 1.0]:
+		var cx := sign_x * 0.61
+		_add_uv_box(
+			frame_st,
+			Vector3(cx - 0.21, 0.02, 0.108),
+			Vector3(cx - 0.17, STUB_HEIGHT, 0.132),
+			frame_uv
+		)
+		_add_uv_box(
+			frame_st,
+			Vector3(cx + 0.17, 0.02, 0.108),
+			Vector3(cx + 0.21, STUB_HEIGHT, 0.132),
+			frame_uv
+		)
+		_add_uv_box(
+			frame_st, Vector3(cx - 0.17, 0.02, 0.108), Vector3(cx + 0.17, 0.10, 0.132), frame_uv
+		)
+	var frame_mesh := frame_st.commit()
+	frame_mesh.surface_set_material(0, atlas_mat)
+	var glass_st := SurfaceTool.new()
+	glass_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sign_x: float in [-1.0, 1.0]:
+		var cx := sign_x * 0.61
+		_add_uv_box(
+			glass_st,
+			Vector3(cx - 0.17, 0.10, 0.112),
+			Vector3(cx + 0.17, STUB_HEIGHT, 0.128),
+			glass_uv
+		)
+	var glass_mesh := glass_st.commit()
+	if glass_mat != null:
+		glass_mesh.surface_set_material(0, glass_mat)
+	return [[frame_mesh, Transform3D.IDENTITY], [glass_mesh, Transform3D.IDENTITY]]
+
+
+static func _add_uv_box(st: SurfaceTool, lo: Vector3, hi: Vector3, uv: Vector2) -> void:
+	var box := BoxMesh.new()
+	box.size = hi - lo
+	var arrays := box.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var center := (lo + hi) * 0.5
+	for k in idx:
+		st.set_normal(normals[k])
+		st.set_uv(uv)
+		st.add_vertex(verts[k] + center)

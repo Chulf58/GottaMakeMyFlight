@@ -24,6 +24,9 @@ extends RefCounted
 ## old one stops at least a step short of it, so the old one can never come
 ## back that far ahead and the claim does not flip back.
 const PASS_TICKS := 20
+const DIAGONAL_STEPS: Array[Vector2i] = [
+	Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)
+]
 
 
 static func promote(queue: Dictionary, cells: Array) -> Array[int]:
@@ -294,6 +297,10 @@ static func arrive(
 			to = tail(free, admitted)
 		if claims.has(station):
 			_pass_claim(grid, claims, station, by_id, mine, line, to, paths)
+		var taken := {}
+		for cell: Vector2i in inside.get(station, []):
+			taken[cell] = true
+		var others: Array[Passenger] = []
 		for w: Passenger in mine:
 			if claims.get(station, 0) == w.id:
 				var onto: int = index.get(w.path[w.path_index + 1], -1) if w.is_moving() else -1
@@ -302,8 +309,12 @@ static func arrive(
 					# first. One passing over a member's cell walks on.
 					turn_back(w)
 				_head_for_tail(grid, w, line, to, stranded, paths)
+				if not w.is_moving() and not _short_of(index, w.at, to, free):
+					taken[w.at] = true
 			else:
-				_stop_short(grid, w, line, index, to, free, paths)
+				others.append(w)
+		if not others.is_empty():
+			_place_waiting(grid, others, line, index, to, free, taken, paths)
 	_pass_centres(queues, walkers, {}, by_id)
 	return joined
 
@@ -490,40 +501,186 @@ static func _head_for_tail(
 
 
 ## A walker with a reservation but no claim follows on toward the tail and
-## stops a step short of it: of the tail cell and of every cell a member holds.
-## One stepping onto such a cell turns back on its step (turn_back()); one
-## whose next step would is cut where its step ends; one standing on one steps
-## off it (step_off()); one standing elsewhere further off sets off toward the
-## tail again.
-static func _stop_short(
+## stops a step short of it without stacking on another waiting walker:
+## settled holders keep their cell, moving walkers stop or divert to the
+## nearest free cell around line[`to`], and anyone standing on a held cell
+## steps off.
+static func _place_waiting(
 	grid: BuildGrid,
-	w: Passenger,
+	others: Array[Passenger],
 	line: Array,
 	index: Dictionary,
 	to: int,
 	free: int,
+	taken: Dictionary,
 	paths: Dictionary
 ) -> void:
 	var limit := mini(to, line.size() - 1)
-	if w.is_moving():
-		var after := w.path_index + 2
-		if int(index.get(w.path[w.path_index + 1], -1)) in range(0, free):
-			# Stepping onto a cell a member holds: it turns back on its step.
-			turn_back(w)
-		elif after < w.path.size() and _short_of(index, w.path[after], to, free):
+	var tail_cell: Vector2i = line[limit]
+	var held_spots := _hold_spots(grid, index, to, free, tail_cell, taken, others.size())
+	var spots: Array[Vector2i] = held_spots[0]
+	var rings: Dictionary = held_spots[1]
+	var done := {}
+	for w: Passenger in others:
+		if not w.is_moving() and not _short_of(index, w.at, to, free) and not taken.has(w.at):
+			var near := maxi(absi(w.at.x - tail_cell.x), absi(w.at.y - tail_cell.y)) <= 1
+			if near or rings.has(w.at):
+				taken[w.at] = true
+				done[w.id] = true
+	for w: Passenger in others:
+		if not done.has(w.id) and w.is_moving():
+			_keep_moving_short(w, index, to, free, tail_cell, taken, done)
+	var shut := _shut_cells(line, to, free)
+	for w: Passenger in others:
+		if done.has(w.id):
+			continue
+		if not w.is_moving() and _short_of(index, w.at, to, free):
+			step_off(grid, w, line, taken)
+			if w.is_moving():
+				taken[w.path_end()] = true
+			continue
+		if (
+			not w.is_moving()
+			and not taken.has(w.at)
+			and not rings.has(w.at)
+			and maxi(absi(w.at.x - tail_cell.x), absi(w.at.y - tail_cell.y)) > 1
+		):
+			# Approach along a line-ended path so PassengerStations.fit_line()
+			# does not chop it mid-walk; divert by 1-step hops once near.
+			var path := _route(grid, line, w.at, limit, paths)
+			if path.size() >= 3 and not _short_of(index, path[1], to, free):
+				w.set_path(path.duplicate())
+				continue
+		_assign_hold_spot(grid, w, index, to, free, spots, rings, taken, shut)
+
+
+static func _keep_moving_short(
+	w: Passenger,
+	index: Dictionary,
+	to: int,
+	free: int,
+	_tail_cell: Vector2i,
+	taken: Dictionary,
+	done: Dictionary
+) -> void:
+	var next_cell := w.path[w.path_index + 1]
+	if int(index.get(next_cell, -1)) in range(0, free):
+		turn_back(w)
+		if not w.is_moving() and not _short_of(index, w.at, to, free) and not taken.has(w.at):
+			taken[w.at] = true
+		done[w.id] = true
+		return
+	var after := w.path_index + 2
+	if after < w.path.size() and _short_of(index, w.path[after], to, free):
+		_stop_after_step(w)
+		if not taken.has(next_cell):
+			taken[next_cell] = true
+		done[w.id] = true
+		return
+	if after == w.path.size():
+		if not _short_of(index, next_cell, to, free) and not taken.has(next_cell):
+			taken[next_cell] = true
+		done[w.id] = true
+		return
+	done[w.id] = true
+
+
+static func _hold_spots(
+	grid: BuildGrid,
+	index: Dictionary,
+	to: int,
+	free: int,
+	tail_cell: Vector2i,
+	taken: Dictionary,
+	need: int
+) -> Array:
+	var spots: Array[Vector2i] = []
+	var rings := {}
+	var visited := {tail_cell: true}
+	var frontier: Array[Vector2i] = [tail_cell]
+	var ring := 0
+	var max_cells := maxi(need * 8, 48)
+	while not frontier.is_empty() and spots.size() < need and visited.size() < max_cells:
+		ring += 1
+		var next_ring: Array[Vector2i] = []
+		for cur in frontier:
+			for step: Vector2i in BuildGrid.SIDE_STEP + DIAGONAL_STEPS:
+				var near := cur + step
+				if visited.has(near) or not grid.can_passenger_route(cur, near):
+					continue
+				visited[near] = true
+				if _short_of(index, near, to, free):
+					continue
+				next_ring.append(near)
+				if not taken.has(near):
+					spots.append(near)
+					rings[near] = ring
+		frontier = next_ring
+	return [spots, rings]
+
+
+static func _shut_cells(line: Array, to: int, free: int) -> Array[Vector2i]:
+	var shut: Array[Vector2i] = []
+	var seen := {}
+	for i in mini(free, line.size()):
+		var cell: Vector2i = line[i]
+		if not seen.has(cell):
+			seen[cell] = true
+			shut.append(cell)
+	if to >= 0 and to < line.size():
+		var tail_cell: Vector2i = line[to]
+		if not seen.has(tail_cell):
+			shut.append(tail_cell)
+	return shut
+
+
+static func _assign_hold_spot(
+	grid: BuildGrid,
+	w: Passenger,
+	index: Dictionary,
+	to: int,
+	free: int,
+	spots: Array[Vector2i],
+	rings: Dictionary,
+	taken: Dictionary,
+	shut: Array[Vector2i]
+) -> void:
+	var from := w.path[w.path_index + 1] if w.is_moving() else w.at
+	var best_spot := Vector2i.ZERO
+	var best_ring := 0
+	var best_dist := 0
+	var found := false
+	for spot in spots:
+		if taken.has(spot):
+			continue
+		var ring: int = rings[spot]
+		var dist := (spot - from).length_squared()
+		if not found or ring < best_ring or (ring == best_ring and dist < best_dist):
+			found = true
+			best_spot = spot
+			best_ring = ring
+			best_dist = dist
+	if not found:
+		if w.is_moving():
+			var after := w.path_index + 2
+			if after < w.path.size() and _short_of(index, w.path[after], to, free):
+				_stop_after_step(w)
+		return
+	if from == best_spot:
+		if w.is_moving():
 			_stop_after_step(w)
+		taken[best_spot] = true
 		return
-	if _short_of(index, w.at, to, free):
-		step_off(grid, w, line)
+	var on := grid.find_path_around(from, best_spot, shut)
+	if on.is_empty():
+		on = grid.find_path(from, best_spot)
+	if on.size() < 2 or _short_of(index, on[1], to, free):
 		return
-	var cell: Vector2i = line[limit]
-	if maxi(absi(w.at.x - cell.x), absi(w.at.y - cell.y)) <= 1:
+	if w.is_moving():
 		return
-	# The whole way to the tail cell: the step before it is cut on the way
-	# (above), so its path never ends off the line before that (fit_line()).
-	var path := _route(grid, line, w.at, limit, paths)
-	if path.size() >= 3 and not _short_of(index, path[1], to, free):
-		w.set_path(path.duplicate())
+	var hop: Array[Vector2i] = [on[0], on[1]]
+	w.set_path(hop)
+	taken[best_spot] = true
 
 
 ## Whether `cell` is the tail cell or one a member holds (index below `free`).
@@ -590,19 +747,26 @@ static func _pass_centres(
 ## Sends standing walker `w` off its cell of `line`: back to the cell it came
 ## from when that is off the line, else to the first neighbour off the line it
 ## may step to, straight ones first. It stays when there is none.
-static func step_off(grid: BuildGrid, w: Passenger, line: Array) -> void:
+static func step_off(grid: BuildGrid, w: Passenger, line: Array, taken := {}) -> void:
 	var cells: Array[Vector2i] = []
 	if w.path_index >= 1:
 		cells.append(w.path[w.path_index - 1])
-	for step: Vector2i in BuildGrid.SIDE_STEP:
+	for step: Vector2i in BuildGrid.SIDE_STEP + DIAGONAL_STEPS:
 		cells.append(w.at + step)
-	for step: Vector2i in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
-		cells.append(w.at + step)
+	var fallback := Vector2i(-1, -1)
+	var has_fallback := false
 	for cell in cells:
 		if not line.has(cell) and grid.can_passenger_route(w.at, cell):
-			var off: Array[Vector2i] = [w.at, cell]
-			w.set_path(off)
-			return
+			if not taken.has(cell):
+				var off: Array[Vector2i] = [w.at, cell]
+				w.set_path(off)
+				return
+			if not has_fallback:
+				fallback = cell
+				has_fallback = true
+	if has_fallback:
+		var off: Array[Vector2i] = [w.at, fallback]
+		w.set_path(off)
 
 
 ## Gives walker `w` the new `path`, which starts with the cells it walked, and
