@@ -2,14 +2,18 @@ class_name StaffPanelRoster
 extends VBoxContainer
 ## Direction A fixed-size StaffPanel interior: shared header (total staff,
 ## daily payroll, close), 6-role overview strip with uniform stripes and
-## compact +/- actions, and a fixed-height 2-column tabbed member roster.
+## compact +/- actions, and a fixed-height 3-column (2-column narrow) tabbed
+## member roster.
 
 const CARD_W := 820.0
 const CARD_H := 360.0
-const STRIPE_H := 5.0
+const STRIPE_H := 4.0
 const STRIP_SEPARATION := 4
-const ROSTER_H_SEP := 8
-const ROSTER_V_SEP := 8
+const ROSTER_COLUMNS_WIDE := 3
+const ROSTER_COLUMNS_NARROW := 2
+const WIDE_COLUMNS_MIN_W := 680.0
+const ROSTER_H_SEP := 6
+const ROSTER_V_SEP := 5
 const ACTIVE_BORDER_COLOR := Color(1.0, 0.8, 0.3, 1.0)
 const INACTIVE_BORDER_COLOR := Color(0.1, 0.13, 0.26, 0.35)
 const ACTIVE_BG_COLOR := Color(1.0, 0.985, 0.92, 1.0)
@@ -42,6 +46,7 @@ var _wages: Dictionary = {}
 var _hire: Dictionary = {}
 var _fire: Dictionary = {}
 var _roster_grids: Dictionary = {}
+var _roster_columns := ROSTER_COLUMNS_WIDE
 var _retired_nodes: Array[Node] = []
 
 
@@ -50,7 +55,7 @@ func _init(owner_panel: StaffPanel) -> void:
 	name = "StaffCardRoot"
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 5)
+	add_theme_constant_override("separation", 4)
 	_build_header()
 	_build_strip()
 	_build_roster()
@@ -97,6 +102,24 @@ func role_coverage_text(role: StaffMember.Role) -> String:
 
 func roster_grid(role: StaffMember.Role) -> GridContainer:
 	return _roster_grids.get(role) as GridContainer
+
+
+func roster_columns() -> int:
+	return _roster_columns
+
+
+func update_columns(card_w: float) -> void:
+	var wanted := ROSTER_COLUMNS_WIDE if card_w >= WIDE_COLUMNS_MIN_W else ROSTER_COLUMNS_NARROW
+	if wanted == _roster_columns:
+		return
+	_roster_columns = wanted
+	for role in StaffPanel.ROLES:
+		var grid := _roster_grids.get(role) as GridContainer
+		if grid != null:
+			grid.columns = _roster_columns
+	if _panel != null and _panel.staff != null:
+		for role in StaffPanel.ROLES:
+			_rebuild_role_roster(role)
 
 
 func find_member_button(node_name: String) -> Button:
@@ -244,7 +267,7 @@ func _build_strip() -> void:
 		_strip.add_child(card)
 
 		var vbox := VBoxContainer.new()
-		vbox.add_theme_constant_override("separation", 2)
+		vbox.add_theme_constant_override("separation", 1)
 		vbox.mouse_filter = Control.MOUSE_FILTER_PASS
 		card.add_child(vbox)
 
@@ -307,6 +330,10 @@ func _build_strip() -> void:
 			tr("-"),
 			&"HudButtonCoral",
 			tr("Fire one {role}").format({"role": _tab_role_name(role)}),
+			HudLayout.CAPTION,
+			22.0,
+			6.0,
+			1.0,
 		)
 		fire_btn.pressed.connect(func() -> void: _panel.fire_role(role))
 		_fire[role] = fire_btn
@@ -317,6 +344,10 @@ func _build_strip() -> void:
 			tr("+"),
 			&"HudButtonTeal",
 			tip,
+			HudLayout.CAPTION,
+			22.0,
+			6.0,
+			1.0,
 		)
 		hire_btn.pressed.connect(func() -> void: _panel.hire_role(role))
 		_hire[role] = hire_btn
@@ -357,7 +388,7 @@ func _build_roster() -> void:
 	for role in StaffPanel.ROLES:
 		var grid := GridContainer.new()
 		grid.name = "%sRosterGrid" % StaffPanel.ROLE_KEYS[role]
-		grid.columns = 2
+		grid.columns = _roster_columns
 		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_theme_constant_override("h_separation", ROSTER_H_SEP)
 		grid.add_theme_constant_override("v_separation", ROSTER_V_SEP)
@@ -387,9 +418,9 @@ func _apply_tab_styles(selected_role: StaffMember.Role) -> void:
 func _role_card_style(active: bool) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
 	box.content_margin_left = 4.0
-	box.content_margin_top = 5.0
+	box.content_margin_top = 4.0
 	box.content_margin_right = 4.0
-	box.content_margin_bottom = 5.0
+	box.content_margin_bottom = 4.0
 	box.bg_color = ACTIVE_BG_COLOR if active else INACTIVE_BG_COLOR
 	var bw := 3 if active else 2
 	box.border_width_left = bw
@@ -406,20 +437,20 @@ func _role_card_style(active: bool) -> StyleBoxFlat:
 
 func _member_card_style() -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
-	box.content_margin_left = 8.0
-	box.content_margin_top = 6.0
-	box.content_margin_right = 8.0
-	box.content_margin_bottom = 6.0
+	box.content_margin_left = 6.0
+	box.content_margin_top = 4.0
+	box.content_margin_right = 6.0
+	box.content_margin_bottom = 4.0
 	box.bg_color = Color(0.99, 0.97, 0.92, 1.0)
 	box.border_width_left = 2
 	box.border_width_top = 2
 	box.border_width_right = 2
 	box.border_width_bottom = 2
 	box.border_color = Color(0.1, 0.13, 0.26, 0.35)
-	box.corner_radius_top_left = 10
-	box.corner_radius_top_right = 10
-	box.corner_radius_bottom_right = 10
-	box.corner_radius_bottom_left = 10
+	box.corner_radius_top_left = 8
+	box.corner_radius_top_right = 8
+	box.corner_radius_bottom_right = 8
+	box.corner_radius_bottom_left = 8
 	return box
 
 
@@ -447,6 +478,10 @@ func _compact_button(
 	label_text: String,
 	variation: StringName,
 	tip := "",
+	font_size := HudLayout.CAPTION,
+	min_h := 24.0,
+	pad_x := 6.0,
+	pad_y := 2.0,
 ) -> Button:
 	var btn := Button.new()
 	btn.name = node_name
@@ -454,33 +489,34 @@ func _compact_button(
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.theme_type_variation = variation
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.add_theme_font_size_override("font_size", HudLayout.CAPTION)
-	btn.custom_minimum_size = Vector2(0.0, 24.0)
+	btn.add_theme_font_size_override("font_size", font_size)
+	btn.custom_minimum_size = Vector2(0.0, min_h)
 	if tip != "":
 		btn.tooltip_text = tip
-	if BuildMenu.HUD_THEME != null:
-		for state_name in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
-			var base := BuildMenu.HUD_THEME.get_stylebox(state_name, variation) as StyleBoxFlat
-			if base != null:
-				var sb := base.duplicate() as StyleBoxFlat
-				sb.content_margin_top = 2.0
-				sb.content_margin_bottom = 2.0
-				sb.content_margin_left = 6.0
-				sb.content_margin_right = 6.0
-				btn.add_theme_stylebox_override(state_name, sb)
+	_apply_button_padding(btn, variation, pad_x, pad_y)
 	parent.add_child(btn)
 	return btn
 
 
+func _apply_button_padding(btn: Button, variation: StringName, pad_x: float, pad_y: float) -> void:
+	if BuildMenu.HUD_THEME == null:
+		return
+	for state_name in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
+		var base := BuildMenu.HUD_THEME.get_stylebox(state_name, variation) as StyleBoxFlat
+		if base != null:
+			var sb := base.duplicate() as StyleBoxFlat
+			sb.content_margin_top = pad_y
+			sb.content_margin_bottom = pad_y
+			sb.content_margin_left = pad_x
+			sb.content_margin_right = pad_x
+			btn.add_theme_stylebox_override(state_name, sb)
+
+
 func _coverage_text(role: StaffMember.Role) -> String:
 	var hired := _panel.staff.count(role)
-	if role == StaffMember.Role.CLEANER:
-		return tr("{hired}/{duty} cleaning").format(
-			{"hired": hired, "duty": _panel.staff.on_duty_count(role)}
-		)
-	if role == StaffMember.Role.RAMP:
-		return tr("{hired}/{jobs} jobs").format(
-			{"hired": hired, "jobs": _panel.staff.on_duty_count(role)}
+	if role == StaffMember.Role.CLEANER or role == StaffMember.Role.RAMP:
+		return tr("{hired} · {active} active").format(
+			{"hired": hired, "active": _panel.staff.on_duty_count(role)}
 		)
 	var stations := _station_count(role)
 	return tr("{hired}/{stations} stations").format({"hired": hired, "stations": stations})
@@ -535,9 +571,9 @@ func _rebuild_role_roster(role: StaffMember.Role) -> void:
 	var pax_sim := _panel.staff.sim
 	for m in members:
 		grid.add_child(_build_member_card(m, role, pax_sim, active_wallet, show_energy))
-	if members.size() == 1:
+	for i in range(maxi(0, grid.columns - members.size())):
 		var spacer := Control.new()
-		spacer.name = "RosterSpacer"
+		spacer.name = "RosterSpacer" if i == 0 else "RosterSpacer%d" % i
 		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		grid.add_child(spacer)
@@ -558,11 +594,11 @@ func _build_member_card(
 
 	var entry := VBoxContainer.new()
 	entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	entry.add_theme_constant_override("separation", 3)
+	entry.add_theme_constant_override("separation", 2)
 	card.add_child(entry)
 
 	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 4)
+	top.add_theme_constant_override("separation", 3)
 	entry.add_child(top)
 
 	var name_btn := Button.new()
@@ -574,8 +610,10 @@ func _build_member_card(
 	name_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_btn.clip_text = true
 	name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_btn.custom_minimum_size = Vector2(0.0, 22.0)
 	name_btn.add_theme_font_size_override("font_size", HudLayout.CAPTION)
 	name_btn.tooltip_text = tr("Inspect {name}").format({"name": name_btn.text})
+	_apply_button_padding(name_btn, &"HudButtonCompact", 6.0, 1.0)
 	name_btn.pressed.connect(func() -> void: _panel.select_member(member_id))
 	top.add_child(name_btn)
 
@@ -585,6 +623,10 @@ func _build_member_card(
 		tr("Locate"),
 		&"HudButtonTeal",
 		tr("Center camera on {name}").format({"name": name_btn.text}),
+		HudLayout.FIT_STEP,
+		20.0,
+		5.0,
+		1.0,
 	)
 	locate_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
 	locate_btn.pressed.connect(func() -> void: _panel.locate_member(member_id))
@@ -595,6 +637,10 @@ func _build_member_card(
 		tr("Fire", "staff button"),
 		&"HudButtonCoral",
 		tr("Fire {name}").format({"name": name_btn.text}),
+		HudLayout.FIT_STEP,
+		20.0,
+		5.0,
+		1.0,
 	)
 	fire_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
 	fire_btn.disabled = m.leaving or m.state == StaffMember.State.WALKING_OUT
@@ -616,26 +662,24 @@ func _build_member_card(
 		if m.leaving
 		else (&"HudAttentionText" if m.is_on_break() or m.is_tired() else &"HudSmall")
 	)
-	act_lbl.add_theme_font_size_override("font_size", HudLayout.CAPTION)
+	act_lbl.add_theme_font_size_override("font_size", HudLayout.FIT_STEP)
 	act_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	act_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var act := StaffNames.activity_text(pax_sim, m)
 	act_lbl.text = tr("Leaving · {activity}").format({"activity": act}) if m.leaving else act
 	entry.add_child(act_lbl)
 
+	var bottom_row := HBoxContainer.new()
+	bottom_row.add_theme_constant_override("separation", 4)
 	if show_energy:
-		var energy_row := HBoxContainer.new()
-		energy_row.name = "EnergyRow%d" % member_id
-		energy_row.add_theme_constant_override("separation", 6)
-		entry.add_child(energy_row)
-
+		bottom_row.name = "EnergyRow%d" % member_id
 		var lbl := Label.new()
 		lbl.name = "EnergyLabel%d" % member_id
 		lbl.text = _panel.member_energy_text(member_id)
 		lbl.theme_type_variation = &"HudSmall"
 		lbl.add_theme_font_size_override("font_size", HudLayout.FIT_STEP)
 		lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-		energy_row.add_child(lbl)
+		bottom_row.add_child(lbl)
 
 		var bar := ProgressBar.new()
 		bar.name = "EnergyBar%d" % member_id
@@ -645,7 +689,7 @@ func _build_member_card(
 		bar.value = m.energy
 		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		bar.custom_minimum_size = Vector2(0.0, StaffPanel.ENERGY_BAR_HEIGHT)
+		bar.custom_minimum_size = Vector2(20.0, StaffPanel.ENERGY_BAR_HEIGHT)
 		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var fill := StyleBoxFlat.new()
 		fill.bg_color = (
@@ -654,28 +698,32 @@ func _build_member_card(
 			else (StaffPanel.ENERGY_TIRED_COLOR if m.is_tired() else StaffPanel.ENERGY_RESTED_COLOR)
 		)
 		bar.add_theme_stylebox_override(&"fill", fill)
-		energy_row.add_child(bar)
+		bottom_row.add_child(bar)
 
 	if StaffSim.is_role_trainable(role):
-		var train_row := HBoxContainer.new()
-		train_row.add_theme_constant_override("separation", 4)
 		var lv_lbl := Label.new()
 		lv_lbl.name = "Level%d" % member_id
 		lv_lbl.text = _panel.member_level_text(member_id)
 		lv_lbl.theme_type_variation = &"HudSmall"
-		lv_lbl.add_theme_font_size_override("font_size", HudLayout.CAPTION)
+		lv_lbl.add_theme_font_size_override("font_size", HudLayout.FIT_STEP)
 		lv_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-		lv_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		train_row.add_child(lv_lbl)
+		lv_lbl.size_flags_horizontal = (
+			Control.SIZE_SHRINK_BEGIN if show_energy else Control.SIZE_EXPAND_FILL
+		)
+		bottom_row.add_child(lv_lbl)
 		if m.level < StaffMember.LEVEL_MAX:
 			var cost := PriceTable.staff_train_cost(m.level)
 			var cannot_train := m.leaving or m.state == StaffMember.State.LEAVING_SHIFT
 			var btn := _compact_button(
-				train_row,
+				bottom_row,
 				"Train%d" % member_id,
 				tr("Train ${cost}").format({"cost": cost}),
 				&"HudButtonCompact",
 				tr("Upgrade work speed to +{pct}%").format({"pct": m.level * 15}),
+				HudLayout.FIT_STEP,
+				20.0,
+				5.0,
+				1.0,
 			)
 			btn.size_flags_horizontal = Control.SIZE_SHRINK_END
 			btn.disabled = (
@@ -687,19 +735,22 @@ func _build_member_card(
 			max_lbl.name = "Max%d" % member_id
 			max_lbl.text = tr("Max")
 			max_lbl.theme_type_variation = &"HudSmall"
-			max_lbl.add_theme_font_size_override("font_size", HudLayout.CAPTION)
+			max_lbl.add_theme_font_size_override("font_size", HudLayout.FIT_STEP)
 			max_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-			train_row.add_child(max_lbl)
-		entry.add_child(train_row)
+			bottom_row.add_child(max_lbl)
 	else:
 		var fixed_lbl := Label.new()
 		fixed_lbl.name = "FixedSpeed%d" % member_id
 		fixed_lbl.text = tr("Fixed speed")
 		fixed_lbl.theme_type_variation = &"HudHint"
-		fixed_lbl.add_theme_font_size_override("font_size", HudLayout.CAPTION)
+		fixed_lbl.add_theme_font_size_override("font_size", HudLayout.FIT_STEP)
+		fixed_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 		fixed_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		entry.add_child(fixed_lbl)
+		if show_energy:
+			fixed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		bottom_row.add_child(fixed_lbl)
 
+	entry.add_child(bottom_row)
 	return card
 
 
