@@ -31,6 +31,8 @@ func after_test() -> void:
 
 func _terms(id: String, minute: int, destination: String, airline: String) -> Dictionary:
 	var terms := TestFlightContracts.terms(id, minute)
+	terms["plane_size"] = PlaneClasses.SMALL
+	terms["booked_passengers"] = 8
 	terms["destination"] = destination
 	terms["airline"] = airline
 	return terms
@@ -105,7 +107,7 @@ func test_more_flights_than_the_cap_collapse_into_a_count() -> void:
 	_sim.gate_source = func() -> Array[String]: return ["C", "D"] as Array[String]
 	var total := DeparturesBoard.MAX_ROWS_PER_DAY + 1
 	for i in total:
-		var minute := 8 * 60 + 30 + i * 100
+		var minute := 8 * 60 + 30 + i * 120
 		assert_bool(_sim.accept_contract(_terms("F%d" % i, minute, "Oslo", "Gotta Air"))).is_true()
 	var lines := DeparturesBoard.lines_for(_sim, _clock.tick)
 	var rows := lines.slice(1)

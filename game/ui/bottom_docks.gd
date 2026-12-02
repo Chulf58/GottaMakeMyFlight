@@ -132,7 +132,7 @@ static func right_floor_bottom(
 	)
 
 
-static func _band_floor_bottom(
+static func _centre_clearance_bottom(
 	tree: SceneTree,
 	layer: Vector2,
 	band_start: float,
@@ -140,9 +140,9 @@ static func _band_floor_bottom(
 	bar_width: float,
 	tray_open: bool,
 	stack_top: float,
-	ignore: Control = null
+	base_bottom: float
 ) -> float:
-	var bottom_y := float(HudLayout.MARGIN)
+	var bottom_y := base_bottom
 	if bar_width > 0.0 and _centred_intrudes_band(layer.x, bar_width, band_start, band_end):
 		bottom_y = maxf(bottom_y, float(BuildMenu.MARGIN + BuildMenu.BAR_H + HudLayout.GAP))
 	if tray_open and _centred_intrudes_band(layer.x, float(HudLayout.TRAY_W), band_start, band_end):
@@ -159,6 +159,22 @@ static func _band_floor_bottom(
 		var stack_rect := stack_card.get_global_rect()
 		if stack_rect.has_area() and _rect_intrudes(stack_rect, band_start, band_end):
 			bottom_y = maxf(bottom_y, layer.y - stack_rect.position.y + float(HudLayout.GAP))
+	return bottom_y
+
+
+static func _band_floor_bottom(
+	tree: SceneTree,
+	layer: Vector2,
+	band_start: float,
+	band_end: float,
+	bar_width: float,
+	tray_open: bool,
+	stack_top: float,
+	ignore: Control = null
+) -> float:
+	var bottom_y := _centre_clearance_bottom(
+		tree, layer, band_start, band_end, bar_width, tray_open, stack_top, float(HudLayout.MARGIN)
+	)
 	for node in tree.get_nodes_in_group(RIGHT_FLOOR_GROUP) if tree != null else []:
 		var other := node as Control
 		if other == null or other == ignore or not other.is_visible_in_tree():
@@ -261,6 +277,48 @@ static func menu_clearance(
 		var screen_y := (layer.y - unscaled_top) * menu_scale.y
 		stack_top = maxf(0.0, layer.y - screen_y)
 	return {"bar_w": bar_w, "tray_open": tray_open, "stack_top": stack_top}
+
+
+## Connects `callback` to the BuildMenu signals that affect bottom clearance.
+static func connect_menu_clearance(menu: BuildMenu, callback: Callable) -> void:
+	if menu == null:
+		return
+	if menu.bar() != null and not menu.bar().minimum_size_changed.is_connected(callback):
+		menu.bar().minimum_size_changed.connect(callback)
+	for ctrl in [menu.tray(), menu.status_card()]:
+		if ctrl != null:
+			if not ctrl.visibility_changed.is_connected(callback):
+				ctrl.visibility_changed.connect(callback)
+			if not ctrl.resized.is_connected(callback):
+				ctrl.resized.connect(callback)
+
+
+## Returns Vector2(corner_bottom, panel_bottom) for DebugCorner and DebugPanelDock:
+## DebugCorner sits beside CategoryBar (or lifts a GAP above it when narrow),
+## while DebugPanelDock lifts above the open BuildTray, StatusCard or
+## BOTTOM_STACK_GROUP when `panel_w` overlaps them horizontally.
+static func debug_dock_bottoms(
+	tree: SceneTree, menu: BuildMenu, layer: Vector2, panel_w: float
+) -> Vector2:
+	var clearance := menu_clearance(menu, layer)
+	var beside := beside_bar(layer.x, clearance["bar_w"])
+	var corner_bottom := bottom(beside)
+	var min_panel := float(BuildMenu.MARGIN + BuildMenu.BAR_H + HudLayout.GAP)
+	if not beside:
+		min_panel = corner_bottom + float(HudLayout.BUTTON_H + HudLayout.GAP)
+	var band_end := layer.x - float(HudLayout.MARGIN)
+	var band_start := band_end - panel_w
+	var panel_bottom := _centre_clearance_bottom(
+		tree,
+		layer,
+		band_start,
+		band_end,
+		clearance["bar_w"],
+		clearance["tray_open"],
+		clearance["stack_top"],
+		min_panel
+	)
+	return Vector2(corner_bottom, panel_bottom)
 
 
 ## Minimum screen y occupied by the top-right rail (FlightPanel, QuietNightChip,

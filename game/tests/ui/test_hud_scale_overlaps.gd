@@ -289,6 +289,19 @@ func test_build_mode_keeps_the_ruled_geometry_and_overlaps_nothing_at_any_ui_sca
 		print("ui scale %.2f layout %s build overlaps %s" % [ui_scale, layout, found])
 		assert_array(found).is_empty()
 		_assert_geometry(rects, layout)
+	# Toggling the tray while DebugPanel is open at 1280x720 drops DebugPanel back
+	# above the bar when closed and lifts it clear of Tray again when reopened.
+	var menu := _main.get_node("BuildMenu") as BuildMenu
+	var bar_r := menu.bar().get_global_rect()
+	menu.press_category(menu.open_category())
+	await await_idle_frame()
+	await await_idle_frame()
+	var lowered := _rect(_find("DebugPanel"))
+	assert_float(lowered.end.y).is_equal_approx(bar_r.position.y - float(HudLayout.GAP), 0.5)
+	menu.press_category(0)
+	await await_idle_frame()
+	await await_idle_frame()
+	assert_array(_overlaps(_rects(RESTING + IN_BUILD_MODE, Vector2(LAYOUTS[1.5])))).is_empty()
 
 
 ## The size_changed connections: one world, resized through every layout and back.

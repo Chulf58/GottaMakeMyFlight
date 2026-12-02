@@ -38,8 +38,10 @@ func after_test() -> void:
 
 func _accept_many(count: int, destination: String, airline: String) -> void:
 	for i in count:
-		# Back to back at gate C from 07:00: five fit before the quiet night.
+		# Back to back at gate C from 07:00: five small flights fit before the quiet night.
 		var terms := TestFlightContracts.terms("C%d" % i, 7 * 60 + i * 199)
+		terms["plane_size"] = PlaneClasses.SMALL
+		terms["booked_passengers"] = 8
 		terms["destination"] = destination
 		terms["airline"] = airline
 		assert_bool(_world.flights.accept_contract(terms)).is_true()
@@ -76,6 +78,8 @@ func test_long_names_trim_in_the_departures_list_and_the_day_stays_capped() -> v
 	sim.gate_source = func() -> Array[String]: return ["C", "D"] as Array[String]
 	for i in DeparturesBoard.MAX_ROWS_PER_DAY + 1:
 		var terms := TestFlightContracts.terms("L%d" % i, 8 * 60 + 30 + i * 100)
+		terms["plane_size"] = PlaneClasses.SMALL
+		terms["booked_passengers"] = 8
 		terms["destination"] = "Ulaanbaatar International"
 		terms["airline"] = "Trans Continental Regional Airways"
 		assert_bool(sim.accept_contract(terms)).is_true()
