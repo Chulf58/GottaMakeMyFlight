@@ -221,7 +221,7 @@ const ITEMS := {
 	BuildMode.Tool.PLAY_AREA_ROOM: ["Play area", "play_slide", "3x4 min"],
 	BuildMode.Tool.LOUNGE_ROOM: ["Lounge", "lounge_sofa", "2x3 min"],
 	BuildMode.Tool.SHOWER_ROOM: ["Shower", "shower_cubicle", "2x2 min"],
-	BuildMode.Tool.BREAK_ROOM: ["Break Room", "lounge_sofa", "2x3 min"],
+	BuildMode.Tool.BREAK_ROOM: ["Break room", "lounge_sofa", "2x3 min"],
 	BuildMode.Tool.SHOWER: ["Shower cubicle", "shower_cubicle", ""],
 	BuildMode.Tool.KIOSK_DISPLAY: ["Display stand", "kiosk_display", ""],
 	BuildMode.Tool.SEARCH_TABLE: ["Search table", "search_table", ""],
@@ -286,10 +286,27 @@ static func card_state(
 	return CardState.HIDDEN
 
 
+static func format_thousands(amount: int) -> String:
+	var neg := amount < 0
+	var s := str(amount)
+	if neg:
+		s = s.substr(1)
+	if s.length() <= 3:
+		return ("-" + s) if neg else s
+	var out := ""
+	var count := 0
+	for i in range(s.length() - 1, -1, -1):
+		if count > 0 and count % 3 == 0:
+			out = "," + out
+		out = s[i] + out
+		count += 1
+	return ("-" + out) if neg else out
+
+
 static func money_text(wallet: Wallet, fallback: String) -> String:
 	if wallet == null:
 		return fallback
-	return "∞" if wallet.unlimited_funds else str(wallet.balance)
+	return "∞" if wallet.unlimited_funds else format_thousands(wallet.balance)
 
 
 ## What a tool's card costs: the floor tile, one wall piece or the object.
@@ -619,7 +636,7 @@ class Words:
 			tr("Grab-and-go", "build menu"),
 			tr("Play area", "build menu"),
 			tr("Lounge", "build menu"),
-			tr("Break Room", "build menu"),
+			tr("Break room", "build menu"),
 			tr("Shower", "build menu"),
 			tr("Shower cubicle", "build menu"),
 			tr("2x2 min", "build menu"),

@@ -395,14 +395,18 @@ func _make_stats_card(stats: Dictionary) -> Control:
 			grid,
 			"CashEarnedRow",
 			tr("Cash earned"),
-			tr("${amount}").format({"amount": stats["cash_earned"]}),
+			tr("${amount}").format(
+				{"amount": BuildMenuCatalog.format_thousands(int(stats["cash_earned"]))}
+			),
 			&"HudMoney"
 		)
 	_add_stat_row(
 		grid,
 		"BalanceRow",
 		tr("Current balance"),
-		tr("${amount}").format({"amount": stats["balance"]}),
+		tr("${amount}").format(
+			{"amount": BuildMenuCatalog.format_thousands(int(stats["balance"]))}
+		),
 		&"HudMoney"
 	)
 	return card

@@ -762,6 +762,7 @@ func refresh_preview() -> void:
 	_status_card.visible = (
 		(_status.visible and _status.text != "") or _rotate_hint.visible or _cost.visible
 	)
+	BuildMenuLayout.sync_status_card_width(self, _available_tray_width())
 
 
 ## True while BuildMode has the pointer over a cell inside the grid, whether or
@@ -949,8 +950,7 @@ func sync_tray_bounds() -> void:
 		_tray.offset_top = -bottom - h
 		_tray.offset_bottom = -bottom
 		_tray.size = Vector2(w, h)
-	_status_card.offset_left = -max_w * 0.5
-	_status_card.offset_right = max_w * 0.5
+	BuildMenuLayout.sync_status_card_width(self, max_w)
 	var card_bottom := bottom
 	if _tray.visible:
 		card_bottom = bottom + h + GAP

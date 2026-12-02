@@ -779,9 +779,15 @@ func save_to_file(path: String) -> bool:
 		_fail("Save", problem)
 		saved.emit(path, false)
 		return false
-	_say("Saved to %s" % path, false)
+	_say(_saved_toast_text(path), false)
 	saved.emit(path, true)
 	return true
+
+
+func _saved_toast_text(path: String) -> String:
+	if SaveSlots.AUTOSAVE_FILES.has(path.get_file()):
+		return tr("Autosaved")
+	return tr("Game saved")
 
 
 ## Loads the save at `path`. False (with the reason shown) when the file is
@@ -1524,19 +1530,40 @@ func _place_label_candidates(
 	var center_min := min_left + half
 	var center_max := maxf(center_min, max_right - half)
 	var center_left := clampf(view_w * 0.5, center_min, center_max) - half
-	var slots := [
-		[center_left, float(TopRow.SHEET_TOP), center_size],
-		[
-			view_w - float(HudLayout.MARGIN + HudLayout.RAIL_W),
-			float(TopRow.SHEET_TOP),
-			_label_size_for(minf(float(HudLayout.RAIL_W), safe.size.x)),
-		],
-		[
-			float(HudLayout.MARGIN),
-			float(LeftColumn.TOP),
-			_label_size_for(minf(float(HudLayout.LIST_W), safe.size.x)),
-		],
+	var center_slot := [center_left, float(TopRow.SHEET_TOP), center_size]
+	var rail_slot := [
+		view_w - float(HudLayout.MARGIN + HudLayout.RAIL_W),
+		float(TopRow.SHEET_TOP),
+		_label_size_for(minf(float(HudLayout.RAIL_W), safe.size.x)),
 	]
+	var left_slot := [
+		float(HudLayout.MARGIN),
+		float(LeftColumn.TOP),
+		_label_size_for(minf(float(HudLayout.LIST_W), safe.size.x)),
+	]
+	var slots: Array = []
+	var top_gap_left := (
+		TopRow.row_left(view_w) + TopRow.row_width(TopRow.slot_width(view_w)) + float(HudLayout.GAP)
+	)
+	var top_gap_right := view_w - float(HudLayout.MARGIN + HudLayout.RAIL_W + HudLayout.GAP)
+	var top_gap_w := top_gap_right - top_gap_left
+	var top_gap_slot: Array = []
+	if top_gap_w >= 100.0:
+		var top_gap_size := _label_size_for(top_gap_w)
+		if top_gap_size.x <= top_gap_w and top_gap_size.y <= float(HudLayout.BUTTON_H):
+			top_gap_slot = [top_gap_left, float(TopRow.TOP), top_gap_size]
+	if _has_open_sheet():
+		if not top_gap_slot.is_empty():
+			slots.append(top_gap_slot)
+		slots.append(rail_slot)
+		slots.append(left_slot)
+		slots.append(center_slot)
+	else:
+		slots.append(center_slot)
+		slots.append(rail_slot)
+		slots.append(left_slot)
+		if not top_gap_slot.is_empty():
+			slots.append(top_gap_slot)
 	for slot in slots:
 		var left: float = slot[0]
 		var start_y: float = slot[1]
@@ -1552,6 +1579,21 @@ func _place_label_candidates(
 		float(TopRow.SHEET_TOP), safe.position.y, maxf(safe.position.y, safe.end.y - center_size.y)
 	)
 	return Rect2(Vector2(clamped_x, clamped_y), center_size)
+
+
+func _has_open_sheet() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	for node in tree.get_nodes_in_group(TopRow.SHEET_GROUP):
+		if not node.has_method("is_open") or not node.is_open():
+			continue
+		if not node.has_method("sheet"):
+			continue
+		var sheet := node.sheet() as Control
+		if sheet != null and sheet.is_visible_in_tree():
+			return true
+	return false
 
 
 func _label_size_for(max_w: float) -> Vector2:
@@ -1618,6 +1660,14 @@ func _hud_obstacles() -> Array[Rect2]:
 		var bar_ctrl := menu.bar() as Control
 		if bar_ctrl != null and bar_ctrl.is_visible_in_tree():
 			out.append(bar_ctrl.get_global_rect())
+	if menu != null and menu.has_method("tray"):
+		var tray_ctrl := menu.tray() as Control
+		if tray_ctrl != null and tray_ctrl.is_visible_in_tree():
+			out.append(tray_ctrl.get_global_rect())
+	if menu != null and menu.has_method("status_card"):
+		var status_ctrl := menu.status_card() as Control
+		if status_ctrl != null and status_ctrl.is_visible_in_tree():
+			out.append(status_ctrl.get_global_rect())
 	for node_name in [
 		"MoneySlot",
 		"RatingCard",
@@ -1630,6 +1680,9 @@ func _hud_obstacles() -> Array[Rect2]:
 		"PlannerToggle",
 		"DebugToggle",
 		"SandboxPill",
+		"StaffCard",
+		"StaffHintCard",
+		"DeparturesBoard",
 	]:
 		var ctrl := root.find_child(node_name, true, false) as Control
 		if ctrl != null and ctrl.is_visible_in_tree():
@@ -1724,4 +1777,4 @@ func _sync_money_label() -> void:
 	if ensure_rules().effective_unlimited_funds():
 		label.text = "∞"
 	elif finances != null and finances.wallet != null:
-		label.text = str(finances.wallet.balance)
+		label.text = BuildMenuCatalog.format_thousands(finances.wallet.balance)

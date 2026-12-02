@@ -228,7 +228,8 @@ func test_the_status_line_shows_a_refusal_above_the_tray_then_above_the_bar_when
 	var closed_status := _menu.status_label().get_global_rect()
 	assert_float(closed_card.end.y).is_equal(bar.position.y - float(HudLayout.GAP))
 	assert_bool(closed_card.encloses(closed_status)).is_true()
-	assert_float(closed_card.size.x).is_equal(open_card.size.x)
+	assert_float(closed_card.size.x).is_less(open_card.size.x)
+	assert_float(closed_card.size.x).is_greater_equal(closed_status.size.x)
 	assert_float(closed_status.size.y).is_greater(0.0)
 
 

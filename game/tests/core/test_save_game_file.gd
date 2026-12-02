@@ -123,7 +123,8 @@ func test_a_save_file_replaces_the_old_one_through_a_temp_file() -> void:
 	var second := FileAccess.get_file_as_string(_path)
 	assert_str(second).is_not_equal(first)
 	assert_bool(FileAccess.file_exists(_path + ".tmp")).is_false()
-	assert_str(_save.message_text()).is_equal("Saved to %s" % _path)
+	assert_str(_save.message_text()).is_equal("Game saved")
+	assert_str(_save.message_text()).not_contains("user://")
 	var data: Dictionary = JSON.parse_string(second)
 	assert_str(str(data["clock"]["tick"])).is_equal(str(_clock.tick))
 
@@ -163,3 +164,13 @@ func test_f5_quick_saves_and_f8_quick_loads() -> void:
 	assert_str(_save.message_text()).is_equal("Loaded")
 	assert_str(SaveTestKit.checksum(_main)).is_equal(saved_sum)
 	assert_bool(DirAccess.dir_exists_absolute(_path.get_base_dir())).is_true()
+
+
+func test_autosave_and_manual_save_show_clean_player_facing_messages() -> void:
+	var autosave_path := SaveTestKit.run_dir("clean_toast").path_join(SaveSlots.AUTOSAVE_FILES[0])
+	assert_bool(_save.save_to_file(autosave_path)).is_true()
+	assert_str(_save.message_text()).is_equal("Autosaved")
+	assert_str(_save.message_text()).not_contains("user://")
+	assert_str(_save.message_text()).not_contains(".json")
+	DirAccess.remove_absolute(autosave_path)
+	DirAccess.remove_absolute(autosave_path.get_base_dir())

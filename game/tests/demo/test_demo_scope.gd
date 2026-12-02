@@ -571,7 +571,12 @@ func test_main_scene_day6_autosave_and_reload_re_shows_demo_end_card_paused() ->
 	assert_bool(hud.demo_end_card.summary_stats()["since_load"]).is_false()
 	var cash_row := hud.demo_end_card.panel().find_child("CashEarnedRowValue", true, false) as Label
 	assert_object(cash_row).is_not_null()
-	assert_str(cash_row.text).is_equal("$3200")
+	assert_str(cash_row.text).is_equal("$3,200")
+	var bal_row := hud.demo_end_card.panel().find_child("BalanceRowValue", true, false) as Label
+	assert_object(bal_row).is_not_null()
+	assert_str(bal_row.text).is_equal(
+		"$%s" % BuildMenuCatalog.format_thousands(hud.demo_end_card.summary_stats()["balance"])
+	)
 	assert_str(save_game.autosave_pending).is_not_empty()
 	var autosave_path := save_game.autosave_pending
 	assert_bool(save_game.retry_autosave()).is_true()
@@ -593,7 +598,7 @@ func test_main_scene_day6_autosave_and_reload_re_shows_demo_end_card_paused() ->
 		hud.demo_end_card.panel().find_child("CashEarnedRowValue", true, false) as Label
 	)
 	assert_object(reloaded_cash_row).is_not_null()
-	assert_str(reloaded_cash_row.text).is_equal("$3200")
+	assert_str(reloaded_cash_row.text).is_equal("$3,200")
 	clock.set_paused(false)
 	clock.advance(SimClock.STEP * 4.0)
 	assert_int(clock.tick).is_equal(rollover)

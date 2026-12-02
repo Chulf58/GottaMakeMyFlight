@@ -309,3 +309,68 @@ func test_dirty_alert_triggers_at_dirt_two_for_tier1_messy_toilets() -> void:
 	assert_int(_w.sim.messes.total_dirt()).is_equal(2)
 	assert_bool(alert.is_shown()).is_true()
 	assert_str(alert.card_text()).is_equal(DirtyAlert.HIRE_TEXT)
+
+
+func test_opening_lines_do_not_duplicate_checkin_or_security_on_starter_shell() -> void:
+	var starter_shell := (
+		Checklist
+		. opening_lines(
+			[
+				AirportGate.Blocker.NO_PATH,
+				AirportGate.Blocker.NO_CHECKIN,
+				AirportGate.Blocker.NO_SECURITY,
+				AirportGate.Blocker.NO_GATE,
+			],
+			{
+				"entrances": 1,
+				"desks": 0,
+				"scanners": 0,
+				"exits": 0,
+				"exit_doors": 0,
+				"seats": 0,
+				"checkin_staying": 0,
+				"security_staying": 0,
+			}
+		)
+	)
+	var open_texts: Array[String] = []
+	for entry in starter_shell:
+		if not bool(entry["done"]):
+			open_texts.append(str(entry["text"]))
+	(
+		assert_array(open_texts)
+		. is_equal(
+			[
+				"Place a check-in desk",
+				"Place Security (Operations)",
+				"Place Gate Desk (Operations)",
+				"Place Seats near the gate (Operations)",
+			]
+		)
+	)
+	var missing_scanner := (
+		Checklist
+		. opening_lines(
+			[
+				AirportGate.Blocker.NO_PATH,
+				AirportGate.Blocker.NO_SECURITY,
+				AirportGate.Blocker.NO_GATE,
+			],
+			{
+				"entrances": 1,
+				"desks": 1,
+				"scanners": 0,
+				"exits": 0,
+				"exit_doors": 0,
+				"seats": 0,
+				"checkin_staying": 1,
+				"security_staying": 0,
+			}
+		)
+	)
+	var scanner_texts: Array[String] = []
+	for entry in missing_scanner:
+		if not bool(entry["done"]):
+			scanner_texts.append(str(entry["text"]))
+	assert_array(scanner_texts).not_contains(["Place Security (Operations)"])
+	assert_array(scanner_texts).contains(["Place a security scanner"])
