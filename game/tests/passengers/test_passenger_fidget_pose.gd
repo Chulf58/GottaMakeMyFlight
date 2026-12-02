@@ -258,7 +258,7 @@ func test_security_alarm_reaction_and_yield_to_repack_and_walk() -> void:
 
 	while (
 		p.security_phase == SecurityRuntime.Phase.SCAN
-		and p.security_work > SecurityLooks.BASIC_EXIT_WALK_TICKS - 2
+		and p.security_work > SecurityLooks.BASIC_HOLD_WALK_TICKS - 2
 		and sec.world.clock.tick < 1500
 	):
 		sec.world.step()
@@ -1193,3 +1193,59 @@ func test_arm_freedom_uses_bag_kind_for_and_locks_checked_suitcase_hand() -> voi
 	assert_int(SecurityLooks.checked_hand(world.sim, p_co)).is_equal(0)
 	assert_bool(free_co["arms"][0]).is_false()
 	assert_bool(free_co["arms"][1]).is_false()
+
+
+func test_arm_freedom_during_body_check_keeps_empty_hands_free_and_locks_held_bags() -> void:
+	var sec := SecurityTestWorld.make(false, 13)
+	_worlds.append(sec.world)
+	var views := _track_views(sec.world)
+	var empty_id := sec.send(0, false, true)
+	var case_id := 0
+	for _i in 30:
+		var cand := sec.send(1, false, true)
+		var pc := sec.world.passenger(cand)
+		if SecurityLooks.bag_kind(pc, 0) == SecurityLooks.Kind.CASE:
+			case_id = cand
+			break
+	assert_int(case_id).is_greater(0)
+
+	var pe := sec.world.passenger(empty_id)
+	var pc := sec.world.passenger(case_id)
+	var saw_empty := false
+	var saw_case := false
+	for _step in 2000:
+		sec.world.step()
+		views.draw()
+		if (
+			pe.stage == Passenger.Stage.SECURITY
+			and pe.security_phase == SecurityRuntime.Phase.BODY_CHECK
+		):
+			saw_empty = true
+			var free_e := PassengerFidgetPose.arm_freedom(
+				sec.world.sim,
+				views.carry_on_props(),
+				pe,
+				views.node_for(empty_id),
+				float(sec.world.clock.tick)
+			)
+			assert_bool(free_e["arms"][0]).is_true()
+			assert_bool(free_e["arms"][1]).is_true()
+		if (
+			pc.stage == Passenger.Stage.SECURITY
+			and pc.security_phase == SecurityRuntime.Phase.BODY_CHECK
+		):
+			saw_case = true
+			var hand := SecurityLooks.hand_of(sec.world.sim, pc, 0)
+			var free_c := PassengerFidgetPose.arm_freedom(
+				sec.world.sim,
+				views.carry_on_props(),
+				pc,
+				views.node_for(case_id),
+				float(sec.world.clock.tick)
+			)
+			assert_bool(free_c["arms"][hand]).is_false()
+			assert_bool(free_c["arms"][1 - hand]).is_true()
+		if saw_empty and saw_case:
+			break
+	assert_bool(saw_empty).is_true()
+	assert_bool(saw_case).is_true()

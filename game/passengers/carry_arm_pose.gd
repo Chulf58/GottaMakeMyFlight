@@ -169,6 +169,9 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 			)
 	var tuck: float = held.get("tuck_weight", 0.0)
 	var tucked: bool = held.get("tuck", false)
+	var body_check: bool = bool(held.get("body_check", false))
+	var free_tuck: float = 0.0 if body_check else tuck
+	var free_beside: int = 0 if body_check else beside
 	var reach_on: Array = held.get("reach_on", [false, false])
 	var swaps := CarrySwap.arm_shares(held, now)
 	var outs := StallCarry.hand_out_degrees(held, now)
@@ -189,6 +192,7 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 		held["weight"],
 		tuck,
 		tucked,
+		body_check,
 		pull_tuck,
 		reach_on,
 		swaps,
@@ -209,8 +213,8 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 		arm.grip_curl = checked_curl if side == checked_hand and checked_holds else default_curl
 		arm.active = (
 			modes[side] != Arm.FREE
-			or cases > 0
-			or tuck > 0.0
+			or (cases > 0 and not body_check)
+			or free_tuck > 0.0
 			or reach_on[side]
 			or shoulder_opp_clear[side] > 0.0
 		)
@@ -244,22 +248,22 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 				# Beside a front-carried case, tucked in through a booth, or held
 				# clear at the hip while a tray shoulder bag sweeps across the front.
 				var opp_w: float = shoulder_opp_clear[side]
-				if beside > 0:
+				if free_beside > 0:
 					arm.front_upper_degrees = -6.0
 					arm.front_up_degrees = -52.0
-				if beside == 0 and not tucked and opp_w > 0.0:
-					var base_w := tuck * (1.0 - opp_w)
+				if free_beside == 0 and not tucked and opp_w > 0.0:
+					var base_w := free_tuck * (1.0 - opp_w)
 					var total_w := base_w + opp_w
 					var share := opp_w / total_w
 					arm.front_upper_degrees = lerpf(20.0, -50.0, share)
 					arm.front_up_degrees = lerpf(-10.0, -122.0, share)
 					arm.front_half_width = lerpf(
-						BoothCarry.free_hand_width(false, tuck), 0.40, share
+						BoothCarry.free_hand_width(false, free_tuck), 0.40, share
 					)
 					arm.front_weight = total_w
 				else:
-					arm.front_half_width = BoothCarry.free_hand_width(beside > 0, tuck)
-					arm.front_weight = maxf(held["weight"] if beside > 0 else 0.0, tuck)
+					arm.front_half_width = BoothCarry.free_hand_width(free_beside > 0, free_tuck)
+					arm.front_weight = maxf(held["weight"] if free_beside > 0 else 0.0, free_tuck)
 		CarrySwap.pose_arm(arm, swaps[side], held["weight"], outs[side])
 		# The set twist with the pull while walking, eased in and out with a
 		# swap's share and with the walk clip's crossfade.
