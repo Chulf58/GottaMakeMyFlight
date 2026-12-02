@@ -71,7 +71,7 @@ const UNIFORM_TINTS := {
 	StaffMember.Role.GATE: [GATE_SUIT_HUE, GATE_SUIT_SAT, GATE_SUIT_VALUE_MIN, true],
 	StaffMember.Role.RAMP: [RAMP_VEST_HUE, RAMP_VEST_SAT, RAMP_VEST_VALUE_MIN, false],
 }
-const SHUTTLE_OFFSET := Vector3(0.0, 0.0, -1.25)
+const SHUTTLE_OFFSET := BaggageShuttle.SHUTTLE_OFFSET
 const PUSHBACK_TUG_OFFSET := Vector3(-2.15, 0.0, 2.6)
 const MARSHAL_SIDE_M := 1.8
 const MARSHAL_WALL_GAP_M := 1.2
@@ -1567,6 +1567,14 @@ func _push_attach_pose(
 		"active": true,
 	}
 	var next_pos := cur_pos.move_toward(target_pos, max_catchup_m)
+	var cart_xf := shuttle.pose_at(int(_tick()), grid)
+	var cleared := _clamp_clear_of_cart(next_pos, cart_xf, 0.38)
+	if (
+		cleared != next_pos
+		and cleared.distance_to(cur_pos) <= 0.95
+		and not BaggageShuttle.segment_hits_wall(grid, cur_pos, cleared, false)
+	):
+		next_pos = cleared
 	next_pos.y = BaggageShuttle.ground_y(grid, next_pos)
 	var dir := Vector2(next_pos.x - cur_pos.x, next_pos.z - cur_pos.z)
 	var yaw := atan2(dir.x, dir.y) if dir.length_squared() > 1e-5 else float(target_pose["yaw"])
@@ -1579,6 +1587,23 @@ func _push_attach_pose(
 			(dir.length() * SimClock.TICK_RATE) / CLIP_WALK_MPS[StaffMember.Role.RAMP], 0.8, 2.5
 		),
 	}
+
+
+static func _clamp_clear_of_cart(
+	pos: Vector3, cart_xf: Transform3D, clearance_m := 0.38
+) -> Vector3:
+	var lc := cart_xf.affine_inverse() * pos
+	var ex := BaggageShuttle.CART_HALF_WIDTH_M + clearance_m
+	var ez := BaggageShuttle.CART_HALF_LENGTH_M + clearance_m
+	if absf(lc.x) >= ex - 0.01 or absf(lc.z) >= ez - 0.01:
+		return pos
+	var push_x := ex - absf(lc.x)
+	var push_z := ez - absf(lc.z)
+	if push_x <= push_z:
+		lc.x = ex if lc.x >= 0.0 else -ex
+	else:
+		lc.z = ez if lc.z >= 0.0 else -ez
+	return cart_xf * Vector3(lc.x, 0.0, lc.z)
 
 
 func _shuttle_pose(m: StaffMember, snap := false) -> Dictionary:
@@ -1637,7 +1662,7 @@ func _shuttle_pose(m: StaffMember, snap := false) -> Dictionary:
 	if not start_approach:
 		_set_ramp_tracking(m.id, shuttle)
 		return target_pose
-	return _advance_shuttle_approach(
+	var res := _advance_shuttle_approach(
 		m.id,
 		cur_pos,
 		target_pos,
@@ -1649,6 +1674,18 @@ func _shuttle_pose(m: StaffMember, snap := false) -> Dictionary:
 		shuttle,
 		bag_sim.grid
 	)
+	if shuttle.phase != BaggageShuttle.Phase.TO_BAG_ROOM and not res.is_empty():
+		var cart_xf := shuttle.pose_at(bag_sim.tick, bag_sim.grid)
+		var res_pos: Vector3 = res["pos"]
+		var cleared := _clamp_clear_of_cart(res_pos, cart_xf, 0.38)
+		if (
+			cleared != res_pos
+			and cleared.distance_to(cur_pos) <= 0.95
+			and not BaggageShuttle.segment_hits_wall(bag_sim.grid, cur_pos, cleared, false)
+		):
+			cleared.y = BaggageShuttle.ground_y(bag_sim.grid, cleared)
+			res["pos"] = cleared
+	return res
 
 
 func _advance_shuttle_approach(

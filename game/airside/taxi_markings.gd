@@ -26,6 +26,11 @@ const STOP_BAR_D := 0.42
 const STOP_TICK_W := 2.2
 const STOP_TICK_D := 0.28
 const STOP_TICK_OFFSETS := [-4.2, 3.8]
+const LEAD_IN_W := 0.34
+const LEAD_IN_FALLBACK_M := 12.0
+const STAND_BOX_INSET_M := 1.05
+const STAND_BOX_W := 0.24
+const STAND_ENTRY_GAP_HALF_M := 3.2
 
 static var _material: Material = null
 
@@ -317,7 +322,9 @@ static func _add_stand_markings(
 	index: PackedInt32Array
 ) -> void:
 	for pt in stand_pts:
-		var side_stand := _is_side_stand(pt, strip_list, pad_list)
+		var pad := _pad_for_stand(pt, pad_list)
+		var wall := _pad_wall_edge(pad, strip_list, stand_pts) if pad.has_area() else ""
+		var side_stand := wall == "W" or wall == "E" or _is_side_stand(pt, strip_list, pad_list)
 		if side_stand:
 			_add_rect(
 				Rect2(pt.x - STOP_BAR_D * 0.5, pt.z - STOP_BAR_W * 0.5, STOP_BAR_D, STOP_BAR_W),
@@ -338,6 +345,36 @@ static func _add_stand_markings(
 					),
 					y,
 					WHITE_UV,
+					verts,
+					normals,
+					uvs,
+					index
+				)
+			if wall == "W":
+				var x1 := (
+					pad.end.x - STAND_BOX_INSET_M if pad.has_area() else pt.x + LEAD_IN_FALLBACK_M
+				)
+				var x0 := pt.x + STOP_BAR_D * 0.5
+				_add_rect(
+					Rect2(x0, pt.z - LEAD_IN_W * 0.5, x1 - x0, LEAD_IN_W),
+					y,
+					TaxiPaving.MARKING_UV,
+					verts,
+					normals,
+					uvs,
+					index
+				)
+			else:
+				var x0 := (
+					pad.position.x + STAND_BOX_INSET_M
+					if pad.has_area()
+					else pt.x - LEAD_IN_FALLBACK_M
+				)
+				var x1 := pt.x - STOP_BAR_D * 0.5
+				_add_rect(
+					Rect2(x0, pt.z - LEAD_IN_W * 0.5, x1 - x0, LEAD_IN_W),
+					y,
+					TaxiPaving.MARKING_UV,
 					verts,
 					normals,
 					uvs,
@@ -368,6 +405,155 @@ static func _add_stand_markings(
 					uvs,
 					index
 				)
+			var z0 := (
+				pad.position.y + STAND_BOX_INSET_M if pad.has_area() else pt.z - LEAD_IN_FALLBACK_M
+			)
+			var z1 := pt.z - STOP_BAR_D * 0.5
+			_add_rect(
+				Rect2(pt.x - LEAD_IN_W * 0.5, z0, LEAD_IN_W, z1 - z0),
+				y,
+				TaxiPaving.MARKING_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
+		if pad.has_area():
+			_add_stand_inner_box(pad, pt, wall, y, verts, normals, uvs, index)
+
+
+static func _pad_for_stand(pt: Vector3, pad_list: Array[Rect2]) -> Rect2:
+	var best := Rect2()
+	var best_area := INF
+	var p2 := Vector2(pt.x, pt.z)
+	for pad in pad_list:
+		if pad.has_point(p2) and pad.get_area() < best_area:
+			best = pad
+			best_area = pad.get_area()
+	return best
+
+
+static func _add_stand_inner_box(
+	pad: Rect2,
+	pt: Vector3,
+	wall: String,
+	y: float,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var min_x := pad.position.x + STAND_BOX_INSET_M
+	var max_x := pad.end.x - STAND_BOX_INSET_M
+	var min_z := pad.position.y + STAND_BOX_INSET_M
+	var max_z := pad.end.y - STAND_BOX_INSET_M
+	if max_x <= min_x + 2.0 or max_z <= min_z + 2.0:
+		return
+	var half_w := STAND_BOX_W * 0.5
+	var gap_lo_x := pt.x - STAND_ENTRY_GAP_HALF_M
+	var gap_hi_x := pt.x + STAND_ENTRY_GAP_HALF_M
+	var gap_lo_z := pt.z - STAND_ENTRY_GAP_HALF_M
+	var gap_hi_z := pt.z + STAND_ENTRY_GAP_HALF_M
+	if wall != "N":
+		if wall == "S":
+			_add_rect(
+				Rect2(min_x, min_z - half_w, maxf(0.0, gap_lo_x - min_x), STAND_BOX_W),
+				y,
+				TaxiPaving.MARKING_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
+			_add_rect(
+				Rect2(gap_hi_x, min_z - half_w, maxf(0.0, max_x - gap_hi_x), STAND_BOX_W),
+				y,
+				TaxiPaving.MARKING_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
+		else:
+			_add_rect(
+				Rect2(min_x, min_z - half_w, max_x - min_x, STAND_BOX_W),
+				y,
+				TaxiPaving.MARKING_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
+	if wall != "S":
+		_add_rect(
+			Rect2(min_x, max_z - half_w, max_x - min_x, STAND_BOX_W),
+			y,
+			TaxiPaving.MARKING_UV,
+			verts,
+			normals,
+			uvs,
+			index
+		)
+	if wall != "W":
+		if wall == "E":
+			_add_rect(
+				Rect2(min_x - half_w, min_z, STAND_BOX_W, maxf(0.0, gap_lo_z - min_z)),
+				y,
+				TaxiPaving.MARKING_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
+			_add_rect(
+				Rect2(min_x - half_w, gap_hi_z, STAND_BOX_W, maxf(0.0, max_z - gap_hi_z)),
+				y,
+				TaxiPaving.MARKING_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
+		else:
+			_add_rect(
+				Rect2(min_x - half_w, min_z, STAND_BOX_W, max_z - min_z),
+				y,
+				TaxiPaving.MARKING_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
+	if wall != "E":
+		if wall == "W":
+			_add_rect(
+				Rect2(max_x - half_w, min_z, STAND_BOX_W, maxf(0.0, gap_lo_z - min_z)),
+				y,
+				TaxiPaving.MARKING_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
+			_add_rect(
+				Rect2(max_x - half_w, gap_hi_z, STAND_BOX_W, maxf(0.0, max_z - gap_hi_z)),
+				y,
+				TaxiPaving.MARKING_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
+		else:
+			_add_rect(
+				Rect2(max_x - half_w, min_z, STAND_BOX_W, max_z - min_z),
+				y,
+				TaxiPaving.MARKING_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
 
 
 static func _is_side_stand(
@@ -395,7 +581,7 @@ static func _add_pad_safety_borders(
 	uvs: PackedVector2Array,
 	index: PackedInt32Array
 ) -> void:
-	var pad_y := y - TaxiPaving.PAD_DROP_M
+	var pad_y := y - 0.002
 	for idx in pad_list.size():
 		var pad := pad_list[idx]
 		var wall := _pad_wall_edge(pad, strip_list, stand_pts)
