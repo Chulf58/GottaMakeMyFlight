@@ -168,7 +168,10 @@ static func arm_freedom(
 	var arms := [true, true]
 	var transferring := false
 	var body_check := (
-		p.stage == Passenger.Stage.SECURITY and p.security_phase == SecurityRuntime.Phase.BODY_CHECK
+		p.stage == Passenger.Stage.SECURITY
+		and p.security_phase == SecurityRuntime.Phase.BODY_CHECK
+		and not p.is_moving()
+		and p.security_work > 0
 	)
 	if sim != null:
 		if (

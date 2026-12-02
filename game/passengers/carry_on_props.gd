@@ -271,6 +271,8 @@ func sync() -> void:
 		held["body_check"] = (
 			p.stage == Passenger.Stage.SECURITY
 			and p.security_phase == SecurityRuntime.Phase.BODY_CHECK
+			and not p.is_moving()
+			and p.security_work > 0
 		)
 		# Ticks of lane UNPACK work done, or -1 off it (CarryArmPose.unpack_still()).
 		held["unpack_done"] = CarryArmPose.unpack_done(p)
