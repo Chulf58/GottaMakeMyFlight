@@ -720,7 +720,9 @@ func refresh() -> void:
 	# The card always shows the latest flight to close, replacing an open one.
 	if not _unreported.is_empty():
 		_note_results(_unreported)
-		show_result_for(_unreported.back())
+		var report := FlightResultPanel.latest_reportable(sim, _unreported)
+		if report != "":
+			show_result_for(report)
 		_unreported.clear()
 	var time_str := time_text()
 	if _time_label.text != time_str:

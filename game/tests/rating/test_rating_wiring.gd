@@ -108,3 +108,27 @@ func test_pending_flights_survive_a_save_taken_on_the_closing_tick() -> void:
 	other.bind(_world.clock, _world.flights, _world.sim)
 	_world.run_to(21)
 	assert_int(other.parts()["missed"]).is_equal(5)
+
+
+func test_zero_departing_passenger_occurrence_does_not_penalize_existing_rating() -> void:
+	_bind(_room_without_entrance())
+	_rating.record_passenger(5, true, 0)
+	_rating.record_passenger(5, true, 0)
+	assert_float(_rating.stars()).is_equal(4.0)
+	assert_bool(_rating.warning()).is_false()
+	# Arriving-only / 0-departing-pax flight closes its doors without departing outcomes.
+	_world.flights.add_flight(
+		"ARR0", PassengerTestWorld.starts_with(22, 28), FlightSim.DEFAULT_GATE, 3
+	)
+	_world.run_to(30)
+	assert_int(_rating.parts()["made"]).is_equal(2)
+	assert_int(_rating.parts()["missed"]).is_equal(0)
+	assert_float(_rating.stars()).is_equal(4.0)
+	assert_bool(_rating.warning()).is_false()
+	# Contrast: real departing misses still drop the rating and warn.
+	_world.flights.add_flight("FAIL1", PassengerTestWorld.starts_with(35, 45))
+	_world.sim.schedule_flight("FAIL1", 8)
+	_world.run_to(47)
+	assert_int(_rating.parts()["missed"]).is_equal(8)
+	assert_float(_rating.stars()).is_less(RatingFormula.WARN_BELOW)
+	assert_bool(_rating.warning()).is_true()

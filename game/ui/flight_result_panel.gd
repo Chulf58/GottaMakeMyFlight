@@ -79,13 +79,34 @@ static func title_for(flights: FlightSim, flight_id: String) -> String:
 	return flight_title(flight_id)
 
 
+## True when a FlightResult.summarize() dictionary has departing outcomes or
+## no-show reasons to report (never true for a 0-pax / arriving-only closure).
+static func has_result(summary: Dictionary) -> bool:
+	return (
+		int(summary.get("made", 0)) > 0
+		or int(summary.get("missed", 0)) > 0
+		or not (summary.get("reasons", []) as Array).is_empty()
+	)
+
+
+## The latest flight in `flight_ids` with departing results to show, or "" when
+## every closed flight had zero departing passengers.
+static func latest_reportable(sim: PassengerSim, flight_ids: Array[String]) -> String:
+	for i in range(flight_ids.size() - 1, -1, -1):
+		if has_result(FlightResult.summarize(sim, flight_ids[i])):
+			return flight_ids[i]
+	return ""
+
+
 ## The panel's theme type variation for a FlightResult.summarize() dictionary,
-## matching IncidentCards (ed443eea): coral when zero passengers made it or
-## missed >= made, green on zero misses (with made > 0), cream when more made
-## than missed.
+## matching IncidentCards (ed443eea): coral when departing passengers existed and
+## zero made it or missed >= made, green on zero misses (with made > 0), cream
+## when more made than missed or when no departing passengers were evaluated.
 static func variation_for(summary: Dictionary) -> StringName:
 	var made: int = int(summary.get("made", 0))
 	var missed: int = int(summary.get("missed", 0))
+	if not has_result(summary):
+		return &""
 	if made <= 0:
 		return &"HudCardCoral"
 	if missed <= 0:

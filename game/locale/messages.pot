@@ -9803,3 +9803,289 @@ msgstr ""
 #: ui/unlock_guide.gd
 msgid "Runway & stands: click Runway at the top to extend it, build {pieces} in Operations, then accept bigger planes in Offers."
 msgstr ""
+
+#: audio/audio_settings_card.gd
+msgid "Music"
+msgstr ""
+
+#: core/save_game.gd
+msgid "Autosaved"
+msgstr ""
+
+#: core/save_game.gd
+msgid "Game saved"
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Plain terms: No special perks or penalties, and 10% less pay."
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Bonus one-time flight: Flies once today only, with no exit fee or daily commitment."
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Morning Peak +15%: Departs during the 07:00-10:00 rush with a 15% fare bonus included."
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Evening Peak +15%: Departs during the 17:00-20:00 rush with a 15% fare bonus included."
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Bronze loyalty: This airline's offers pay 5% more."
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Silver loyalty: This airline's offers pay 10% more."
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Full bag cover: Missed bags cost nothing (usually 50% of the passenger's fee)."
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Full flight: Bookings are drawn from the top half of this plane's seat range."
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Packed flight: Bookings are drawn from the top quarter of this plane's seat range."
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Very heavy bags: A missed bag costs the whole passenger fee (usually 50%)."
+msgstr ""
+
+#: economy/offer_traits.gd
+msgid "Odd hours: Departs at 06:00 or 22:00, outside the usual 07:00 to 21:00 window."
+msgstr ""
+
+#: landside/view/vehicle_inspect.gd
+msgctxt "vehicle"
+msgid "Bus"
+msgstr ""
+
+#: ui/build_menu_catalog.gd
+msgctxt "build menu"
+msgid "Break room"
+msgstr ""
+
+#: ui/checklist.gd
+msgid "Place an Exit to the plane"
+msgstr ""
+
+#: ui/checklist.gd
+msgid "Passengers board planes through an Exit door."
+msgstr ""
+
+#: ui/checklist.gd
+msgid "Connect Gate Desk to an Exit to the plane with a clear path"
+msgstr ""
+
+#: ui/checklist.gd
+msgid "Place the Gate Desk near an unobstructed Exit to the plane."
+msgstr ""
+
+#: ui/goals_card.gd
+msgid "Goals ({count})"
+msgstr ""
+
+#: ui/goals_card.gd
+msgid "Expand goals"
+msgstr ""
+
+#: ui/goals_card.gd
+msgid "Airport Goals"
+msgstr ""
+
+#: ui/goals_card.gd
+msgid "−"
+msgstr ""
+
+#: ui/goals_card.gd
+msgid "Collapse goals"
+msgstr ""
+
+#: ui/goals_card.gd
+msgid "Goal completed"
+msgstr ""
+
+#: ui/goals_card.gd
+msgid "{title} (+${reward})"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Help & Hints"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "X"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Guide"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Past Calls"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Auto-hints: On"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Auto-hints: Off"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Opening & Staffing"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Build a Check-in Desk, Security Scanner, and Gate Desk, then hire at least one Check-in Agent and Security Officer from Staff. Your airport opens once staff reach their posts."
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Building & Smart-Build"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Drag to lay Floor, Walls, or Rooms, or pick a Smart-Build room to stamp a ready layout. Press R to rotate before placing, Ctrl+Z to undo, or Remove to refund built items."
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Airline Offers & Planner"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Open Offers at the top to review airline contracts and charter flights. Check whether an offer fits your gates before accepting, and open Planner (P) to inspect schedules or move flights."
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Security & Baggage"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Security Lanes clear queues faster than single scanners. Connect the back of Check-in Desks to a Bag Room with Belts and Carts, and build a Baggage Claim room for arrivals."
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Arrivals & Pickup"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Place Curb Bays and a Surface Lot outside the terminal so taxis and cars drop off and pick up passengers without blocking road traffic."
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Controls & Shortcuts"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "WASD / Arrows: pan camera   Q / E: rotate   Wheel: zoom   Space: pause   Shift+1/2/3: speed   B: Departures   P: Planner   M: Mood   H: Help & Hints   Esc: close or menu."
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Tier 1 (Start): check-in, security, gate desk, seats, toilets, land."
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Tier {tier}: {items}"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Unlocked Tiers (Tier {tier})"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Terminal Manager · Your first day at the airport"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Welcome aboard! Build a check-in desk, scanner, and gate from Operations. Hire staff to open the terminal."
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Gotta Air · Station manager"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "{speaker} · {title}"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Terminal Manager"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "New facilities unlocked."
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Terminal Manager · Tier {tier} unlocked"
+msgstr ""
+
+#: ui/help_sheet.gd
+msgid "Tips Seen"
+msgstr ""
+
+#: ui/hints.gd
+msgid "Hint ({key} opens Help & Hints)"
+msgstr ""
+
+#: ui/hints.gd
+msgid "Help & Hints ({key})"
+msgstr ""
+
+#: ui/offer_card_view.gd
+msgid "Charter"
+msgstr ""
+
+#: ui/offer_card_view.gd
+msgid "Small"
+msgstr ""
+
+#: ui/offer_card_view.gd
+msgid "Medium"
+msgstr ""
+
+#: ui/offer_card_view.gd
+msgid "Large"
+msgstr ""
+
+#: ui/offer_card_view.gd
+msgid "Small plane: Fits Small, Medium, and Large runways."
+msgstr ""
+
+#: ui/offer_card_view.gd
+msgid "Medium plane: Needs at least a Medium runway and stand."
+msgstr ""
+
+#: ui/offer_card_view.gd
+msgid "Large plane: Needs a Large runway and stand."
+msgstr ""
+
+#: ui/offer_panel.gd
+msgid "Airline Contracts"
+msgstr ""
+
+#: ui/offer_panel.gd
+msgid "Daily contracts run every day — weigh perks against penalties before signing."
+msgstr ""
+
+#: ui/offer_panel.gd
+msgid "Pass today's offers"
+msgstr ""
+
+#: ui/offer_panel.gd
+msgid "Passed today's offers. New offers arrive at midnight."
+msgstr ""
+
+#: ui/offer_panel.gd
+msgid "Picked today's route — new offers tomorrow."
+msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "{hired} · {active} active"
+msgstr ""

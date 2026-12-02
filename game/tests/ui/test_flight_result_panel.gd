@@ -243,3 +243,22 @@ func test_the_title_names_the_flight_not_its_day_occurrence() -> void:
 func test_a_flight_id_with_no_day_suffix_keeps_its_title() -> void:
 	var summary := {"flight": "GMF1", "made": 0, "missed": 0, "reasons": []}
 	assert_str(FlightResultPanel.text_for(summary).split("\n")[0]).is_equal("GMF1 result")
+
+
+func test_zero_passenger_closure_emits_no_result_card_while_real_misses_do() -> void:
+	_world.run_to(21)
+	_hud.refresh()
+	assert_bool(_hud.is_result_open()).is_false()
+	var stack := _hud.find_child("AlertStack", false, false) as AlertStack
+	assert_array(stack.history_lines()).is_empty()
+	# Closing a real flight followed by a 0-pax flight in the same refresh batch shows the real one.
+	_world.flights.add_flight("GMF202", PassengerTestWorld.starts_with(100, 200))
+	_world.flights.add_flight("GMF303", PassengerTestWorld.starts_with(100, 200), "B")
+	_world.sim.spawn_now("GMF202")
+	_world.run_to(201)
+	_hud.refresh()
+	assert_bool(_hud.is_result_open()).is_true()
+	assert_str(_hud.result_text()).contains("GMF202 result")
+	assert_str(_hud.result_text()).contains("Missed 1")
+	var card := _hud.find_child("FlightResultPanel", true, false) as FlightResultPanel
+	assert_str(String(card.theme_type_variation)).is_equal("HudCardCoral")

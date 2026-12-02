@@ -1531,7 +1531,8 @@ func _trait_row(offer: Dictionary) -> HFlowContainer:
 		var badge := OfferCardView.TraitPill.new()
 		badge.name = "CharterTerms"
 		badge.text = tr("No exit fee")
-		badge.tooltip_text = OfferTraits.tooltip_for("charter", offer)
+		var charter_tip := OfferTraits.tooltip_for("charter", offer)
+		badge.tooltip_text = charter_tip
 		badge.mouse_filter = Control.MOUSE_FILTER_PASS
 		badge.theme_type_variation = &"HudGoodText"
 		badge.add_theme_font_size_override(
