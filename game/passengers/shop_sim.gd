@@ -98,19 +98,19 @@ const RETRY_TICKS := 100
 ## landside kiosk does not block later airside or boredom visits.
 const BROWSE_RETRY_TICKS := 120
 ## After a visit, no visit is considered for this long.
-const BROWSE_COOLDOWN_TICKS := 1200
+const BROWSE_COOLDOWN_TICKS := 1050
 ## Spare-time browsing: how near a browse slot a walking or gate-waiting
 ## passenger must pass, by octile distance first and then by path; airside and
 ## arriving passengers browse more.
 const BROWSE_REACH_MM := 7000
 const NEAR_AIRSIDE_BROWSE_REACH_MM := 8000
-const AIRSIDE_BROWSE_REACH_MM := 20000
+const AIRSIDE_BROWSE_REACH_MM := 30000
 const ARRIVAL_BROWSE_REACH_MM := 15000
 ## A spare-time browser drops in only with this much spare beyond the margin.
-const SPARE_TICKS := 100
-## Share of passengers willing to detour past near-door reach or leave a gate
-## seat for a spare-time shop browse.
-const GATE_BROWSE_PERCENT := 15
+const SPARE_TICKS := 80
+## Share of airside passengers willing to detour past near-door reach or leave
+## a gate seat for a spare-time shop browse.
+const GATE_BROWSE_PERCENT := 24
 ## The share of the spend a fallback visit pays, and the mood it costs, once,
 ## when it settles. Tuning values.
 const FALLBACK_SHARE := 0.5

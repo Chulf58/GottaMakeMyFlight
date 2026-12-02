@@ -28,10 +28,11 @@ func after_test() -> void:
 
 
 ## A world with both rooms of the reference layout set to `venue`.
-func _world(venue: StringName) -> PassengerTestWorld:
+func _world(venue: StringName, starts: Array[int] = []) -> PassengerTestWorld:
 	var grid := BuildGrid.new()
 	CafeTestLayout.build(grid, false, venue)
-	var world := PassengerTestWorld.make(grid, FlightSim.schedule_starts(0))
+	var flight_starts := FlightSim.schedule_starts(0) if starts.is_empty() else starts
+	var world := PassengerTestWorld.make(grid, flight_starts)
 	_worlds.append(world)
 	return world
 
@@ -47,11 +48,13 @@ func _guest(world: PassengerTestWorld, stage: Passenger.Stage) -> Passenger:
 	return p
 
 
-## What one airside visit to `venue` did: {"order": ticks from the start of the
+## What one airside visit to `venue` did when boarding has already opened (so
+## minimum dwell runs without lingering): {"order": ticks from the start of the
 ## order to the guest getting up, "amount": paid, "mood": mood gained}.
 func _measure(venue: StringName) -> Dictionary:
-	var world := _world(venue)
+	var world := _world(venue, PassengerTestWorld.starts_with(500, 2600))
 	var p := _guest(world, Passenger.Stage.TO_GATE)
+	assert_int(p.stage).is_equal(Passenger.Stage.TO_GATE)
 	(
 		assert_bool(world.sim.cafes.try_visit(p))
 		. override_failure_message("%s refused a guest with all the time there is" % venue)

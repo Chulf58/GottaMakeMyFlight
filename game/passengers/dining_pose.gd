@@ -51,6 +51,9 @@ static func seated_weight(sim: PassengerSim, p: Passenger, visit: CafeVisit) -> 
 		return 0.0
 	var spent := sim.tick - p.stage_tick
 	var left := maxi(visit.dwell_end - sim.tick, 0)
+	var linger_until := CafeSim.linger_end(p, visit)
+	if sim.tick < linger_until:
+		left = maxi(left, linger_until - sim.tick)
 	var edge := mini(spent, left)
 	return smoothstep(0.0, 1.0, clampf(edge / float(EASE_TICKS), 0.0, 1.0))
 

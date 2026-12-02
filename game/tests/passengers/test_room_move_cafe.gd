@@ -66,7 +66,7 @@ func _guest_to(stage: Passenger.Stage) -> Passenger:
 	p.hunger = 0
 	p.cafe_cooldown = 1000000
 	var started := false
-	while p.stage != stage and _world.clock.tick < 1400:
+	while p.stage != stage and _world.clock.tick < 1700:
 		_world.step()
 		if not started and p.stage == Passenger.Stage.TO_GATE:
 			started = _cafes().try_visit(p)
