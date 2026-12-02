@@ -66,7 +66,7 @@ func _guest() -> Passenger:
 
 
 func _run_to_stage(p: Passenger, stage: Passenger.Stage) -> void:
-	while p.stage != stage and _world.clock.tick < 1400:
+	while p.stage != stage and _world.clock.tick < 1700:
 		_world.step()
 	assert_int(p.stage).is_equal(stage)
 

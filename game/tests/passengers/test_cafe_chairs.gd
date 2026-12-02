@@ -84,7 +84,7 @@ func _guest() -> Passenger:
 
 
 func _run_to_stage(p: Passenger, stage: Passenger.Stage) -> void:
-	while p.stage != stage and _world.clock.tick < 1400:
+	while p.stage != stage and _world.clock.tick < 1700:
 		_world.step()
 	assert_int(p.stage).is_equal(stage)
 
@@ -313,7 +313,7 @@ func test_dining_pose_applies_by_piece_during_seated_stage_and_clears_on_exit() 
 			else:
 				assert_float(pose_fl.z).is_equal_approx(rest_fl.z, 0.005)
 		var cleared := [false, false]
-		while (not cleared[0] or not cleared[1]) and _world.clock.tick < 1400:
+		while (not cleared[0] or not cleared[1]) and _world.clock.tick < 1700:
 			_world.step()
 			for idx in 2:
 				if not cleared[idx] and guests[idx].stage == Passenger.Stage.CAFE_STANDING_UP:

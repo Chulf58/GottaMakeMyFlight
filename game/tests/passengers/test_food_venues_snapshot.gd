@@ -84,7 +84,9 @@ func test_a_restaurant_visit_saved_while_seated_plays_on_exactly() -> void:
 	assert_int(visit_b.dwell_end - guest.stage_tick).is_equal(
 		RoomTypes.get_type(&"restaurant").dwell_ticks
 	)
-	var end := visit_a.dwell_end + 200
+	var end := maxi(
+		visit_a.dwell_end + 200, a.flights.boarding_window(PassengerTestWorld.FLIGHT).x + 200
+	)
 	a.run_to(end)
 	b.run_to(end)
 	print("balance a %d, b %d" % [a.sim.wallet.balance, b.sim.wallet.balance])
@@ -103,7 +105,9 @@ func test_a_bar_visit_saved_while_ordering_plays_on_exactly() -> void:
 	assert_int(visit_a.service_end - guest.stage_tick).is_equal(
 		RoomTypes.get_type(&"bar").order_ticks
 	)
-	var end := visit_a.service_end + 600
+	var end := maxi(
+		visit_a.service_end + 600, a.flights.boarding_window(PassengerTestWorld.FLIGHT).x + 200
+	)
 	a.run_to(end)
 	b.run_to(end)
 	assert_int(b.sim.wallet.balance).is_equal(a.sim.wallet.balance)

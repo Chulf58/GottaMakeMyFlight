@@ -50,7 +50,7 @@ func _guest(stage: Passenger.Stage) -> Passenger:
 
 
 func _run_to_stage(p: Passenger, stage: Passenger.Stage) -> void:
-	while p.stage != stage and _world.clock.tick < 1400:
+	while p.stage != stage and _world.clock.tick < 1700:
 		_world.step()
 	assert_int(p.stage).is_equal(stage)
 
@@ -87,7 +87,7 @@ func test_a_full_airside_visit_pays_once_into_the_wallet_then_signals() -> void:
 	assert_int(p.hunger).is_less_equal(1)
 	assert_int(_world.sim.wallet.balance).is_equal(visit.amount)
 	assert_array(_paid).is_equal([[p.id, _ids["air_room"], visit.amount, visit.amount]])
-	_world.run_to(1000)
+	_world.run_to(1800)
 	assert_int(_world.sim.wallet.balance).is_equal(visit.amount)
 	assert_int(_paid.size()).is_equal(1)
 

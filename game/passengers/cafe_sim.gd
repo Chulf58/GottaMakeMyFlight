@@ -165,16 +165,17 @@ const BROWSE_RETRY_TICKS := 120
 ## passengers browse more.
 const BROWSE_REACH_MM := 5500
 const NEAR_AIRSIDE_BROWSE_REACH_MM := 8500
-const AIRSIDE_BROWSE_REACH_MM := 20000
+const AIRSIDE_BROWSE_REACH_MM := 30000
 const ARRIVAL_BROWSE_REACH_MM := 15000
-## A browser drops in only with this much spare beyond the margin. Boarding
-## caps the spare: in the reference flight a passenger who reaches the gate
-## early has about 220 ticks beyond the margin, whatever it does before.
-const BROWSE_SPARE_TICKS := 120
-const BROWSE_COOLDOWN_TICKS := 1200
-## Share of passengers willing to detour past near-door reach or leave a gate
-## seat for a spare-time cafe browse.
-const GATE_BROWSE_PERCENT := 15
+## A browser drops in only with this much spare beyond the margin.
+const BROWSE_SPARE_TICKS := 60
+const BROWSE_COOLDOWN_TICKS := 600
+## Share of airside passengers willing to detour past near-door reach or leave
+## a gate seat to kill time at a bar, restaurant, or cafe.
+const GATE_BROWSE_PERCENT := 60
+## Safety lead before visit.deadline at which a lingering sit-down guest stands
+## up as COMPLETE so boarding-file growth never turns a lingering stay SHORT.
+const LINGER_SAFETY_TICKS := PassengerSim.BEAT_TICKS
 ## Spend in whole percent: mood 0 spends 80% of the base, 100 spends 120%.
 const MOOD_SPEND_MIN := 80
 const MOOD_SPEND_SPAN := 40
@@ -298,7 +299,7 @@ func plan_visit(p: Passenger, browsing := false) -> Dictionary:
 	refresh()
 	# The nearest venue whose whole visit fits: a restaurant that would not
 	# fit does not stop a guest from taking a stall or cafe further away.
-	for plan in _plans(p, _reach_mm(p) if browsing else 0):
+	for plan in _plans(p, _browse_reach_mm(p) if browsing else 0, browsing):
 		var arrival := _visit_arrival(p, plan["legs"])
 		if browsing:
 			arrival += BROWSE_SPARE_TICKS
@@ -507,8 +508,15 @@ func step(p: Passenger) -> void:
 				visit.dwell_end = p.stage_tick + dwell
 		Passenger.Stage.CAFE_SEATED:
 			if _sim.tick >= visit.dwell_end:
-				visit.outcome = CafeVisit.Outcome.COMPLETE
-				_stand(p, visit)
+				if should_linger(p, visit, _sim.tick) and not _should_yield_seat(p, visit):
+					# Keep dwell_end == stage_tick + dwell_ticks while lingering so
+					# CafeSnapshot validation and table relocations stay unchanged.
+					var dwell := ServiceTypes.find_def(visit.venue).dwell_ticks
+					visit.dwell_end = _sim.tick + 1
+					p.stage_tick = visit.dwell_end - dwell
+				else:
+					visit.outcome = CafeVisit.Outcome.COMPLETE
+					_stand(p, visit)
 		Passenger.Stage.CAFE_STANDING_UP:
 			if _sim.tick - p.stage_tick >= up_ticks(p, visit.piece) + turn_back_hold(p, visit):
 				if visit.relocation != null and visit.relocation.returns():
@@ -719,12 +727,33 @@ func rederive() -> void:
 				visit.venue = svc.id
 
 
+## Tick until which a seated guest at a sit-down food/drink venue lingers past
+## minimum dwell: boarding opening or LINGER_SAFETY_TICKS before visit.deadline.
+## Returns 0 for non-lingering visits (walk-on stalls, landside, arrivals).
+static func linger_end(p: Passenger, visit: CafeVisit) -> int:
+	if visit == null or visit.walk_on():
+		return 0
+	if visit.resume_stage != Passenger.Stage.TO_GATE or not p.is_departing():
+		return 0
+	if p.boarding_tick <= 0:
+		return 0
+	return mini(p.boarding_tick, visit.deadline - LINGER_SAFETY_TICKS)
+
+
+## Whether a seated guest at a sit-down food/drink venue should linger past its
+## minimum dwell rather than returning to a gate seat.
+static func should_linger(p: Passenger, visit: CafeVisit, tick: int) -> bool:
+	return tick < linger_end(p, visit)
+
+
 ## The visits `p` could start, nearest cafe by path first, ties to the lower
 ## room id: one per cafe whose soonest counter has room in its queue and which
 ## has a free seat reachable from that counter. With `reach_mm` above 0, only
 ## cafes whose order spot is that near, by octile distance and then by path.
-## Empty when there is none.
-func _plans(p: Passenger, reach_mm := 0) -> Array[Dictionary]:
+## Airside kill-time browsers prefer sit-down venues (bars/restaurants first,
+## then cafes) ahead of walk-on stalls. Empty when there is none.
+func _plans(p: Passenger, reach_mm := 0, browsing := false) -> Array[Dictionary]:
+	var prefer_sit_down := browsing and p.cleared and p.is_departing()
 	var found: Array[Dictionary] = []
 	for cafe in layout.cafes:
 		var counter := _soonest_counter(cafe)
@@ -749,6 +778,7 @@ func _plans(p: Passenger, reach_mm := 0) -> Array[Dictionary]:
 			"mm": mm,
 			"room": cafe["room"],
 			"type": cafe["type"],
+			"rank": _browse_venue_rank(venue_def) if prefer_sit_down else 0,
 			"counter": counter,
 			"seat": seat,
 			"route": route,
@@ -768,6 +798,8 @@ func _plans(p: Passenger, reach_mm := 0) -> Array[Dictionary]:
 		found.append(plan)
 	found.sort_custom(
 		func(a: Dictionary, b: Dictionary) -> bool:
+			if a["rank"] != b["rank"]:
+				return a["rank"] < b["rank"]
 			if a["mm"] != b["mm"]:
 				return a["mm"] < b["mm"]
 			if a["room"] != b["room"]:
@@ -775,6 +807,14 @@ func _plans(p: Passenger, reach_mm := 0) -> Array[Dictionary]:
 			return a["counter"]["id"] < b["counter"]["id"]
 	)
 	return found
+
+
+static func _browse_venue_rank(venue_def: ServiceDef) -> int:
+	if venue_def.walk_on:
+		return 2
+	if venue_def.id == &"bar" or venue_def.id == &"restaurant":
+		return 0
+	return 1
 
 
 ## The placement (Relocation.placement()) of the table piece `seat` is at.
@@ -1011,6 +1051,134 @@ func _reach_mm(p: Passenger) -> int:
 	if p.is_arriving():
 		return ARRIVAL_BROWSE_REACH_MM
 	return AIRSIDE_BROWSE_REACH_MM if p.cleared else BROWSE_REACH_MM
+
+
+func _browse_reach_mm(p: Passenger) -> int:
+	return _reach_mm(p) if _is_gate_browser(p) else _near_reach_mm(p)
+
+
+func _should_yield_seat(p: Passenger, visit: CafeVisit) -> bool:
+	refresh()
+	var cafe := _cafe_by_room(visit.room)
+	if cafe.is_empty() or _has_free_seat(cafe):
+		return false
+	for other_id: int in _visits:
+		if other_id == p.id:
+			continue
+		var ov: CafeVisit = _visits[other_id]
+		if ov.room != visit.room or ov.walk_on():
+			continue
+		var op := _sim.get_passenger(other_id)
+		if op == null:
+			continue
+		if (
+			op.stage == Passenger.Stage.CAFE_STANDING_UP
+			and (ov.relocation == null or not ov.relocation.returns())
+		):
+			return false
+		if (
+			op.stage == Passenger.Stage.CAFE_SEATED
+			and should_linger(op, ov, _sim.tick)
+			and (
+				_sim.tick >= ov.dwell_end
+				and (
+					op.stage_tick < p.stage_tick or (op.stage_tick == p.stage_tick and op.id < p.id)
+				)
+			)
+		):
+			return false
+	return _room_under_pressure(cafe, visit.seat)
+
+
+func _cafe_by_room(room_id: int) -> Dictionary:
+	for cafe in layout.cafes:
+		if int(cafe["room"]) == room_id:
+			return cafe
+	return {}
+
+
+func _has_free_seat(cafe: Dictionary) -> bool:
+	for seat in cafe["seats"]:
+		if not _seats.has(seat["key"]):
+			return true
+	return false
+
+
+func _room_under_pressure(cafe: Dictionary, vacated_seat: Dictionary) -> bool:
+	var room_id: int = cafe["room"]
+	for id: int in _visits:
+		var v: CafeVisit = _visits[id]
+		if (
+			v.room == room_id
+			and not v.walk_on()
+			and not v.served
+			and _seats.get(v.seat_key, 0) != v.passenger
+		):
+			return true
+	for id: int in _sim.passenger_ids():
+		var q := _sim.get_passenger(id)
+		if q != null and _passenger_wants_room(q, cafe, vacated_seat):
+			return true
+	return false
+
+
+func _passenger_wants_room(q: Passenger, cafe: Dictionary, vacated_seat: Dictionary) -> bool:
+	if (
+		not START_STAGES.has(q.stage)
+		or StageKinds.visit_facility(_sim, q) != StageKinds.Facility.NONE
+		or q.cafe_cooldown > _sim.tick + BROWSE_RETRY_TICKS
+	):
+		return false
+	var hungry := q.hunger >= HUNGRY_AT
+	var reach := 0 if hungry else _candidate_browse_reach(q)
+	if reach < 0:
+		return false
+	var counter := _soonest_counter(cafe)
+	if counter.is_empty():
+		return false
+	var lane: Array = counter["lane"]
+	if reach > 0 and Passenger.octile_mm(q.at, lane[0]) > reach:
+		return false
+	var route := _route(q, lane[queue_of(counter["id"]).size()])
+	if route.is_empty() or (reach > 0 and int(route["mm"]) > reach):
+		return false
+	var venue_def := ServiceTypes.find_def(cafe["type"])
+	var seat: Dictionary = vacated_seat if not vacated_seat.is_empty() else cafe["seats"][0]
+	var piece := _placement_of(seat)
+	var legs := {
+		"pre_ticks": ParkRecovery.stand_up_ticks(q) if q.stage == Passenger.Stage.SEATED else 0,
+		"to_queue_mm": int(route["mm"]),
+		"order_ticks": _order_ticks(counter["id"], cafe["type"]) + QUEUE_LAG_TICKS,
+		"to_seat_mm": 0,
+		"sit_ticks": sit_ticks(q, piece),
+		"up_ticks": up_ticks(q, piece),
+		"dwell_ticks": venue_def.dwell_ticks,
+		"leave_cell": seat["approach"],
+		"resume_stage": _resume_stage(q),
+		"walk_on": false,
+	}
+	var arrival := CafeForecast.visit_arrival(_sim, q, legs)
+	if not hungry:
+		arrival += BROWSE_SPARE_TICKS
+	return CafeForecast.admits(_sim, q, arrival)
+
+
+func _candidate_browse_reach(q: Passenger) -> int:
+	var walking := (
+		q.is_moving()
+		and (
+			q.stage
+			in [
+				Passenger.Stage.TO_SECURITY,
+				Passenger.Stage.TO_GATE,
+				Passenger.Stage.TO_ROAD_EXIT,
+			]
+		)
+	)
+	var at_gate := q.stage in [Passenger.Stage.SEATED, Passenger.Stage.STANDING]
+	if (not walking and not at_gate) or (not walking and not _is_gate_browser(q)):
+		return -1
+	return _browse_reach_mm(q)
 
 
 static func _is_gate_browser(p: Passenger) -> bool:

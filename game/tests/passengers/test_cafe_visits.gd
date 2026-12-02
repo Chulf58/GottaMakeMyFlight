@@ -160,7 +160,7 @@ func test_an_airside_visit_runs_every_stage_and_resumes_to_the_gate() -> void:
 	assert_array(_cafes().queue_of(_ids["air_counter"])).is_equal([p.id])
 	assert_int(p.stage).is_equal(Passenger.Stage.CAFE_WALK)
 	var started := _world.clock.tick
-	_run_until_resumed(p, 1400)
+	_run_until_resumed(p, 1700)
 	print("visit %d..%d stages %s" % [started, _world.clock.tick, _visit_stages(p.id)])
 	assert_array(_visit_stages(p.id)).is_equal(VISIT_STAGES)
 	assert_int(visit.outcome).is_equal(CafeVisit.Outcome.COMPLETE)
@@ -178,7 +178,7 @@ func test_a_landside_visit_starts_after_check_in_and_resumes_to_security() -> vo
 	assert_bool(_cafes().try_visit(p)).is_true()
 	assert_int(_cafes().visit_of(p.id).room).is_equal(_ids["land_room"])
 	assert_int(p.station).is_equal(0)
-	_run_until_resumed(p, 1400)
+	_run_until_resumed(p, 1700)
 	assert_array(_visit_stages(p.id)).is_equal(VISIT_STAGES)
 	assert_int(p.stage).is_equal(Passenger.Stage.TO_SECURITY)
 	assert_bool(p.cleared).is_false()
@@ -197,7 +197,7 @@ func test_a_seated_gate_passenger_stands_up_first_and_frees_its_gate_seat() -> v
 		_world.step()
 	assert_int(p.stage).is_equal(Passenger.Stage.CAFE_WALK)
 	assert_int(p.seat_object).is_equal(0)
-	_run_until_resumed(p, 1400)
+	_run_until_resumed(p, 1700)
 	assert_array(_visit_stages(p.id)).is_equal(VISIT_STAGES)
 	assert_int(p.stage).is_in([Passenger.Stage.TO_GATE, Passenger.Stage.TO_EXIT])
 
@@ -277,7 +277,7 @@ func test_a_seated_guest_past_its_deadline_leaves_early() -> void:
 	assert_int(p.stage).is_equal(Passenger.Stage.CAFE_STANDING_UP)
 	assert_int(_world.clock.tick).is_less(dwell_end)
 	assert_int(visit.outcome).is_equal(CafeVisit.Outcome.SHORT)
-	_run_until_resumed(p, 1400)
+	_run_until_resumed(p, 1700)
 	assert_int(p.stage).is_equal(Passenger.Stage.TO_GATE)
 
 
