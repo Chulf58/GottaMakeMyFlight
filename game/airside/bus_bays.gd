@@ -5,6 +5,15 @@ extends RefCounted
 
 const BAY_LENGTH_M := 16.0
 const BAY_WIDTH_M := 6.0
+const MARKING_LIFT_M := 0.012
+const BOX_INSET_M := 0.30
+const BOX_LINE_W := 0.26
+const STOP_END_INSET_M := 1.40
+const STOP_BAR_THICK_M := 0.30
+const CURB_STRIPE_W := 0.48
+const CURB_STRIPE_DEPTH := 1.05
+const CURB_STRIPE_STEP := 0.96
+const CURB_STRIPE_GAP_M := 0.38
 
 
 ## World xz rectangle for the bus bay outside `stand`'s exit door, or empty
@@ -109,29 +118,186 @@ static func nearest_bus_exit(
 	return 0
 
 
-## Yellow/white painted curb marking mesh placed just above the apron for a bus
-## bay rectangle.
+## Yellow/white painted bus-bay stop box outline and crosswalk-style boarding
+## strip lifted cleanly above the apron slab for a bus bay rectangle.
 static func make_marking_mesh(bay: Rect2) -> MeshInstance3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.92, 0.78, 0.22, 0.85)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.roughness = 0.8
-	var im := ImmediateMesh.new()
-	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES, mat)
-	var min_x := bay.position.x + 0.35
-	var max_x := bay.end.x - 0.35
-	var min_z := bay.position.y + 0.35
-	var max_z := bay.end.y - 0.35
-	var t := 0.22
-	var y := 0.03
-	_add_quad(im, min_x, min_z, max_x, min_z + t, y)
-	_add_quad(im, min_x, max_z - t, max_x, max_z, y)
-	_add_quad(im, min_x, min_z + t, min_x + t, max_z - t, y)
-	_add_quad(im, max_x - t, min_z + t, max_x, max_z - t, y)
-	im.surface_end()
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var index := PackedInt32Array()
+	var c := bay.get_center()
+	var y := PlaneView.ground_height_at(Vector3(c.x, 0.0, c.y)) + MARKING_LIFT_M
+	var min_x := bay.position.x + BOX_INSET_M
+	var max_x := bay.end.x - BOX_INSET_M
+	var min_z := bay.position.y + BOX_INSET_M
+	var max_z := bay.end.y - BOX_INSET_M
+	_add_quad(
+		verts,
+		normals,
+		uvs,
+		index,
+		min_x,
+		min_z,
+		max_x,
+		min_z + BOX_LINE_W,
+		y,
+		TaxiPaving.MARKING_UV
+	)
+	_add_quad(
+		verts,
+		normals,
+		uvs,
+		index,
+		min_x,
+		max_z - BOX_LINE_W,
+		max_x,
+		max_z,
+		y,
+		TaxiPaving.MARKING_UV
+	)
+	_add_quad(
+		verts,
+		normals,
+		uvs,
+		index,
+		min_x,
+		min_z + BOX_LINE_W,
+		min_x + BOX_LINE_W,
+		max_z - BOX_LINE_W,
+		y,
+		TaxiPaving.MARKING_UV
+	)
+	_add_quad(
+		verts,
+		normals,
+		uvs,
+		index,
+		max_x - BOX_LINE_W,
+		min_z + BOX_LINE_W,
+		max_x,
+		max_z - BOX_LINE_W,
+		y,
+		TaxiPaving.MARKING_UV
+	)
+	if bay.size.x >= bay.size.y:
+		var sx0 := bay.position.x + STOP_END_INSET_M
+		var sx1 := bay.end.x - STOP_END_INSET_M
+		var sz0 := min_z + 0.95
+		var sz1 := max_z - 0.95
+		_add_quad(
+			verts,
+			normals,
+			uvs,
+			index,
+			sx0,
+			sz0,
+			sx0 + STOP_BAR_THICK_M,
+			sz1,
+			y,
+			TaxiMarkings.WHITE_UV
+		)
+		_add_quad(
+			verts,
+			normals,
+			uvs,
+			index,
+			sx1 - STOP_BAR_THICK_M,
+			sz0,
+			sx1,
+			sz1,
+			y,
+			TaxiMarkings.WHITE_UV
+		)
+		var stripe_z1 := max_z - BOX_LINE_W - CURB_STRIPE_GAP_M
+		var stripe_z0 := stripe_z1 - CURB_STRIPE_DEPTH
+		var x := sx0 + 1.0
+		while x + CURB_STRIPE_W <= sx1 - 0.8:
+			_add_quad(
+				verts,
+				normals,
+				uvs,
+				index,
+				x,
+				stripe_z0,
+				x + CURB_STRIPE_W,
+				stripe_z1,
+				y,
+				TaxiMarkings.WHITE_UV
+			)
+			x += CURB_STRIPE_STEP
+	else:
+		var sz0 := bay.position.y + STOP_END_INSET_M
+		var sz1 := bay.end.y - STOP_END_INSET_M
+		var sx0 := min_x + 0.95
+		var sx1 := max_x - 0.95
+		_add_quad(
+			verts,
+			normals,
+			uvs,
+			index,
+			sx0,
+			sz0,
+			sx1,
+			sz0 + STOP_BAR_THICK_M,
+			y,
+			TaxiMarkings.WHITE_UV
+		)
+		_add_quad(
+			verts,
+			normals,
+			uvs,
+			index,
+			sx0,
+			sz1 - STOP_BAR_THICK_M,
+			sx1,
+			sz1,
+			y,
+			TaxiMarkings.WHITE_UV
+		)
+		var stripe_x0 := min_x + BOX_LINE_W + CURB_STRIPE_GAP_M
+		var stripe_x1 := stripe_x0 + CURB_STRIPE_DEPTH
+		var rstripe_x1 := max_x - BOX_LINE_W - CURB_STRIPE_GAP_M
+		var rstripe_x0 := rstripe_x1 - CURB_STRIPE_DEPTH
+		var z := sz0 + 1.0
+		while z + CURB_STRIPE_W <= sz1 - 0.8:
+			_add_quad(
+				verts,
+				normals,
+				uvs,
+				index,
+				stripe_x0,
+				z,
+				stripe_x1,
+				z + CURB_STRIPE_W,
+				y,
+				TaxiMarkings.WHITE_UV
+			)
+			_add_quad(
+				verts,
+				normals,
+				uvs,
+				index,
+				rstripe_x0,
+				z,
+				rstripe_x1,
+				z + CURB_STRIPE_W,
+				y,
+				TaxiMarkings.WHITE_UV
+			)
+			z += CURB_STRIPE_STEP
+	var mesh := ArrayMesh.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = index
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, TaxiMarkings.material())
 	var node := MeshInstance3D.new()
 	node.name = "BusBayMarking"
-	node.mesh = im
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.mesh = mesh
 	return node
 
 
@@ -198,11 +364,25 @@ static func _rects_overlap(bay: Rect2, others: Array[Rect2]) -> bool:
 
 
 static func _add_quad(
-	im: ImmediateMesh, x0: float, z0: float, x1: float, z1: float, y: float
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array,
+	x0: float,
+	z0: float,
+	x1: float,
+	z1: float,
+	y: float,
+	uv: Vector2
 ) -> void:
-	im.surface_add_vertex(Vector3(x0, y, z0))
-	im.surface_add_vertex(Vector3(x1, y, z0))
-	im.surface_add_vertex(Vector3(x1, y, z1))
-	im.surface_add_vertex(Vector3(x0, y, z0))
-	im.surface_add_vertex(Vector3(x1, y, z1))
-	im.surface_add_vertex(Vector3(x0, y, z1))
+	if x1 <= x0 + 0.001 or z1 <= z0 + 0.001:
+		return
+	var base := verts.size()
+	verts.append(Vector3(x0, y, z0))
+	verts.append(Vector3(x1, y, z0))
+	verts.append(Vector3(x1, y, z1))
+	verts.append(Vector3(x0, y, z1))
+	for _i in 4:
+		normals.append(Vector3.UP)
+		uvs.append(uv)
+	index.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))

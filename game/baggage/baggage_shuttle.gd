@@ -25,14 +25,17 @@ const MAX_TRAVEL_TICKS := 140
 const UNLOAD_TICKS := 20
 const TRAVEL_TICKS_PER_M := 3.0
 const APRON_CLEAR_HALF_WIDTH_M := 0.85
-const AGENT_SIDE_CART_M := 0.75
+const CART_HALF_WIDTH_M := 0.42
+const CART_HALF_LENGTH_M := 0.90
+const CART_CLEARANCE_M := 0.48
+const AGENT_SIDE_CART_M := CART_HALF_WIDTH_M + CART_CLEARANCE_M
 const AGENT_END_OFFSET_M := 0.45
 const RAMP_WALK_MPS := 3.2
 const SMALL_CARGO_OFFSET := Vector3(-2.6, 0.0, 5.8)
 const LARGE_CARGO_OFFSET := Vector3(-5.0, 0.0, 1.5)
 const FALLBACK_CARGO_OFFSET := Vector3(-3.5, 0.0, 6.5)
 const ROUTE_PAD_CELLS := 4
-const SHUTTLE_OFFSET := Vector3(0.0, 0.0, -1.25)
+const SHUTTLE_OFFSET := Vector3(0.0, 0.0, -(CART_HALF_LENGTH_M + 0.50))
 
 var id := 0
 var cart_id := 0
@@ -144,11 +147,7 @@ func agent_pose_at(at_tick: int, grid: BuildGrid, bag_sim: BaggageSim = null) ->
 
 
 func _wait_bags_out_agent_pose(grid: BuildGrid) -> Dictionary:
-	var cart_pos := _cart_stand_pos(origin_world, pickup_world)
-	var handle_pos := Transform3D(Basis(Vector3.UP, origin_yaw), origin_world) * SHUTTLE_OFFSET
-	var wait_pos := cart_pos.lerp(handle_pos, 0.35)
-	if segment_hits_wall(grid, cart_pos, wait_pos, false):
-		wait_pos = cart_pos
+	var wait_pos := _cart_stand_pos(origin_world, origin_yaw, pickup_world)
 	wait_pos.y = ground_y(grid, wait_pos)
 	var to_end := Vector2(pickup_world.x - wait_pos.x, pickup_world.z - wait_pos.z)
 	var yaw := atan2(to_end.x, to_end.y) if to_end.length_squared() > 1e-5 else origin_yaw
@@ -402,7 +401,7 @@ static func segment_hits_wall(
 
 func _entry_agent_pose(at_tick: int, grid: BuildGrid) -> Dictionary:
 	var dest := (
-		_cart_stand_pos(origin_world, pickup_world)
+		_cart_stand_pos(origin_world, origin_yaw, pickup_world)
 		if inbound
 		else _end_stand_pos(pickup_world, origin_world)
 	)
@@ -431,7 +430,7 @@ func _entry_agent_pose(at_tick: int, grid: BuildGrid) -> Dictionary:
 func _transfer_out_agent_pose(at_tick: int, grid: BuildGrid, bag_sim: BaggageSim) -> Dictionary:
 	var end_world := _active_outbound_end_world(grid, bag_sim)
 	var end_pos := _end_stand_pos(end_world, origin_world)
-	var cart_pos := _cart_stand_pos(origin_world, end_world)
+	var cart_pos := _cart_stand_pos(origin_world, origin_yaw, end_world)
 	var span := maxi(1, load_step_ticks)
 	var leg_start := next_load_tick - span
 	var t := clampf(float(at_tick - leg_start) / float(span), 0.0, 1.0)
@@ -456,7 +455,7 @@ func _transfer_out_agent_pose(at_tick: int, grid: BuildGrid, bag_sim: BaggageSim
 func _transfer_in_agent_pose(at_tick: int, grid: BuildGrid, bag_sim: BaggageSim) -> Dictionary:
 	var drop_world := _active_inbound_end_world(grid, bag_sim)
 	var drop_pos := _end_stand_pos(drop_world, origin_world)
-	var cart_pos := _cart_stand_pos(origin_world, drop_world)
+	var cart_pos := _cart_stand_pos(origin_world, origin_yaw, drop_world)
 	var span := maxi(1, load_step_ticks)
 	var leg_start := next_load_tick - span
 	var t := clampf(float(at_tick - leg_start) / float(span), 0.0, 1.0)
@@ -512,12 +511,29 @@ static func _end_stand_pos(end_world: Vector3, cart_world: Vector3) -> Vector3:
 	return end_world + Vector3(dir.x, 0.0, dir.y)
 
 
-static func _cart_stand_pos(cart_world: Vector3, end_world: Vector3) -> Vector3:
-	var flat := Vector2(end_world.x - cart_world.x, end_world.z - cart_world.z)
-	if flat.length() <= AGENT_SIDE_CART_M + 0.05:
-		return cart_world
-	var dir := flat.normalized() * AGENT_SIDE_CART_M
-	return cart_world + Vector3(dir.x, 0.0, dir.y)
+## Closest world point at least `clearance_m` outside the oriented 1x2
+## baggage_cart footprint at `(cart_world, cart_yaw)` toward `end_world`.
+static func cart_clear_pos(
+	cart_world: Vector3, cart_yaw: float, end_world: Vector3, clearance_m := CART_CLEARANCE_M
+) -> Vector3:
+	var inv_rot := Basis(Vector3.UP, -cart_yaw)
+	var delta := end_world - cart_world
+	var local_dir := inv_rot * Vector3(delta.x, 0.0, delta.z)
+	var flat := Vector2(local_dir.x, local_dir.z)
+	var local_stand: Vector2
+	if flat.length_squared() < 1e-4:
+		local_stand = Vector2(0.0, -(CART_HALF_LENGTH_M + clearance_m))
+	else:
+		var ex := CART_HALF_WIDTH_M + clearance_m
+		var ez := CART_HALF_LENGTH_M + clearance_m
+		var t := 1.0 / maxf(absf(flat.x) / ex, absf(flat.y) / ez)
+		local_stand = flat * t
+	var world_off := Basis(Vector3.UP, cart_yaw) * Vector3(local_stand.x, 0.0, local_stand.y)
+	return cart_world + world_off
+
+
+static func _cart_stand_pos(cart_world: Vector3, cart_yaw: float, end_world: Vector3) -> Vector3:
+	return cart_clear_pos(cart_world, cart_yaw, end_world, CART_CLEARANCE_M)
 
 
 static func _room_bfs(grid: BuildGrid, origin_cell: Vector2i, room_rect: Rect2i) -> Dictionary:

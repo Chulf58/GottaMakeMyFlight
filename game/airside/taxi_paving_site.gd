@@ -100,8 +100,9 @@ static func on_site(flat: ArrayMesh) -> ArrayMesh:
 
 
 ## Cuts an overlay `flat` mesh (TaxiMarkings) along `_ramp_lines()` and lifts
-## every vertex by `lift_at()` so markings ride cleanly over the site ramp
-## without creating skirts.
+## every vertex onto `PlaneView.ground_height_at()` so painted markings ride
+## cleanly above both owned concrete slabs (y 0.2) and unowned asphalt ramps
+## without creating skirts or Z-fighting.
 static func lift_overlay(flat: ArrayMesh) -> ArrayMesh:
 	if flat.get_surface_count() == 0:
 		return flat
@@ -113,7 +114,7 @@ static func lift_overlay(flat: ArrayMesh) -> ArrayMesh:
 	var lines := _ramp_lines()
 	var out_verts := PackedVector3Array()
 	for v in verts:
-		out_verts.append(v + Vector3.UP * lift_at(v))
+		out_verts.append(v + Vector3.UP * PlaneView.ground_height_at(v))
 	var out_normals := normals.duplicate()
 	var out_uvs := uvs.duplicate()
 	var out_index := PackedInt32Array()
@@ -129,7 +130,7 @@ static func lift_overlay(flat: ArrayMesh) -> ArrayMesh:
 			for k in range(1, pts.size() - 1):
 				var base := out_verts.size()
 				for j in [0, k, k + 1]:
-					out_verts.append(pts[j] + Vector3.UP * lift_at(pts[j]))
+					out_verts.append(pts[j] + Vector3.UP * PlaneView.ground_height_at(pts[j]))
 					out_normals.append(Vector3.UP)
 					out_uvs.append(piece_uvs[j])
 				out_index.append_array(PackedInt32Array([base, base + 1, base + 2]))
