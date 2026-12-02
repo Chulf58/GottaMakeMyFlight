@@ -127,7 +127,7 @@ const PLAIN_FEE_PERCENT := 90
 ## TranslationServer.translate() of the same literals, because the POT
 ## extractor reads only literals.
 const PLAIN_LABEL := "Plain terms"
-const PLAIN_TIP := "No catch, and 10% less pay."
+const PLAIN_TIP := "Plain terms: No special perks or penalties, and 10% less pay."
 ## Percent chance a paired offer is level 2, by airline tier (RatingFormula.tier):
 ## tier 0 draws level 1 only, tier 1 mixes, tier 2 favours level 2.
 const LEVEL_2_CHANCE: Array[int] = [0, 50, 75]
@@ -269,9 +269,78 @@ static func card_labels(traits: Dictionary) -> PackedStringArray:
 ## The tooltips for card_labels' two labels.
 static func card_tips(traits: Dictionary) -> PackedStringArray:
 	if is_plain(traits):
-		return PackedStringArray([TranslationServer.translate("No catch, and 10% less pay."), ""])
+		return PackedStringArray(
+			[
+				TranslationServer.translate(
+					"Plain terms: No special perks or penalties, and 10% less pay."
+				),
+				"",
+			]
+		)
 	var index := int(traits["level"]) - 1
 	return PackedStringArray([tip_of(traits["up"], index), tip_of(traits["down"], index)])
+
+
+## Player-facing tooltip text for any offer trait, badge, or wave id (`trait_id`),
+## reading level or departure minute from `offer` when provided.
+static func tooltip_for(trait_id: String, offer: Dictionary = {}) -> String:
+	var normalized := trait_id.strip_edges().to_lower()
+	if normalized == "plain" or trait_id == PLAIN_LABEL:
+		return TranslationServer.translate(
+			"Plain terms: No special perks or penalties, and 10% less pay."
+		)
+	if normalized == "charter":
+		return TranslationServer.translate(
+			"Bonus one-time flight: Flies once today only, with no exit fee or daily commitment."
+		)
+	if normalized == "hub":
+		return TranslationServer.translate(
+			"Gold Hub Contract: +10% prestige fee bonus and +1 low-rating grace day."
+		)
+	if normalized == "morning_peak":
+		return TranslationServer.translate(
+			"Morning Peak +15%: Departs during the 07:00-10:00 rush with a 15% fare bonus included."
+		)
+	if normalized == "evening_peak":
+		return TranslationServer.translate(
+			"Evening Peak +15%: Departs during the 17:00-20:00 rush with a 15% fare bonus included."
+		)
+	if normalized == "peak":
+		var minute := int(offer.get("departure_minute", -1))
+		if minute >= 0:
+			var wave := OfferBoard.peak_wave(minute)
+			if wave == OfferBoard.PEAK_WAVE_MORNING:
+				return tooltip_for("morning_peak", offer)
+			if wave == OfferBoard.PEAK_WAVE_EVENING:
+				return tooltip_for("evening_peak", offer)
+		return TranslationServer.translate("Peak rush wave: +15% passenger fee included.")
+	if normalized == "loyal_bronze":
+		return TranslationServer.translate("Bronze loyalty: This airline's offers pay 5% more.")
+	if normalized == "loyal_silver":
+		return TranslationServer.translate("Silver loyalty: This airline's offers pay 10% more.")
+	if normalized == "loyal_gold":
+		return (
+			TranslationServer
+			. translate(
+				# gdlint:ignore = max-line-length
+				"Gold loyalty: This airline's offers pay 15% more and unlock Hub Contracts at {percent}%+ quality."
+			)
+			. format({"percent": AirportRating.quality_percent(OfferBoard.HUB_MIN_STARS)})
+		)
+	if TABLE.has(normalized):
+		var traits: Dictionary = offer.get("traits", {})
+		var level := 1
+		if (
+			not traits.is_empty()
+			and (
+				String(traits.get("up", "")) == normalized
+				or String(traits.get("down", "")) == normalized
+			)
+		):
+			level = clampi(int(traits.get("level", 1)), 1, 2)
+		return tip_of(normalized, level - 1)
+	push_error("OfferTraits.tooltip_for: unknown trait '%s'" % trait_id)
+	return ""
 
 
 ## Legacy binary loyal mark label kept for compatibility; OfferPanel renders tier badges.
@@ -329,47 +398,65 @@ static func tip_of(id: String, index: int) -> String:
 	var amount: int = TABLE[id]["values"][index]
 	match id:
 		TOP_FARE:
-			return TranslationServer.translate("Pays {percent}% more per passenger.").format(
-				{"percent": amount}
+			return (
+				TranslationServer
+				. translate(
+					"Top fare +{percent}%: Pays {percent}% more per passenger on every flight."
+				)
+				. format({"percent": amount})
 			)
 		SHOPPERS:
 			return (
 				TranslationServer
-				. translate("{percent}% of passengers come early with time to shop (usually 30%).")
+				. translate(
+					"{percent}% of passengers arrive early with time to shop and eat (usually 30%)."
+				)
 				. format({"percent": amount})
 			)
 		BAG_COVER:
 			if index == 0:
 				return (
 					TranslationServer
-					. translate("A missed bag costs {percent}% of the fee (usually 50%).")
+					. translate(
+						"Bag cover: A missed bag costs {percent}% of the passenger's fee (usually 50%)."
+					)
 					. format({"percent": amount})
 				)
 			return TranslationServer.translate(
-				"A missed bag costs nothing (usually 50% of the fee)."
+				"Full bag cover: Missed bags cost nothing (usually 50% of the passenger's fee)."
 			)
 		FULL_FLIGHT:
 			if index == 0:
-				return TranslationServer.translate("Booked from the top half of the plane's range.")
-			return TranslationServer.translate("Booked from the top quarter of the plane's range.")
+				return TranslationServer.translate(
+					"Full flight: Bookings are drawn from the top half of this plane's seat range."
+				)
+			return TranslationServer.translate(
+				"Packed flight: Bookings are drawn from the top quarter of this plane's seat range."
+			)
 		RUSH_CROWD:
 			return (
 				TranslationServer
-				. translate("{percent}% of passengers arrive late in a rush (usually 15%).")
+				. translate("{percent}% of passengers arrive late in a tight rush (usually 15%).")
 				. format({"percent": amount})
 			)
 		HEAVY_BAGS:
 			if index == 0:
 				return (
 					TranslationServer
-					. translate("A missed bag costs {percent}% of the fee (usually 50%).")
+					. translate(
+						"Heavy bags: A missed bag costs {percent}% of the passenger's fee (usually 50%)."
+					)
 					. format({"percent": amount})
 				)
-			return TranslationServer.translate("A missed bag costs the whole fee (usually 50%).")
+			return TranslationServer.translate(
+				"Very heavy bags: A missed bag costs the whole passenger fee (usually 50%)."
+			)
 		SIGNING_BONUS:
 			return (
 				TranslationServer
-				. translate("Pays ${amount} once, when this contract's first flight leaves.")
+				. translate(
+					"Signing bonus ${amount}: Paid once when this contract's first flight departs."
+				)
 				. format({"amount": amount})
 			)
 		LOYAL_AIRLINE:
@@ -377,24 +464,28 @@ static func tip_of(id: String, index: int) -> String:
 				TranslationServer
 				. translate(
 					# gdlint:ignore = max-line-length
-					"Counts double (+{days} days/day) toward airline loyalty tiers (Bronze +5%, Silver +10%, Gold +15%)."
+					"Loyal airline: Counts double (+{days} days/day) toward loyalty tiers (Bronze +5%, Silver +10%, Gold +15%) for higher fares."
 				)
 				. format({"days": amount})
 			)
 		MISS_FINE:
 			return (
 				TranslationServer
-				. translate("Each passenger who misses this flight costs ${amount}.")
+				. translate(
+					"Miss fine ${amount}: Deducted for each passenger who misses this flight."
+				)
 				. format({"amount": amount})
 			)
 		ODD_HOURS:
 			return TranslationServer.translate(
-				"Departs at 06:00 or 22:00, outside the usual 07:00 to 21:00."
+				"Odd hours: Departs at 06:00 or 22:00, outside the usual 07:00 to 21:00 window."
 			)
 		EXIT_FEE:
 			return (
 				TranslationServer
-				. translate("Ending this contract in its first {days} days costs ${amount}.")
+				. translate(
+					"Exit fee ${amount}: Charged if you end this contract within its first {days} days."
+				)
 				. format({"days": EXIT_FEE_DAYS, "amount": amount})
 			)
 	push_error("OfferTraits.tip_of: unknown trait '%s'" % id)
