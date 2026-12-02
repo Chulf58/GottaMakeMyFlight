@@ -428,14 +428,26 @@ func _accept_offers() -> void:
 
 
 func _dismiss_modals() -> void:
+	var offer_panel := _main.get_node_or_null("OfferPanel") as OfferPanel
+	var hud := _main.get_node_or_null("PassengerHud") as PassengerHud
+	var guide := hud.unlock_guide() if hud != null else null
 	var save_game := _main.get_node_or_null("SaveGame") as SaveGame
 	var ceremony: AwardsCeremony = save_game.awards_ceremony if save_game != null else null
 	if ceremony == null:
 		ceremony = _main.get_node_or_null("AwardsCeremony") as AwardsCeremony
-	while ceremony != null and ceremony.is_open():
-		_ceremonies_seen += 1
-		print("PROBE ceremony_closed count=%d tick=%d" % [_ceremonies_seen, _clock.tick])
-		ceremony.close()
+	while (
+		(offer_panel != null and offer_panel.is_open())
+		or (guide != null and guide.is_open())
+		or (ceremony != null and ceremony.is_open())
+	):
+		if offer_panel != null and offer_panel.is_open():
+			offer_panel.close()
+		elif guide != null and guide.is_open():
+			guide.dismiss()
+		elif ceremony != null and ceremony.is_open():
+			_ceremonies_seen += 1
+			print("PROBE ceremony_closed count=%d tick=%d" % [_ceremonies_seen, _clock.tick])
+			ceremony.close()
 
 
 func _sample() -> void:
