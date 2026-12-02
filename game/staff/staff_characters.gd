@@ -751,7 +751,8 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 			if flush_visuals:
 				_play_break_clip(node, bv, snap)
 			else:
-				_pending_clips[id] = {"kind": "break", "bv": bv, "snap": snap}
+				var keep_snap: bool = bool(_pending_clips.get(id, {}).get("snap", false)) or snap
+				_pending_clips[id] = {"kind": "break", "bv": bv, "snap": keep_snap}
 		elif not scanner_pose.is_empty():
 			var sec_yaw := float(scanner_pose["yaw"])
 			if snap or fresh or not _cur_yaw.has(id):

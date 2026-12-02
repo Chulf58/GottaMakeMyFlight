@@ -93,7 +93,7 @@ func _uncached_tightest(sim: PassengerSim) -> Dictionary:
 	return out
 
 
-func _assert_boundary_parity(sim: PassengerSim, flights: FlightSim, stack: AlertStack) -> int:
+func _assert_boundary_parity(sim: PassengerSim, flights: FlightSim, stack: AlertStack) -> Array:
 	SecurityForecast.every_tick = false
 	var t0 := Time.get_ticks_usec()
 	SecurityForecast.begin_boundary(sim)
@@ -114,9 +114,11 @@ func _assert_boundary_parity(sim: PassengerSim, flights: FlightSim, stack: Alert
 					sim, st, p, sim.tick + 12
 				)
 	SecurityForecast.end_boundary()
+	var u0 := Time.get_ticks_usec()
 	SecurityForecast.every_tick = true
 	var exact_tight := LateCount.tightest_overall(sim)
 	var exact_cause := LateCount.alert_cause(sim, flights)
+	var uncached_us := Time.get_ticks_usec() - u0
 	for p in sim._passengers:
 		if p.is_done() or p.is_arriving() or p.stage >= Passenger.Stage.TO_EXIT:
 			continue
@@ -132,7 +134,7 @@ func _assert_boundary_parity(sim: PassengerSim, flights: FlightSim, stack: Alert
 		assert_str(cached_text).is_equal(
 			"%s\n%s" % [cached_cause[0]["title"], cached_cause[0]["detail"]]
 		)
-	return elapsed_us
+	return [elapsed_us, uncached_us]
 
 
 func test_boundary_cache_matches_uncached_for_25_late_passengers() -> void:
@@ -146,6 +148,7 @@ func test_boundary_cache_matches_uncached_for_25_late_passengers() -> void:
 	world.run_to(30)
 	_spawn_pre_security_crowd(world, 28)
 	var max_us := 0
+	var min_uncached_us := 0
 	for step_i in 20:
 		world.step()
 		for p in world.sim._passengers:
@@ -153,10 +156,14 @@ func test_boundary_cache_matches_uncached_for_25_late_passengers() -> void:
 				p.late = true
 		world.sim.mark_changed()
 		if step_i % 5 == 0:
-			var us := _assert_boundary_parity(world.sim, world.flights, stack)
-			max_us = maxi(max_us, us)
+			var pair := _assert_boundary_parity(world.sim, world.flights, stack)
+			max_us = maxi(max_us, int(pair[0]))
+			min_uncached_us = (
+				int(pair[1]) if min_uncached_us == 0 else mini(min_uncached_us, int(pair[1]))
+			)
 	assert_int(int(LateCount.tightest_overall(world.sim).get("total", 0))).is_greater_equal(20)
-	assert_int(max_us).is_less(25000)
+	assert_int(max_us).is_less(40000)
+	assert_int(max_us * 5).is_less(min_uncached_us)
 	var mutated := world.sim._passengers[0]
 	mutated.carry_on = 2
 	mutated.liquids = true
@@ -165,7 +172,6 @@ func test_boundary_cache_matches_uncached_for_25_late_passengers() -> void:
 	_assert_boundary_parity(world.sim, world.flights, stack)
 	var first_scanner: int = world.sim.layout.scanners[0]
 	world.staff.faults.add(first_scanner, world.clock.tick + 60)
-	world.sim.mark_changed()
 	_assert_boundary_parity(world.sim, world.flights, stack)
 	assert_dict(LateCount.tightest_overall(world.sim)).is_equal(_uncached_tightest(world.sim))
 
@@ -193,9 +199,54 @@ func test_lane_with_helper_and_fault_cache_parity() -> void:
 	sec.world.sim.mark_changed()
 	_assert_boundary_parity(sec.world.sim, sec.world.flights, stack)
 	staff.faults.add(sec.station, sec.world.clock.tick + 12)
-	sec.world.sim.mark_changed()
 	_assert_boundary_parity(sec.world.sim, sec.world.flights, stack)
 	for i in 16:
 		sec.world.step()
 		if i == 11 or i == 15:
 			_assert_boundary_parity(sec.world.sim, sec.world.flights, stack)
+
+
+func test_earlier_entrant_after_blocker_clears_before_later_walker_parity() -> void:
+	var sec := SecurityTestWorld.make(false, 23)
+	_worlds.append(sec.world)
+	var sim := sec.world.sim
+	var a_id := sec.send(0, false)
+	var a := sec.world.passenger(a_id)
+	for _i in 300:
+		if a.stage == Passenger.Stage.SECURITY and SecurityForecast.eta(sim, a) == 20:
+			break
+		sec.world.step()
+	assert_int(SecurityForecast.eta(sim, a)).is_equal(20)
+	var w_id := sec.send(0, false)
+	var w := sec.world.passenger(w_id)
+	for _i in 60:
+		var w_eta := SecurityForecast.eta(sim, w)
+		if w.stage == Passenger.Stage.TO_SECURITY and w_eta > 40 and w_eta < 160:
+			break
+		sec.world.step()
+	assert_int(w.stage).is_equal(Passenger.Stage.TO_SECURITY)
+	var p1 := sec.world.passenger(sim.spawn_now(PassengerTestWorld.FLIGHT))
+	var p2 := sec.world.passenger(sim.spawn_now(PassengerTestWorld.FLIGHT))
+	for p in [p1, p2]:
+		p.carry_on = 0
+		p.liquids = false
+		p.alarm = false
+		p.late = false
+		p.stage = Passenger.Stage.TO_CHECKIN
+		p.at = Vector2i(5, 14)
+		p.clear_path()
+	sim.mark_changed()
+	var join_late := sim.tick + 25
+	var join_early := sim.tick + 15
+	SecurityForecast.every_tick = false
+	SecurityForecast.begin_boundary(sim)
+	var c1 := SecurityForecast.clearance(sim, sec.station, p1, join_late)
+	var c2 := SecurityForecast.clearance(sim, sec.station, p2, join_early)
+	SecurityForecast.end_boundary()
+	SecurityForecast.every_tick = true
+	var exact1 := SecurityForecast.clearance(sim, sec.station, p1, join_late)
+	var exact2 := SecurityForecast.clearance(sim, sec.station, p2, join_early)
+	SecurityForecast.every_tick = false
+	assert_int(c1).is_equal(exact1)
+	assert_int(c2).is_equal(exact2)
+	assert_int(c2).is_not_equal(c1)

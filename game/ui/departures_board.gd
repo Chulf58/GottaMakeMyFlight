@@ -448,7 +448,12 @@ func _progress_counts() -> Dictionary:
 
 
 func _late_signature() -> Array:
-	return [passengers.get_instance_id(), passengers.revision, is_panel_visible()]
+	return [
+		passengers.get_instance_id(),
+		passengers.revision,
+		passengers.env_revision,
+		is_panel_visible(),
+	]
 
 
 ## True when `entries` lists at least one flight row (not empty).
@@ -564,6 +569,7 @@ func _refresh(force: bool) -> void:
 		clock.epoch,
 		passengers.get_instance_id() if passengers != null else 0,
 		passengers.revision if passengers != null else 0,
+		passengers.env_revision if passengers != null else 0,
 		passengers.pending_spawns() if passengers != null else 0,
 		rating.get_instance_id() if rating != null else 0,
 		rating_pct,

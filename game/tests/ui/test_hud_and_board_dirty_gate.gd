@@ -126,3 +126,81 @@ func test_passenger_hud_skips_idle_and_refreshes_on_clock_sim_selection_and_grid
 	_mode.grid.graph_changed.emit(empty_cells)
 	_hud._process(0.016)
 	assert_str(_hud._time_label.text).is_not_equal("__stale__")
+
+
+func test_departures_board_refreshes_on_same_tick_staff_and_fast_track_mutations() -> void:
+	var sec := SecurityTestWorld.make(true, 19)
+	sec.world.flights.open_airport()
+	var pid := sec.send(0, false)
+	sec.world.passenger(pid).late = true
+	sec.world.sim.mark_changed()
+	var board := DeparturesBoard.new()
+	var bpath := SaveTestKit.run_path("board_env_rev")
+	board.settings_path = bpath
+	board.flights = sec.world.flights
+	board.clock = sec.world.clock
+	board.passengers = sec.world.sim
+	add_child(board)
+	board.set_shown(true)
+	board.refresh()
+	var known_env := sec.world.sim.files._known_env_rev
+	var rev_before := sec.world.sim.env_revision
+	board._in_terminal_label.text = "__stale__"
+	board.refresh()
+	assert_str(board._in_terminal_label.text).is_equal("__stale__")
+
+	assert_bool(sec.world.staff.closures.set_closed(sec.station, true)).is_true()
+	assert_int(sec.world.sim.env_revision).is_greater(rev_before)
+	rev_before = sec.world.sim.env_revision
+	board.refresh()
+	assert_str(board._in_terminal_label.text).is_not_equal("__stale__")
+	sec.world.sim.files.known(sec.world.sim)
+	assert_int(sec.world.sim.files._known_env_rev).is_greater(known_env)
+
+	known_env = sec.world.sim.files._known_env_rev
+	board._in_terminal_label.text = "__stale__"
+	assert_bool(sec.world.staff.closures.set_closed(sec.station, false)).is_true()
+	assert_bool(sec.world.grid.set_object_fast_track(sec.station, true)).is_true()
+	assert_int(sec.world.sim.env_revision).is_greater(rev_before)
+	board.refresh()
+	assert_str(board._in_terminal_label.text).is_not_equal("__stale__")
+	sec.world.sim.files.known(sec.world.sim)
+	assert_int(sec.world.sim.files._known_env_rev).is_greater(known_env)
+
+	board.free()
+	DirAccess.remove_absolute(bpath)
+	DirAccess.remove_absolute(bpath + ".tmp")
+	sec.world.free_all()
+
+
+func test_passenger_hud_watches_rating_and_edit_applied_and_disconnects_replaced() -> void:
+	var old_rating := AirportRating.new()
+	var new_rating := AirportRating.new()
+	_hud.rating = old_rating
+	_hud.refresh()
+	_hud._time_label.text = "__stale__"
+	old_rating.changed.emit()
+	_hud._process(0.016)
+	assert_str(_hud._time_label.text).is_not_equal("__stale__")
+
+	_hud.rating = new_rating
+	_hud._process(0.016)
+	_hud._time_label.text = "__stale__"
+	old_rating.changed.emit()
+	_hud._process(0.016)
+	assert_str(_hud._time_label.text).is_equal("__stale__")
+
+	new_rating.changed.emit()
+	_hud._process(0.016)
+	assert_str(_hud._time_label.text).is_not_equal("__stale__")
+
+	_hud._time_label.text = "__stale__"
+	_mode.grid.edit_applied.emit(
+		BuildEdit.paint_floor(Vector2i(1, 1), 1, 1), BuildResult.accepted()
+	)
+	_hud._process(0.016)
+	assert_str(_hud._time_label.text).is_not_equal("__stale__")
+	_hud.rating = null
+	_hud._process(0.016)
+	old_rating.free()
+	new_rating.free()

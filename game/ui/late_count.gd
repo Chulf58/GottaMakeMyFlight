@@ -57,6 +57,7 @@ static func tightest_overall(sim: PassengerSim) -> Dictionary:
 			sim.get_instance_id(),
 			sim.tick,
 			sim.revision,
+			sim.env_revision,
 			SecurityForecast.every_tick,
 		]
 		if bkey == _tightest_key:

@@ -175,7 +175,7 @@ var _camera_was_taking_input := true
 var _camera_gates := 0
 var _process_key: Array = []
 var _hud_rev := 0
-var _watched: Array = [null, null, null]
+var _watched: Array = [null, null, null, null, null]
 
 
 func _ready() -> void:
@@ -218,8 +218,7 @@ func _ready() -> void:
 		gates = get_node_or_null("../GateDesks") as GateDesks
 	if offer_desk == null:
 		offer_desk = get_node_or_null("../OfferDesk") as OfferDesk
-	if offer_panel == null:
-		offer_panel = get_node_or_null("../OfferPanel") as OfferPanel
+	_resolve_offer_panel()
 	_departures_board.flights = flights
 	_departures_board.clock = clock
 	_departures_board.passengers = sim
@@ -400,11 +399,14 @@ func _process(_delta: float) -> void:
 ## instead of following the frozen anchor.
 func _drop_retired_selection() -> void:
 	_settle_built_selection()
-	if landside_views != null and landside_views.selected_id != 0:
-		if not landside_views.has_vehicle(landside_views.selected_id):
-			landside_views.selected_id = 0
-			if camera != null:
-				camera.stop_follow()
+	if (
+		landside_views != null
+		and landside_views.selected_id != 0
+		and not landside_views.has_vehicle(landside_views.selected_id)
+	):
+		landside_views.selected_id = 0
+		if camera != null:
+			camera.stop_follow()
 	if _selected_staff_id != 0:
 		var other_sel := (
 			(views != null and views.selected_id != 0)
@@ -415,16 +417,13 @@ func _drop_retired_selection() -> void:
 		var has_view := staff_views != null and staff_views.node_for(_selected_staff_id) != null
 		if has_view:
 			_selected_staff_had_view = true
-		var retired := _is_staff_retired(m)
-		var lost_view := (
+		var lost := (
 			not has_view
 			and (_selected_staff_had_view or (camera != null and camera.is_following()))
 		)
-		if other_sel:
+		if other_sel or _is_staff_retired(m) or lost:
 			_clear_staff_selection()
-		elif retired or lost_view:
-			_clear_staff_selection()
-			if camera != null:
+			if not other_sel and camera != null:
 				camera.stop_follow()
 	if views == null or views.selected_id == 0:
 		return
@@ -555,11 +554,9 @@ func _staff_at(eye: Camera3D, at: Vector2) -> int:
 	if staff_views == null:
 		return 0
 	if _built.kind == BuiltSelection.Kind.OBJECT:
-		var limit := (
-			_built.object_hit_distance(build_mode.grid, eye, at)
-			if build_mode != null
-			else StaffCharacters.BODY_PICK_RANGE_M
-		)
+		var limit := StaffCharacters.BODY_PICK_RANGE_M
+		if build_mode != null:
+			limit = _built.object_hit_distance(build_mode.grid, eye, at)
 		return staff_views.pick_body(eye, at, limit)
 	return staff_views.pick(eye, at)
 
@@ -664,12 +661,15 @@ func dirty_alert() -> DirtyAlert:
 	return _alerts.dirty_source()
 
 
-func _bump_hud_rev(_arg: Variant = null) -> void:
+func _bump_hud_rev(_a: Variant = null, _b: Variant = null) -> void:
 	_hud_rev += 1
 
 
 func _watch_dirty(idx: int, obj: Object, sig: StringName) -> void:
 	if obj != _watched[idx]:
+		var old: Object = _watched[idx]
+		if is_instance_valid(old) and old.is_connected(sig, _bump_hud_rev):
+			old.disconnect(sig, _bump_hud_rev)
 		_watched[idx] = obj
 		_hud_rev += 1
 		if obj != null and not obj.is_connected(sig, _bump_hud_rev):
@@ -677,18 +677,28 @@ func _watch_dirty(idx: int, obj: Object, sig: StringName) -> void:
 
 
 func _dirty_key() -> Array:
-	_watch_dirty(0, build_mode.grid if build_mode != null else null, &"graph_changed")
-	_watch_dirty(1, offer_desk.board if offer_desk != null else null, &"changed")
-	_watch_dirty(2, staff, &"staff_changed")
+	var grid := build_mode.grid if build_mode != null else null
+	_watch_dirty(0, grid, &"graph_changed")
+	_watch_dirty(1, grid, &"edit_applied")
+	_watch_dirty(2, offer_desk.board if offer_desk != null else null, &"changed")
+	_watch_dirty(3, staff, &"staff_changed")
+	_watch_dirty(4, rating, &"changed")
 	var c := Vector3i(clock.tick, clock.epoch, clock.speed) if clock != null else Vector3i(-1, 0, 0)
-	var s := Vector3i.ZERO
+	var s := Vector4i.ZERO
 	if sim != null:
-		s = Vector3i(sim.revision, sim.pending_spawns(), sim.last_batch_seed)
-	var f_rev := int(flights._revision) if flights != null else 0
-	var f_open := flights.opened_tick if flights != null else -1
-	var v_id := views.selected_id if views != null else 0
-	var l_id := landside_views.selected_id if landside_views != null else 0
-	var v := Vector4i(v_id, l_id, _selected_staff_id, _hud_rev)
+		s = Vector4i(sim.revision, sim.env_revision, sim.pending_spawns(), sim.last_batch_seed)
+	var r_id := rating.get_instance_id() if rating != null else 0
+	var f := Vector3i(0, -1, -1)
+	if flights != null:
+		f.x = int(flights._revision)
+		f.y = flights.opened_tick
+	if rating != null and rating.has_data():
+		f.z = roundi(float(rating.parts()["made_share"]) * 100.0)
+	var v := Vector4i(0, 0, _selected_staff_id, _hud_rev)
+	if views != null:
+		v.x = views.selected_id
+	if landside_views != null:
+		v.y = landside_views.selected_id
 	var menu := get_node_or_null("../BuildMenu") as BuildMenu
 	var m_ready := menu != null and menu.is_node_ready()
 	var b := Vector3i(_built.kind, _built.id, roundi(menu.stack_top()) if m_ready else 0)
@@ -699,7 +709,7 @@ func _dirty_key() -> Array:
 		bits |= (int(clock.paused) << 6) | (int(clock.is_fast_forwarding()) << 7)
 	if build_mode != null and build_mode.unlocks != null:
 		bits |= build_mode.unlocks.tier() << 8
-	return [c, s, f_rev, f_open, v, b, _unreported.size(), _status, bits]
+	return [c, s, f, r_id, v, b, _unreported.size(), _status, bits]
 
 
 func refresh() -> void:
@@ -775,9 +785,9 @@ func _build_quiet_chip() -> void:
 	_quiet_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_quiet_chip.visible = false
 	var label := Label.new()
-	label.text = _quiet_chip_text()
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_quiet_chip.add_child(label)
+	_set_quiet_chip_text()
 	add_child(_quiet_chip)
 
 
@@ -788,17 +798,14 @@ func _is_quiet_night() -> bool:
 	return minute < NIGHT_END_MINUTE or minute >= NIGHT_START_MINUTE
 
 
-func _quiet_chip_text() -> String:
-	if _is_quiet_night():
-		return tr("Quiet night: fast-forwarding")
-	return tr("Quiet stretch: fast-forwarding")
-
-
 func _set_quiet_chip_text() -> void:
 	if _quiet_chip.get_child_count() > 0:
-		var quiet_label := _quiet_chip.get_child(0) as Label
-		if quiet_label != null:
-			quiet_label.text = _quiet_chip_text()
+		var msg := (
+			tr("Quiet night: fast-forwarding")
+			if _is_quiet_night()
+			else tr("Quiet stretch: fast-forwarding")
+		)
+		(_quiet_chip.get_child(0) as Label).text = msg
 
 
 ## Shows the chip while the clock fast-forwards, under the clock panel's real
@@ -1337,12 +1344,8 @@ func _gate_camera(closed: bool) -> void:
 ## True when this HUD belongs to the running scene: a normal launch or a
 ## change_scene, not a probe or test that adds the scene under root by hand.
 func _in_current_scene() -> bool:
-	if not is_inside_tree():
-		return false
-	var tree := get_tree()
-	if tree == null:
-		return false
-	var current := tree.current_scene
+	var tree := get_tree() if is_inside_tree() else null
+	var current := tree.current_scene if tree != null else null
 	return current != null and (current == self or current.is_ancestor_of(self))
 
 
@@ -1397,13 +1400,14 @@ func _pa_bottom() -> float:
 func _pa_modal_open() -> bool:
 	if _camera_gates > 0 or demo_end_card.is_open():
 		return true
-	if _hints != null and _hints.help_sheet() != null and _hints.help_sheet().is_open():
-		return true
-	if _planner != null and _planner.is_node_ready() and _planner.is_open():
+	var help_open := (
+		_hints != null and _hints.help_sheet() != null and _hints.help_sheet().is_open()
+	)
+	if help_open or (_planner != null and _planner.is_node_ready() and _planner.is_open()):
 		return true
 	if not is_inside_tree():
 		return false
-	var offers := get_node_or_null("../OfferPanel") as OfferPanel
+	var offers := _resolve_offer_panel()
 	return offers != null and offers.is_node_ready() and offers.is_open()
 
 
@@ -1436,9 +1440,7 @@ func _on_doors_closed(flight_id: String) -> void:
 
 
 func _incidents_modal_open() -> bool:
-	if _pa_modal_open():
-		return true
-	if _intro != null or _intro_hold != ClockHolds.NONE:
+	if _pa_modal_open() or _intro != null or _intro_hold != ClockHolds.NONE:
 		return true
 	if _unlock_guide != null and _unlock_guide.is_open():
 		return true
@@ -1446,23 +1448,25 @@ func _incidents_modal_open() -> bool:
 
 
 func _on_clock_ticked(tick: int) -> void:
-	if not _incidents_prompt_pending:
+	if (
+		not _incidents_prompt_pending
+		or clock == null
+		or clock.paused
+		or flights == null
+		or flights.opened_tick < 0
+	):
 		return
-	if clock == null or clock.paused:
-		return
-	if flights == null or flights.opened_tick < 0:
-		return
-	if not is_instance_valid(_game_menu) or not _game_menu.is_inside_tree():
+	if (
+		not is_instance_valid(_game_menu)
+		or not _game_menu.is_inside_tree()
+		or _incidents_modal_open()
+	):
 		return
 	if _game_menu.director != null and _game_menu.director.is_enabled():
 		_incidents_prompt_pending = false
 		return
-	if _incidents_modal_open():
-		return
-	if (
-		GameCalendar.day_of(tick, clock.epoch)
-		> GameCalendar.day_of(flights.opened_tick, clock.epoch)
-	):
+	var cur_day := GameCalendar.day_of(tick, clock.epoch)
+	if cur_day > GameCalendar.day_of(flights.opened_tick, clock.epoch):
 		_incidents_prompt_pending = false
 		_game_menu.ask_incidents()
 
@@ -1493,11 +1497,9 @@ func _on_focus_gate_requested(gate_id: String) -> void:
 	if binding.is_empty():
 		return
 	var desk_id := int(binding.get("desk", 0))
-	var grid := (
-		sim.grid
-		if sim != null and sim.grid != null
-		else (build_mode.grid if build_mode != null else null)
-	)
+	var grid := sim.grid if sim != null else null
+	if grid == null and build_mode != null:
+		grid = build_mode.grid
 	if desk_id == 0 or grid == null or grid.get_object(desk_id).is_empty():
 		return
 	_clear_other_selections(true)
@@ -1522,8 +1524,7 @@ func _is_staff_retired(m: StaffMember) -> bool:
 	return (
 		m == null
 		or m.leaving
-		or m.state == StaffMember.State.WALKING_OUT
-		or m.state == StaffMember.State.OFF_SHIFT
+		or m.state in [StaffMember.State.WALKING_OUT, StaffMember.State.OFF_SHIFT]
 	)
 
 
@@ -1592,8 +1593,7 @@ class FollowCard:
 		sync()
 
 	func sync() -> void:
-		if label == null:
-			return
-		var want := label.visible and label.text != ""
-		if visible != want:
-			visible = want
+		if label != null:
+			var want := label.visible and label.text != ""
+			if visible != want:
+				visible = want

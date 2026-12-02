@@ -107,7 +107,14 @@ const QUEUE_STAGES := [Passenger.Stage.CHECKIN_QUEUE, Passenger.Stage.SECURITY_Q
 ## The staff pool (StaffSim), stepped at the start of each tick. A desk or
 ## scanner is open only while a member is on duty at it (StaffSim.is_open()); with no
 ## StaffSim every station stays closed.
-@export var staff: StaffSim
+@export var staff: StaffSim:
+	set(value):
+		if is_instance_valid(staff) and staff.staff_changed.is_connected(_on_env_changed):
+			staff.staff_changed.disconnect(_on_env_changed)
+		staff = value
+		if is_instance_valid(staff) and not staff.staff_changed.is_connected(_on_env_changed):
+			staff.staff_changed.connect(_on_env_changed)
+		env_revision += 1
 ## The road and car parks passengers arrive through; tests may leave it unset.
 @export var landside: LandsideSim
 ## Optional apron shuttle sim tracking passengers in Passenger.Stage.ON_BUS.
@@ -188,6 +195,7 @@ var site: SiteDefinition:
 		site = value
 		layout.site = value
 		files.clear_derived()
+		env_revision += 1
 		if grid != null:
 			layout.rebuild(grid)
 var tick := 0
@@ -197,6 +205,7 @@ var tick := 0
 ## int instead of scanning the passengers. Code that writes a Passenger field
 ## directly (debug, tests) calls mark_changed().
 var revision := 0
+var env_revision := 0
 var last_batch_seed := 0
 ## Why the last spawn_now() was refused; "" when it was not.
 var spawn_refusal := ""
@@ -714,6 +723,7 @@ func from_snapshot(data: Dictionary) -> bool:
 	var loaded := PassengerSimSave.from_snapshot(self, data)
 	if loaded:
 		_ids_dirty = true
+		env_revision += 1
 		mark_changed()
 	return loaded
 
@@ -1024,13 +1034,19 @@ func exits_for(p: Passenger) -> Array[int]:
 	return PassengerGates.exits_for(self, p)
 
 
+func _on_env_changed() -> void:
+	env_revision += 1
+
+
 func _on_graph_changed(cells: Array[Vector2i]) -> void:
+	env_revision += 1
 	PassengerEdits.graph_changed(self, cells)
 
 
 ## The live plane stand moved (ApronStand): exits walk to its door from now
 ## on, so the doors' walks outside are found again, as after an edit.
 func set_stand(stand: Dictionary) -> void:
+	env_revision += 1
 	PassengerEdits.set_stand(self, stand)
 
 
@@ -1043,6 +1059,7 @@ func set_gate_stands(
 	gate_desk_ids: Dictionary,
 	bus_exits: Dictionary = {}
 ) -> void:
+	env_revision += 1
 	PassengerEdits.set_gate_stands(self, exit_stands, exit_gates, gate_desk_ids, bus_exits)
 	if staff != null:
 		staff._on_graph_changed([] as Array[Vector2i])
@@ -1050,6 +1067,7 @@ func set_gate_stands(
 
 ## Any accepted edit: the standing spots are derived again on the next tick.
 func _on_edit_applied(_edit: BuildEdit, _result: BuildResult) -> void:
+	env_revision += 1
 	PassengerEdits.edit_applied(self)
 
 

@@ -67,6 +67,7 @@ var _aprons_site: SiteDefinition
 var _known: Array = []
 var _known_tick := -1
 var _known_rev := -1
+var _known_env_rev := -1
 var _plane_schedules := {}
 
 
@@ -111,6 +112,7 @@ func clear_derived() -> void:
 	_known.clear()
 	_known_tick = -1
 	_known_rev = -1
+	_known_env_rev = -1
 	_plane_schedules.clear()
 
 
@@ -701,10 +703,15 @@ static func _next_corridor_rem(
 ## known from its security forecast, one replay per station for all it holds
 ## (_cleared_at()).
 func known(sim: PassengerSim) -> Array:
-	if _known_tick == sim.tick and _known_rev == sim.revision:
+	if (
+		_known_tick == sim.tick
+		and _known_rev == sim.revision
+		and _known_env_rev == sim.env_revision
+	):
 		return _known
 	_known_tick = sim.tick
 	_known_rev = sim.revision
+	_known_env_rev = sim.env_revision
 	_known = []
 	_plane_schedules.clear()
 	var screened := {}
