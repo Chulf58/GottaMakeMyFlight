@@ -109,6 +109,9 @@ kit.PALETTE.update({
     "red": ("TP_Atlas_1A_D", 31, 0, 0.50, 0.0),
     "tug_yellow": ("TP_Atlas_1A_D", 1, 13, 0.45, 0.0),
     "navy": ("TP_Atlas_1A_D", 30, 5, 0.50, 0.0),
+    "roof_slate": ("TP_Atlas_1A_D", 2, 5, 0.28, 0.0),
+    "fascia_stone": ("TP_Atlas_1A_D", 5, 3, 0.35, 0.0),
+    "roof_vent": ("TP_Atlas_1A_D", 3, 3, 0.40, 0.0),
 })
 
 # ---------------------------------------------------------------- jet bridge
@@ -406,19 +409,110 @@ def build_jet_bridge(root, c):
             gbox("Vest_Band_%d_%d" % (sx, k), (x0, 0.0, z0), (x1, 0.12, z1), "blue", root, c)
     # The folded box (board b564cda3; ruling small-planes-the-jet-bridge-folds-back-
     # against-the-terminal, v2): the vestibule's ground floor alone, FOLD_TOP high, with
-    # the same exit and apron doors, one low window row and a closed far end. Shown only
-    # while the walkway is drawn retracted (JetBridgePose.apply() hides Walk_Slide and
-    # Vest_Full then).
+    # the same exit and apron doors, framed window bands, corner pilasters, an apron
+    # door canopy and a recessed slate roof with raised parapet coping, skylight and
+    # roof vent. Shown only while the walkway is drawn retracted (JetBridgePose.apply()
+    # hides Walk_Slide and Vest_Full then).
     cap = pivot(p, "Fold_Cap", root, c, (0.0, 0.0, 0.0))
-    ftop = FOLD_TOP - SKIN_T
-    glazed_walls("Fold_Wall", VEST_HALF, BOX_GAP, VEST_END, ftop, {1: [apron]}, "white", cap, c, rows=(FOLD_WIN,))
-    holed_wall("Fold_Front", "z", (-VEST_HALF, VEST_HALF), (0.0, ftop), (BOX_GAP, BOX_GAP + SKIN_T),
-               [(-DOOR_HALF, DOOR_HALF, 0.0, DOOR_OPEN_TOP, False)], "white", cap, c)
-    end_win = panels(-VEST_HALF + SKIN_T + 0.1, VEST_HALF - SKIN_T - 0.1, 0.9, 0.15)
-    holed_wall("Fold_End", "z", (-VEST_HALF, VEST_HALF), (0.0, ftop), (VEST_END - SKIN_T, VEST_END),
-               window_row(end_win, *FOLD_WIN), "white", cap, c)
-    gbox("Fold_Roof", (-VEST_HALF - 0.04, ftop, BOX_GAP), (VEST_HALF + 0.04, FOLD_TOP, VEST_END + 0.04), "light_grey",
-         cap, c)
+    fwall_top = FOLD_TOP - 0.20
+    ffrieze_top = FOLD_TOP - 0.07
+    fold_win_y = (0.95, 2.05)
+    west_wins = [(1.38, 2.08)]
+    east_wins = [(0.55, 1.25), (1.38, 2.08)]
+    end_wins = [(-0.82, -0.10), (0.10, 0.82)]
+    holed_wall("Fold_Wall_-1", "x", (BOX_GAP, VEST_END), (0.0, fwall_top), (-VEST_HALF, -VEST_HALF + SKIN_T),
+               window_row(east_wins, *fold_win_y), "wall", cap, c)
+    holed_wall("Fold_Wall_1", "x", (BOX_GAP, VEST_END), (0.0, fwall_top), (VEST_HALF - SKIN_T, VEST_HALF),
+               [apron] + window_row(west_wins, *fold_win_y), "wall", cap, c)
+    holed_wall("Fold_Front", "z", (-VEST_HALF, VEST_HALF), (0.0, fwall_top), (BOX_GAP, BOX_GAP + SKIN_T),
+               [(-DOOR_HALF, DOOR_HALF, 0.0, DOOR_OPEN_TOP, False)], "wall", cap, c)
+    holed_wall("Fold_End", "z", (-VEST_HALF, VEST_HALF), (0.0, fwall_top), (VEST_END - SKIN_T, VEST_END),
+               window_row(end_wins, *fold_win_y), "wall", cap, c)
+    # Baseboard across the far end and slim dark-teal corner pilasters (flush outside walls, no Z-fighting).
+    gbox("Fold_End_Band", (-VEST_HALF - 0.02, 0.0, VEST_END), (VEST_HALF + 0.02, 0.12, VEST_END + 0.02), "blue", cap, c)
+    for sx in (-1, 1):
+        px0, px1 = sorted((sx * VEST_HALF, sx * (VEST_HALF + 0.025)))
+        cx0, cx1 = sorted((sx * (VEST_HALF - 0.08), sx * (VEST_HALF + 0.025)))
+        ps_end = APRON_Z - APRON_HALF - 0.04 if sx > 0 else BOX_GAP + 0.10
+        gbox("Fold_Pilaster_S_%d" % sx, (px0, 0.12, BOX_GAP), (px1, fwall_top, ps_end), "trim", cap, c)
+        gbox("Fold_Pilaster_N_%d" % sx, (px0, 0.12, VEST_END - 0.10), (px1, fwall_top, VEST_END), "trim", cap, c)
+        gbox("Fold_Pilaster_NC_%d" % sx, (cx0, 0.12, VEST_END), (cx1, fwall_top, VEST_END + 0.025), "trim", cap, c)
+    # Window surrounds and center mullions on all three exposed faces (flush outside wall face).
+    w0, w1 = fold_win_y
+    ft, fp = 0.04, 0.025
+    for sx, spans in ((-1, east_wins), (1, west_wins)):
+        fx0, fx1 = sorted((sx * VEST_HALF, sx * (VEST_HALF + fp)))
+        for k, (u0, u1) in enumerate(spans):
+            um = (u0 + u1) / 2.0
+            gbox("Fold_WF_%d_%d_T" % (sx, k), (fx0, w1, u0 - ft), (fx1, w1 + ft, u1 + ft), "frame", cap, c)
+            gbox("Fold_WF_%d_%d_B" % (sx, k), (fx0, w0 - ft, u0 - ft), (fx1, w0, u1 + ft), "frame", cap, c)
+            gbox("Fold_WF_%d_%d_L" % (sx, k), (fx0, w0, u0 - ft), (fx1, w1, u0), "frame", cap, c)
+            gbox("Fold_WF_%d_%d_R" % (sx, k), (fx0, w0, u1), (fx1, w1, u1 + ft), "frame", cap, c)
+            gbox("Fold_WF_%d_%d_M" % (sx, k), (fx0, w0, um - 0.02), (fx1, w1, um + 0.02), "frame", cap, c)
+    for k, (u0, u1) in enumerate(end_wins):
+        um = (u0 + u1) / 2.0
+        fz0, fz1 = VEST_END, VEST_END + fp
+        gbox("Fold_WF_E_%d_T" % k, (u0 - ft, w1, fz0), (u1 + ft, w1 + ft, fz1), "frame", cap, c)
+        gbox("Fold_WF_E_%d_B" % k, (u0 - ft, w0 - ft, fz0), (u1 + ft, w0, fz1), "frame", cap, c)
+        gbox("Fold_WF_E_%d_L" % k, (u0 - ft, w0, fz0), (u0, w1, fz1), "frame", cap, c)
+        gbox("Fold_WF_E_%d_R" % k, (u1, w0, fz0), (u1 + ft, w1, fz1), "frame", cap, c)
+        gbox("Fold_WF_E_%d_M" % k, (um - 0.02, w0, fz0), (um + 0.02, w1, fz1), "frame", cap, c)
+    # Apron door frame and blue/navy overhead canopy (underside >= 2.16 m > APRON_HEADROOM_M).
+    dz0, dz1 = APRON_Z - APRON_HALF, APRON_Z + APRON_HALF
+    gbox("Fold_Door_Jamb_S", (VEST_HALF, 0.12, dz0 - 0.04), (VEST_HALF + 0.025, APRON_TOP, dz0),
+         "frame", cap, c)
+    gbox("Fold_Door_Jamb_N", (VEST_HALF, 0.12, dz1), (VEST_HALF + 0.025, APRON_TOP, dz1 + 0.04),
+         "frame", cap, c)
+    gbox("Fold_Canopy_Deck", (VEST_HALF, 2.20, dz0 - 0.02), (VEST_HALF + 0.25, 2.29, dz1 + 0.02),
+         "blue", cap, c)
+    gbox("Fold_Canopy_Valence_F", (VEST_HALF + 0.25, 2.16, dz0 - 0.07), (VEST_HALF + 0.30, 2.28, dz1 + 0.07),
+         "navy", cap, c)
+    gbox("Fold_Canopy_Valence_S", (VEST_HALF + 0.025, 2.16, dz0 - 0.07), (VEST_HALF + 0.25, 2.28, dz0 - 0.02),
+         "navy", cap, c)
+    gbox("Fold_Canopy_Valence_N", (VEST_HALF + 0.025, 2.16, dz1 + 0.02), (VEST_HALF + 0.25, 2.28, dz1 + 0.07),
+         "navy", cap, c)
+    # Frieze collar, recessed slate roof deck, raised warm-stone parapet coping, skylight and vent.
+    union([
+        gbox("Fold_Frieze_S", (-VEST_HALF - 0.02, fwall_top, BOX_GAP), (VEST_HALF + 0.02, ffrieze_top, BOX_GAP + 0.14),
+             "trim", cap, c),
+        gbox("Fold_Frieze_N", (-VEST_HALF - 0.02, fwall_top, VEST_END - 0.12), (VEST_HALF + 0.02, ffrieze_top, VEST_END + 0.02),
+             "trim", cap, c),
+        gbox("Fold_Frieze_W", (-VEST_HALF - 0.02, fwall_top, BOX_GAP), (-VEST_HALF + 0.12, ffrieze_top, VEST_END + 0.02),
+             "trim", cap, c),
+        gbox("Fold_Frieze_E", (VEST_HALF - 0.12, fwall_top, BOX_GAP), (VEST_HALF + 0.02, ffrieze_top, VEST_END + 0.02),
+             "trim", cap, c),
+    ])
+    gbox("Fold_Roof_Deck", (-VEST_HALF + 0.12, fwall_top, BOX_GAP + 0.14),
+         (VEST_HALF - 0.12, fwall_top + 0.09, VEST_END - 0.12), "roof_slate", cap, c)
+    union([
+        gbox("Fold_Parapet_S", (-VEST_HALF - 0.04, ffrieze_top, BOX_GAP), (VEST_HALF + 0.04, FOLD_TOP, BOX_GAP + 0.18),
+             "fascia_stone", cap, c),
+        gbox("Fold_Parapet_N", (-VEST_HALF - 0.04, ffrieze_top, VEST_END - 0.14),
+             (VEST_HALF + 0.04, FOLD_TOP, VEST_END + 0.04), "fascia_stone", cap, c),
+        gbox("Fold_Parapet_W", (-VEST_HALF - 0.04, ffrieze_top, BOX_GAP),
+             (-VEST_HALF + 0.14, FOLD_TOP, VEST_END + 0.04), "fascia_stone", cap, c),
+        gbox("Fold_Parapet_E", (VEST_HALF - 0.14, ffrieze_top, BOX_GAP),
+             (VEST_HALF + 0.04, FOLD_TOP, VEST_END + 0.04), "fascia_stone", cap, c),
+    ])
+    # Skylight assembly on the slate deck.
+    sky_y = fwall_top + 0.09
+    gbox("Fold_Sky_Glass", (-0.46, sky_y, 0.94), (0.46, sky_y + 0.045, 1.66), "window", cap, c)
+    union([
+        gbox("Fold_Sky_Curb_S", (-0.52, sky_y, 0.88), (0.52, sky_y + 0.06, 0.94), "frame", cap, c),
+        gbox("Fold_Sky_Curb_N", (-0.52, sky_y, 1.66), (0.52, sky_y + 0.06, 1.72), "frame", cap, c),
+        gbox("Fold_Sky_Curb_W", (-0.52, sky_y, 0.88), (-0.46, sky_y + 0.06, 1.72), "frame", cap, c),
+        gbox("Fold_Sky_Curb_E", (0.46, sky_y, 0.88), (0.52, sky_y + 0.06, 1.72), "frame", cap, c),
+    ])
+    union([
+        gbox("Fold_Sky_Bar_X", (-0.46, sky_y + 0.045, 1.28), (0.46, sky_y + 0.065, 1.32), "frame", cap, c),
+        gbox("Fold_Sky_Bar_Z", (-0.02, sky_y + 0.045, 0.94), (0.02, sky_y + 0.065, 1.66), "frame", cap, c),
+    ])
+    # Rooftop vent box and subtle seam ribs.
+    gbox("Fold_Vent_Body", (0.58, sky_y, 0.54), (0.88, sky_y + 0.07, 0.82), "fascia_stone", cap, c)
+    gbox("Fold_Vent_Cap", (0.57, sky_y + 0.07, 0.53), (0.89, sky_y + 0.095, 0.83), "roof_vent", cap, c)
+    for sx in (-1, 1):
+        rx0, rx1 = sorted((sx * 0.74, sx * 0.77))
+        gbox("Fold_Roof_Rib_%d" % sx, (rx0, sky_y, 0.90), (rx1, sky_y + 0.025, 2.08), "frame", cap, c)
 
     # The sliding stair enclosure, its ground floor and the pedestal base. Walk_Slide is
     # hidden whenever the apron door is used (Fold_Cap shows instead), so Box_Wall has no
