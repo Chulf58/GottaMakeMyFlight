@@ -34,7 +34,9 @@ const BERTH_STRAIGHT_MM := 100
 ## covered at each step of the taper in (the way out is its mirror image). A
 ## step is the taper's length over one more than the number of entries; the
 ## taper ends on the straight run, with all the sideways way covered.
-const BERTH_TAPER: Array[float] = [0.39, 0.56, 0.68, 0.76, 0.83, 0.88, 0.93, 0.97]
+const BERTH_TAPER: Array[float] = [
+	0.278, 0.462, 0.578, 0.658, 0.722, 0.776, 0.822, 0.861, 0.896, 0.928, 0.956, 0.980
+]
 ## Airport bus road and curb-bay geometry: swept bus_road_in / bus_road_out at
 ## BUS_PASS_Z (-52.2 m) so passing buses keep >= 2 m lateral clearance from
 ## parked berth cars, and symmetric S-curves into BUS_BAY_Z (-55.6 m) so all

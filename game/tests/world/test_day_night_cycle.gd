@@ -364,3 +364,12 @@ func test_late_attached_build_view_receives_night_glow_while_clock_paused() -> v
 	var lights := view.get_node("InteriorLights")
 	assert_int(lights.get_child_count()).is_greater(0)
 	assert_bool((lights.get_child(0) as OmniLight3D).visible).is_true()
+
+
+func test_daytime_shadow_ambient_fill_keeps_road_markings_readable() -> void:
+	for hour in [6.5, 8.5, 12.0, 16.5]:
+		var s := DayNightCycle.sample(hour)
+		var sky_c := float(s["ambient_sky_contribution"])
+		var amb := s["ambient_color"] as Color
+		assert_float(sky_c).is_less_equal(0.60)
+		assert_float(amb.get_luminance()).is_greater_equal(0.75)
