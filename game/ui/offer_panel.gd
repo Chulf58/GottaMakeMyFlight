@@ -51,13 +51,17 @@ const DISCARD_ROTATE_RAD := 0.72
 const DISCARD_SCALE := Vector2(0.18, 0.18)
 const DISCARD_OFFSET := Vector2(64.0, 44.0)
 const CHOSEN_TINT := Color(1.06, 1.14, 0.96, 1.0)
+const BACKDROP_COLOR := Color(0.06, 0.08, 0.16, 0.45)
+const DIVIDER_COLOR := Color(0.1, 0.13, 0.26, 0.16)
 const BADGE_META := &"badge_monogram"
 const BADGE_BORDER := Color(0.1, 0.13, 0.26, 1.0)
 const PEAK_CHIP_FILL := Color(0.98, 0.87, 0.56, 1.0)
+const PEAK_CHIP_HOVER := Color(0.99, 0.92, 0.68, 1.0)
 const PEAK_CHIP_BORDER := Color(0.76, 0.54, 0.16, 1.0)
 const REQ_CHIP_FILL := Color(0.99, 0.86, 0.42, 1.0)
 const REQ_CHIP_BORDER := Color(0.76, 0.50, 0.10, 1.0)
 const HUB_CHIP_FILL := Color(0.98, 0.85, 0.36, 1.0)
+const HUB_CHIP_HOVER := Color(0.99, 0.90, 0.52, 1.0)
 const HUB_CHIP_BORDER := Color(0.74, 0.52, 0.08, 1.0)
 const PULSE_TINT := Color(1.16, 1.06, 0.72, 0.76)
 const PULSE_HALF_S := 0.7
@@ -96,8 +100,12 @@ var alerts: AlertStack
 var has_been_opened := false
 var pulsing := false
 
+var _backdrop_layer: CanvasLayer
+var _backdrop: ColorRect
 var _button: Button
 var _sheet: PanelContainer
+var _subtitle: Label
+var _close_button: Button
 var _intro_banner: PanelContainer
 var _intro_label: Label
 var _scroll: ScrollContainer
@@ -286,11 +294,10 @@ static func daily_earnings(offer: Dictionary) -> int:
 
 ## The earnings line on a card, the figure the offers are compared by.
 static func earnings_text(offer: Dictionary) -> String:
+	var amount_text := OfferCardView.format_thousands(daily_earnings(offer))
 	if FlightContract.is_charter(offer):
-		return TranslationServer.translate("${amount} payout").format(
-			{"amount": daily_earnings(offer)}
-		)
-	return TranslationServer.translate("${amount} a day").format({"amount": daily_earnings(offer)})
+		return TranslationServer.translate("${amount} payout").format({"amount": amount_text})
+	return TranslationServer.translate("${amount} a day").format({"amount": amount_text})
 
 
 ## The card's fit line for `assessment` of an offer with `plane_size`: the short
@@ -458,7 +465,14 @@ func _retranslate() -> void:
 	if _sheet != null:
 		var title := _sheet.find_child("OfferTitle", true, false) as Label
 		if title != null:
-			title.text = tr("Airline Contracts — Accept to schedule flights")
+			title.text = tr("Airline Contracts")
+	if _subtitle != null:
+		_subtitle.text = tr(
+			"Daily contracts run every day — weigh perks against penalties before signing."
+		)
+	if _close_button != null:
+		_close_button.text = tr("×")
+		_close_button.tooltip_text = tr("Close")
 	_update_intro_text()
 	if _pass_button != null:
 		_pass_button.text = tr("Pass today's offers")
@@ -542,6 +556,7 @@ func _show() -> void:
 		_intro_banner.visible = show_intro
 	_update_intro_text()
 	_stop_pulse()
+	_set_backdrop_visible(true)
 	_sheet.visible = true
 	_refresh_notes()
 	flights.check_planning_changed()
@@ -571,9 +586,11 @@ func close() -> void:
 	if was_animating and desk != null and flights != null:
 		_refresh()
 	if not _sheet.visible:
+		_set_backdrop_visible(false)
 		_release_clock()
 		return
 	_sheet.visible = false
+	_set_backdrop_visible(false)
 	if _intro_banner != null:
 		_intro_banner.visible = false
 	_clear_refusals()
@@ -600,6 +617,18 @@ func _update_intro_text() -> void:
 		_intro_label.text = tr(
 			"Accept airlines that fit your gates. Each signed contract sends flights every day."
 		)
+
+
+func backdrop() -> ColorRect:
+	return _backdrop
+
+
+func close_button() -> Button:
+	return _close_button
+
+
+func subtitle_label() -> Label:
+	return _subtitle
 
 
 func toggle_button() -> Button:
@@ -732,8 +761,26 @@ func _place_row() -> void:
 
 
 func _build() -> void:
+	_backdrop_layer = CanvasLayer.new()
+	_backdrop_layer.name = "OfferBackdropLayer"
+	_backdrop_layer.layer = 1
+	_backdrop_layer.follow_viewport_enabled = false
+	_backdrop_layer.visible = false
+	add_child(_backdrop_layer)
+
+	_backdrop = ColorRect.new()
+	_backdrop.name = "OfferBackdrop"
+	_backdrop.color = BACKDROP_COLOR
+	_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_backdrop.visible = false
+	_backdrop.gui_input.connect(_on_backdrop_input)
+	_backdrop_layer.add_child(_backdrop)
+
 	_button = Button.new()
 	_sheet = PanelContainer.new()
+	_subtitle = Label.new()
+	_close_button = Button.new()
 	_scroll = ScrollContainer.new()
 	_sections = VBoxContainer.new()
 	_charter_cards = VBoxContainer.new()
@@ -757,13 +804,45 @@ func _build() -> void:
 	var sheet_column := VBoxContainer.new()
 	sheet_column.add_theme_constant_override("separation", 6)
 	_sheet.add_child(sheet_column)
+	var header_row := HBoxContainer.new()
+	header_row.name = "OfferHeader"
+	header_row.add_theme_constant_override("separation", 8)
+	sheet_column.add_child(header_row)
+	var header_texts := VBoxContainer.new()
+	header_texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_texts.add_theme_constant_override("separation", 2)
+	header_row.add_child(header_texts)
 	var title := Label.new()
 	title.name = "OfferTitle"
-	title.text = tr("Airline Contracts — Accept to schedule flights")
+	title.text = tr("Airline Contracts")
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_label(title, &"HudTitle")
-	sheet_column.add_child(title)
+	title.add_theme_font_size_override("font_size", 24)
+	header_texts.add_child(title)
+	_subtitle.name = "OfferSubtitle"
+	_subtitle.text = tr(
+		"Daily contracts run every day — weigh perks against penalties before signing."
+	)
+	_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_subtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_label(_subtitle, &"HudHint")
+	header_texts.add_child(_subtitle)
+	_close_button.name = "OfferCloseButton"
+	_close_button.text = tr("×")
+	_close_button.tooltip_text = tr("Close")
+	_close_button.focus_mode = Control.FOCUS_NONE
+	_close_button.theme_type_variation = &"HudButtonCompact"
+	_close_button.custom_minimum_size = Vector2(32.0, 32.0)
+	_close_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_close_button.pressed.connect(close)
+	header_row.add_child(_close_button)
+	var divider := ColorRect.new()
+	divider.name = "OfferHeaderDivider"
+	divider.custom_minimum_size = Vector2(0.0, 2.0)
+	divider.color = DIVIDER_COLOR
+	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sheet_column.add_child(divider)
 	_intro_banner = PanelContainer.new()
 	_intro_banner.name = "OfferIntroBanner"
 	_intro_banner.theme_type_variation = &"HudTopCard"
@@ -853,6 +932,21 @@ func _fit_scroll_height() -> void:
 		TopRow.place_sheet(_sheet, self, WIDE_SHEET_W)
 		_sheet.custom_minimum_size.x = extent.y
 		_sheet.reset_size()
+
+
+func _set_backdrop_visible(shown: bool) -> void:
+	if _backdrop_layer != null:
+		_backdrop_layer.visible = shown
+	if _backdrop != null:
+		_backdrop.visible = shown
+
+
+func _on_backdrop_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+		close()
+		if get_viewport() != null:
+			get_viewport().set_input_as_handled()
 
 
 func _on_toggle() -> void:
@@ -1313,26 +1407,31 @@ func _add_card(offer: Dictionary, is_charter: bool) -> void:
 	var traits := _trait_row(offer)
 	texts.add_child(traits)
 	_trait_rows[id] = traits
+	var schedule_box := OfferCardView.build_schedule_box(id)
+	var schedule_col := VBoxContainer.new()
+	schedule_col.add_theme_constant_override("separation", 2)
+	schedule_box.add_child(schedule_col)
+	texts.add_child(schedule_box)
 	if is_charter:
 		var when := HFlowContainer.new()
 		when.name = "When_%s" % id
 		when.add_theme_constant_override("h_separation", 12)
 		when.add_theme_constant_override("v_separation", 2)
-		texts.add_child(when)
+		schedule_col.add_child(when)
 		for i in [1, 2]:
 			var part := _card_label(lines[i], &"HudSmall")
 			part.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			part.autowrap_mode = TextServer.AUTOWRAP_OFF
 			when.add_child(part)
-		texts.add_child(_card_label(lines[3], &"HudSmall"))
+		schedule_col.add_child(_card_label(lines[3], &"HudSmall"))
 	else:
 		for i in range(1, lines.size()):
-			texts.add_child(_card_label(lines[i], &"HudSmall"))
+			schedule_col.add_child(_card_label(lines[i], &"HudSmall"))
 	var note := _card_label("", &"HudSmall")
 	note.name = "Note_%s" % id
 	_set_note(note, _note_for(offer))
-	texts.add_child(note)
-	texts.move_child(note, texts.get_child_count() - 2)
+	schedule_col.add_child(note)
+	schedule_col.move_child(note, schedule_col.get_child_count() - 2)
 	_note_labels[id] = note
 	if not is_charter:
 		_add_offer_chips(texts, id, offer)
@@ -1385,16 +1484,8 @@ func _add_offer_chips(texts: VBoxContainer, id: String, offer: Dictionary) -> vo
 	texts.add_child(chips)
 
 
-func _card_header(offer: Dictionary, title_text: String, compact: bool) -> HBoxContainer:
-	var header := HBoxContainer.new()
-	header.name = "Header_%s" % offer["id"]
-	header.add_theme_constant_override("separation", 6 if compact else 8)
-	header.add_child(_airline_badge(offer))
-	var title_label := _card_label(title_text, &"HudTitle")
-	if compact:
-		title_label.add_theme_font_size_override("font_size", HudLayout.TITLE)
-	header.add_child(title_label)
-	return header
+func _card_header(offer: Dictionary, title_text: String, compact: bool) -> PanelContainer:
+	return OfferCardView.build_header_band(offer, title_text, compact, _airline_badge(offer))
 
 
 func _card_verdict(id: String, offer: Dictionary, is_charter: bool) -> Container:
@@ -1406,8 +1497,9 @@ func _card_verdict(id: String, offer: Dictionary, is_charter: bool) -> Container
 	fit.name = "Fit_%s" % id
 	verdict.add_child(fit)
 	_fit_labels[id] = fit
-	var earnings := _card_label(earnings_text(offer), &"HudSmall")
+	var earnings := _card_label(earnings_text(offer), &"HudMoney")
 	earnings.name = "Earnings_%s" % id
+	OfferCardView.style_payout_label(earnings, is_charter)
 	if is_charter:
 		earnings.size_flags_horizontal = Control.SIZE_SHRINK_END
 		earnings.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -1436,15 +1528,16 @@ func _trait_row(offer: Dictionary) -> HFlowContainer:
 	if FlightContract.is_charter(offer):
 		var charter_row := HFlowContainer.new()
 		charter_row.name = "Traits_%s" % offer["id"]
-		var badge := Label.new()
+		var badge := OfferCardView.TraitPill.new()
 		badge.name = "CharterTerms"
 		badge.text = tr("No exit fee")
-		badge.tooltip_text = tr("Flies once today only; no exit fee or daily commitment.")
+		badge.tooltip_text = OfferTraits.tooltip_for("charter", offer)
 		badge.mouse_filter = Control.MOUSE_FILTER_PASS
 		badge.theme_type_variation = &"HudGoodText"
 		badge.add_theme_font_size_override(
 			"font_size", BuildMenu.HUD_THEME.get_font_size("font_size", &"HudSmall")
 		)
+		OfferCardView.style_trait_pill(badge, &"up", badge.text)
 		charter_row.add_child(badge)
 		return charter_row
 	var traits: Dictionary = offer[FlightContract.TRAITS_KEY]
@@ -1457,31 +1550,26 @@ func _trait_row(offer: Dictionary) -> HFlowContainer:
 	match tier:
 		OfferBoard.LOYALTY_TIER_BRONZE:
 			loyal_text = tr("Bronze +5%")
-			loyal_tip = tr("Bronze loyalty: this airline's offers pay 5% more.")
+			loyal_tip = OfferTraits.tooltip_for("loyal_bronze", offer)
 		OfferBoard.LOYALTY_TIER_SILVER:
 			loyal_text = tr("Silver +10%")
-			loyal_tip = tr("Silver loyalty: this airline's offers pay 10% more.")
+			loyal_tip = OfferTraits.tooltip_for("loyal_silver", offer)
 		OfferBoard.LOYALTY_TIER_GOLD:
 			loyal_text = tr("Gold +15%")
-			loyal_tip = (
-				tr(
-					# gdlint:ignore = max-line-length
-					"Gold loyalty: this airline's offers pay 15% more and unlock Hub Contracts at {percent}%+ quality."
-				)
-				. format({"percent": AirportRating.quality_percent(OfferBoard.HUB_MIN_STARS)})
-			)
+			loyal_tip = OfferTraits.tooltip_for("loyal_gold", offer)
 	var labels := Array(OfferTraits.card_labels(traits)) + [loyal_text]
 	var tips := Array(OfferTraits.card_tips(traits)) + [loyal_tip]
 	var shown: Array[bool] = [true, labels[1] != "", tier > OfferBoard.LOYALTY_TIER_NONE]
 	var row := HFlowContainer.new()
 	row.name = "Traits_%s" % offer["id"]
-	row.add_theme_constant_override("h_separation", 10)
-	row.add_theme_constant_override("v_separation", 2)
+	row.add_theme_constant_override("h_separation", 8)
+	row.add_theme_constant_override("v_separation", 4)
 	var variations: Array[StringName] = [
 		&"HudHint" if plain else &"HudGoodText", &"HudProblemText", &"HudGoodText"
 	]
+	var kinds: Array[StringName] = [&"plain" if plain else &"up", &"down", &"loyal"]
 	for i in 3:
-		var label := Label.new()
+		var label := OfferCardView.TraitPill.new()
 		label.name = ["Up", "Down", "Loyal"][i]
 		label.text = labels[i]
 		label.tooltip_text = tips[i]
@@ -1491,6 +1579,7 @@ func _trait_row(offer: Dictionary) -> HFlowContainer:
 		label.add_theme_font_size_override(
 			"font_size", BuildMenu.HUD_THEME.get_font_size("font_size", &"HudSmall")
 		)
+		OfferCardView.style_trait_pill(label, kinds[i], labels[i])
 		row.add_child(label)
 	return row
 
@@ -1524,58 +1613,32 @@ func _airline_badge(offer: Dictionary) -> PanelContainer:
 
 
 func _hub_badge(offer: Dictionary) -> PanelContainer:
-	var badge := PanelContainer.new()
-	badge.name = "HubBadge_%s" % offer["id"]
-	badge.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	badge.mouse_filter = Control.MOUSE_FILTER_PASS
-	badge.tooltip_text = tr(
-		"Gold Hub Contract: +10% prestige fee bonus and +1 low-rating grace day."
+	var title := tr("Hub Contract")
+	return OfferCardView.make_chip(
+		"HubBadge_%s" % offer["id"],
+		"HubLabel",
+		title,
+		HUB_CHIP_FILL,
+		HUB_CHIP_HOVER,
+		HUB_CHIP_BORDER,
+		OfferTraits.tooltip_for("hub", offer),
+		title
 	)
-	var style := StyleBoxFlat.new()
-	style.bg_color = HUB_CHIP_FILL
-	style.border_color = HUB_CHIP_BORDER
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(8)
-	style.content_margin_left = 8.0
-	style.content_margin_right = 8.0
-	style.content_margin_top = 2.0
-	style.content_margin_bottom = 2.0
-	badge.add_theme_stylebox_override("panel", style)
-	var label := Label.new()
-	label.name = "HubLabel"
-	label.text = tr("Hub Contract")
-	label.theme_type_variation = &"HudSmall"
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_color_override("font_color", BADGE_BORDER)
-	badge.add_child(label)
-	return badge
 
 
 func _peak_chip(offer: Dictionary) -> PanelContainer:
 	var minute := int(offer["departure_minute"])
-	var chip := PanelContainer.new()
-	chip.name = "PeakChip_%s" % offer["id"]
-	chip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	chip.mouse_filter = Control.MOUSE_FILTER_PASS
-	chip.tooltip_text = tr("Peak rush wave: +15% passenger fee included.")
-	var style := StyleBoxFlat.new()
-	style.bg_color = PEAK_CHIP_FILL
-	style.border_color = PEAK_CHIP_BORDER
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(8)
-	style.content_margin_left = 8.0
-	style.content_margin_right = 8.0
-	style.content_margin_top = 2.0
-	style.content_margin_bottom = 2.0
-	chip.add_theme_stylebox_override("panel", style)
-	var label := Label.new()
-	label.name = "PeakLabel"
-	label.text = _peak_chip_text(minute)
-	label.theme_type_variation = &"HudSmall"
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_color_override("font_color", BADGE_BORDER)
-	chip.add_child(label)
-	return chip
+	var text := _peak_chip_text(minute)
+	return OfferCardView.make_chip(
+		"PeakChip_%s" % offer["id"],
+		"PeakLabel",
+		text,
+		PEAK_CHIP_FILL,
+		PEAK_CHIP_HOVER,
+		PEAK_CHIP_BORDER,
+		OfferTraits.tooltip_for("peak", offer),
+		text
+	)
 
 
 func _requirement_chip(id: String) -> PanelContainer:

@@ -216,3 +216,40 @@ func test_card_labels_name_both_sides_or_plain_terms() -> void:
 	)
 	assert_array(Array(OfferTraits.card_labels({}))).is_equal([OfferTraits.PLAIN_LABEL, ""])
 	assert_str(OfferTraits.card_tips(traits)[1]).contains("45%")
+
+
+func test_tooltip_for_covers_every_trait_plain_loyalty_peak_hub_and_charter() -> void:
+	for id in OfferTraits.UPS + OfferTraits.DOWNS:
+		for lvl in OfferTraits.LEVELS:
+			var is_up := OfferTraits.UPS.has(id)
+			var offer := {
+				"traits":
+				{
+					"up": id if is_up else OfferTraits.TOP_FARE,
+					"down": OfferTraits.MISS_FINE if is_up else id,
+					"level": lvl,
+				}
+			}
+			var tip := OfferTraits.tooltip_for(id, offer)
+			assert_str(tip).override_failure_message("%s L%d" % [id, lvl]).is_not_empty()
+			assert_str(tip).is_equal(OfferTraits.tip_of(id, lvl - 1))
+	assert_str(OfferTraits.tooltip_for("plain")).contains("10%")
+	assert_str(OfferTraits.tooltip_for(OfferTraits.PLAIN_LABEL)).contains("10%")
+	assert_str(OfferTraits.tooltip_for("morning_peak")).contains("07:00-10:00").contains("15%")
+	assert_str(OfferTraits.tooltip_for("evening_peak")).contains("17:00-20:00").contains("15%")
+	assert_str(OfferTraits.tooltip_for("peak", {"departure_minute": 480})).contains("Morning Peak")
+	assert_str(OfferTraits.tooltip_for("peak", {"departure_minute": 1080})).contains("Evening Peak")
+	assert_str(OfferTraits.tooltip_for("hub")).contains("+10%")
+	assert_str(OfferTraits.tooltip_for("charter")).contains("no exit fee")
+	assert_str(OfferTraits.tooltip_for("loyal_bronze")).contains("5%")
+	assert_str(OfferTraits.tooltip_for("loyal_silver")).contains("10%")
+	assert_str(OfferTraits.tooltip_for("loyal_gold")).contains("15%")
+	(
+		assert_str(
+			OfferTraits.tooltip_for(
+				" TOP_FARE ",
+				{"traits": {"up": OfferTraits.TOP_FARE, "down": OfferTraits.MISS_FINE, "level": 2}}
+			)
+		)
+		. contains("30%")
+	)

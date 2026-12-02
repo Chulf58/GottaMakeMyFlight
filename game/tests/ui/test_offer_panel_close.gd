@@ -157,3 +157,36 @@ func test_a_real_click_on_the_button_closes_the_sheet_after_scrolling_over_it() 
 	_mouse(MOUSE_BUTTON_LEFT, _panel.toggle_button().get_global_rect().get_center())
 	await await_idle_frame()
 	assert_bool(_panel.is_open()).is_false()
+
+
+func test_top_right_close_button_closes_sheet_without_declining_offers() -> void:
+	_panel.open()
+	await await_idle_frame()
+	assert_bool(_panel.is_open()).is_true()
+	assert_bool(_panel.backdrop().visible).is_true()
+	_panel.close_button().pressed.emit()
+	assert_bool(_panel.is_open()).is_false()
+	assert_bool(_panel.backdrop().visible).is_false()
+	assert_int(_desk.board.open_offers().size()).is_equal(3)
+	assert_str(_panel.toggle_button().text).is_equal("Offers (3)")
+
+
+func test_clicking_backdrop_closes_sheet_without_declining_offers() -> void:
+	_panel.open()
+	await await_idle_frame()
+	assert_bool(_panel.is_open()).is_true()
+	assert_bool(_panel.backdrop().visible).is_true()
+	var backdrop_layer := _panel.backdrop().get_parent() as CanvasLayer
+	assert_object(backdrop_layer).is_not_null()
+	assert_int(backdrop_layer.layer).is_equal(1)
+	assert_bool(backdrop_layer.visible).is_true()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = Vector2(12.0, 680.0)
+	_panel.backdrop().gui_input.emit(click)
+	assert_bool(_panel.is_open()).is_false()
+	assert_bool(_panel.backdrop().visible).is_false()
+	assert_bool(backdrop_layer.visible).is_false()
+	assert_int(_desk.board.open_offers().size()).is_equal(3)
+	assert_str(_panel.toggle_button().text).is_equal("Offers (3)")

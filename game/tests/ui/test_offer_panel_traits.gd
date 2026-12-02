@@ -64,3 +64,39 @@ func test_the_trait_line_sits_right_under_the_verdict_row() -> void:
 		var row := _panel.trait_row(id)
 		assert_object(row.get_parent()).is_same(verdict.get_parent())
 		assert_int(row.get_index()).is_equal(verdict.get_index() + 1)
+
+
+func test_trait_pills_have_distinct_styles_and_custom_hover_tooltip_cards() -> void:
+	var up_pill := _label("O0N1", "Up")
+	var down_pill := _label("O0N1", "Down")
+	var plain_pill := _label("O0N3", "Up")
+	assert_str(up_pill.tooltip_text).is_not_empty()
+	assert_str(down_pill.tooltip_text).is_not_empty()
+	assert_str(plain_pill.tooltip_text).contains("10%")
+	var up_style := up_pill.get_theme_stylebox("normal") as StyleBoxFlat
+	var down_style := down_pill.get_theme_stylebox("normal") as StyleBoxFlat
+	var plain_style := plain_pill.get_theme_stylebox("normal") as StyleBoxFlat
+	assert_object(up_style).is_not_null()
+	assert_object(down_style).is_not_null()
+	assert_object(plain_style).is_not_null()
+	assert_bool(up_style.bg_color.is_equal_approx(down_style.bg_color)).is_false()
+	var custom_tip := (
+		auto_free(up_pill._make_custom_tooltip(up_pill.tooltip_text)) as PanelContainer
+	)
+	assert_object(custom_tip).is_not_null()
+	assert_str(custom_tip.theme_type_variation).is_equal("HudTopCard")
+
+
+func test_card_header_band_class_pill_schedule_box_and_thousands_payout() -> void:
+	var card := _panel.card("O0N1")
+	var band := card.find_child("HeaderBand_O0N1", true, false) as PanelContainer
+	var class_pill := card.find_child("ClassPill_O0N1", true, false) as PanelContainer
+	var schedule_box := card.find_child("ScheduleBox_O0N1", true, false) as PanelContainer
+	assert_object(band).is_not_null()
+	assert_object(class_pill).is_not_null()
+	assert_object(schedule_box).is_not_null()
+	assert_str(class_pill.tooltip_text).contains("Small")
+	var big := TestOfferBoard.record("O0N9", 0, 600)
+	big["booked_passengers"] = 48
+	big["fee_per_passenger"] = 30
+	assert_str(OfferPanel.earnings_text(big)).is_equal("$1,440 a day")

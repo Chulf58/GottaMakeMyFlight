@@ -215,7 +215,13 @@ func test_a_panel_without_flights_builds_nothing() -> void:
 func test_the_sheet_title_explains_airline_contracts() -> void:
 	var title := _panel.find_child("OfferTitle", true, false) as Label
 	assert_object(title).is_not_null()
-	assert_str(title.text).is_equal("Airline Contracts — Accept to schedule flights")
+	assert_str(title.text).is_equal("Airline Contracts")
+	var subtitle := _panel.subtitle_label()
+	assert_object(subtitle).is_not_null()
+	assert_str(subtitle.text).contains("Daily contracts run every day")
+	var close_btn := _panel.close_button()
+	assert_object(close_btn).is_not_null()
+	assert_str(close_btn.text).is_equal("×")
 
 
 func test_offers_stay_hidden_until_the_airport_opens() -> void:
