@@ -971,7 +971,10 @@ func _try(choice: Dictionary, leg: int, undo: Array[BuildEdit]) -> bool:
 	var done: Array[BuildEdit] = []
 	var built := true
 	for edit in choice["wanted"]:
-		if not _build(edit, done, undo):
+		if (
+			not _build(edit, done, undo)
+			and not _build_at_exit_spot(edit, choice["next"], done, undo)
+		):
 			built = false
 			break
 	if built:
@@ -1038,6 +1041,91 @@ func _build(edit: BuildEdit, done: Array[BuildEdit], undo: Array[BuildEdit]) -> 
 			BuildEdit.Kind.PLACE_OBJECT:
 				undo.append(BuildEdit.remove_object(result.object_id))
 	return true
+
+
+## Places a walk-through scanner whose staff spot sits at its secured exit
+## (`spot == next`) before Leg.EXIT has floored beyond `spot`. During Leg.SCANNER
+## only the scanner's own footprint and `spot` may have floor, so
+## StaffSpots._place_problem refuses it for lacking a non-footprint neighbour;
+## temporarily opening one bare neighbour lets all other placement checks run
+## and is undone at once, while _failing_leg() verifies _ordered(edits) builds
+## cleanly on _start once Leg.EXIT lays the real floor.
+func _build_at_exit_spot(
+	edit: BuildEdit, next: Vector2i, done: Array[BuildEdit], undo: Array[BuildEdit]
+) -> bool:
+	var def := (
+		BuildCatalog.get_def(edit.def_id) if edit.kind == BuildEdit.Kind.PLACE_OBJECT else null
+	)
+	if def == null or not def.walk_through:
+		return false
+	var spot := StaffSpots.cell_of(edit.def_id, edit.cell, edit.facing)
+	if spot != next or DoorPlacement.check(_grid, edit).reason != BuildResult.Reason.STAFF_SPOT:
+		return false
+	var candidate := _exit_spot_neighbour(spot, def.footprint(edit.cell, edit.facing))
+	if candidate.is_empty():
+		return false
+	var side: int = candidate[0]
+	var nb: Vector2i = candidate[1]
+	var wall: int = candidate[2]
+	var removed_wall := BuildGrid.WallKind.NONE
+	if wall != BuildGrid.WallKind.NONE and wall != BuildGrid.WallKind.DOOR:
+		if not _grid.apply(BuildEdit.remove_wall(spot, side)).ok:
+			return false
+		removed_wall = wall
+	var painted := false
+	if _grid.floor_at(nb) == BuildGrid.FLOOR_NONE:
+		var paint := _paint(nb)
+		if DoorPlacement.check(_grid, paint).ok and _grid.apply(paint).ok:
+			painted = true
+		else:
+			if removed_wall != BuildGrid.WallKind.NONE:
+				_grid.apply(BuildEdit.place_wall(spot, side, removed_wall))
+			return false
+	var ok := _build(edit, done, undo)
+	var restored := not painted or _grid.apply(BuildEdit.remove_floor(nb)).ok
+	if restored and removed_wall != BuildGrid.WallKind.NONE:
+		restored = _grid.apply(BuildEdit.place_wall(spot, side, removed_wall)).ok
+	if not restored:
+		if ok:
+			done.pop_back()
+			_grid.apply(undo.pop_back())
+			ok = false
+		if painted and _grid.floor_at(nb) != BuildGrid.FLOOR_NONE:
+			_grid.apply(BuildEdit.remove_floor(nb))
+		if removed_wall != BuildGrid.WallKind.NONE:
+			_grid.apply(BuildEdit.place_wall(spot, side, removed_wall))
+	return ok
+
+
+func _exit_spot_neighbour(spot: Vector2i, footprint: Array[Vector2i]) -> Array:
+	for side in 4:
+		var nb := spot + BuildGrid.SIDE_STEP[side]
+		if (
+			not footprint.has(nb)
+			and _grid.is_staff_walkable(nb)
+			and _grid.can_staff_route(spot, nb)
+		):
+			return []
+	for want_open in [true, false]:
+		for side in 4:
+			var nb := spot + BuildGrid.SIDE_STEP[side]
+			if footprint.has(nb) or not _grid.in_bounds(nb):
+				continue
+			if _no_floor.has(nb) or _grid.object_at(nb) != 0:
+				continue
+			var wall := _grid.wall_kind(spot, side)
+			var is_open := wall == BuildGrid.WallKind.NONE or wall == BuildGrid.WallKind.DOOR
+			if want_open and is_open:
+				return [side, nb, wall]
+			if (
+				not want_open
+				and (
+					(wall == BuildGrid.WallKind.PLAIN or wall == BuildGrid.WallKind.GLASS)
+					and DoorPlacement.check(_grid, BuildEdit.remove_wall(spot, side)).ok
+				)
+			):
+				return [side, nb, wall]
+	return []
 
 
 ## Whether the legs up to `leg` now work from the first entrance passengers
