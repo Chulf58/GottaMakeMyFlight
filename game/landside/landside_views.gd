@@ -67,6 +67,7 @@ var _cur := {}
 ## Model scene -> free nodes of it.
 var _pool := {}
 var _ring := MeshInstance3D.new()
+var _pending_flush := false
 
 
 func _ready() -> void:
@@ -92,6 +93,7 @@ func _ready() -> void:
 	add_child(_pops)
 	if clock != null:
 		clock.ticked.connect(_on_ticked)
+		clock.frame_flushed.connect(_on_frame_flushed)
 	if save_game != null:
 		save_game.loaded.connect(_on_loaded)
 	sync()
@@ -104,10 +106,11 @@ func _process(_delta: float) -> void:
 
 ## Records where every vehicle is on the tick that just ran: the tick now
 ## becomes the tick before. A vehicle new on the map starts with both the same.
-func sync() -> void:
+func sync(refresh_places: bool = true) -> void:
 	if landside == null or landside.definition == null:
 		return
-	_places.refresh()
+	if refresh_places:
+		_places.refresh()
 	var seen := {}
 	for id in landside.vehicle_ids():
 		var v := landside.get_vehicle(id)
@@ -131,12 +134,13 @@ func sync() -> void:
 ## vehicle is drawn where it stands, and each barrier arm where the loaded cars
 ## want it.
 func snap() -> void:
+	_pending_flush = false
 	for id in _nodes.keys():
 		_release(id)
 	selected_id = 0
 	_pops.clear()
 	_barriers.restart()
-	sync()
+	sync(true)
 	_settle()
 	draw()
 
@@ -372,7 +376,18 @@ static func _to_model(model: Node3D, mi: MeshInstance3D) -> Transform3D:
 
 
 func _on_ticked(_tick: int) -> void:
-	sync()
+	if clock != null and clock.is_stepping_frame():
+		var first := not _pending_flush
+		_pending_flush = true
+		sync(first)
+	else:
+		sync(true)
+
+
+func _on_frame_flushed(_tick: int) -> void:
+	if _pending_flush:
+		_pending_flush = false
+		_places.refresh()
 
 
 func _on_loaded(ok: bool) -> void:

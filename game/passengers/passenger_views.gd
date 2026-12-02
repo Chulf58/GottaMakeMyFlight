@@ -195,6 +195,10 @@ var _badges_drawn: Array[Dictionary] = []
 var _badge_lifts := {}
 var _checked_bags: CheckedSuitcaseViews
 var _pre_draw_shadows := false
+var _saw_pre_draw := false
+var _pending_flush := false
+var _last_sync_tick := -1
+var _pending_poses: Dictionary = {}
 
 
 func _ready() -> void:
@@ -248,6 +252,7 @@ func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_on_frame_pre_draw)
 	if clock != null:
 		clock.ticked.connect(_on_ticked)
+		clock.frame_flushed.connect(_on_frame_flushed)
 	if save_game != null:
 		save_game.loaded.connect(_on_loaded)
 	if build_view == null and build_mode != null:
@@ -344,15 +349,12 @@ func corridor_offset(id: int) -> Vector3:
 
 
 ## Records positions for the tick that just ran and updates poses and bubbles.
-func sync() -> void:
+func sync(flush_visuals: bool = true) -> void:
 	var seen := {}
 	# Passenger id -> the door steer in its tick position, from the carry state
 	# before _props.sync(); true for a node made on this sync.
 	var steers := {}
 	var fresh := {}
-	VipMarker.marked_ids(incidents, _vips)
-	# Read once for the whole sync, not per passenger: every icon row asks it.
-	var built := NeedIcons.provided(sim)
 	for id in sim.passenger_ids():
 		var p := sim.get_passenger(id)
 		if not _visible(p):
@@ -375,8 +377,9 @@ func sync() -> void:
 		_prev[id] = _cur[id]
 		_cur[id] = now
 		steers[id] = steer
-		_turn(_nodes[id], p, _pose(_nodes[id], p, built))
-		VipMarker.mark(_nodes[id], _vips.has(id))
+		var pose_info := _compute_pose(_nodes[id], p)
+		_pending_poses[id] = pose_info
+		_turn(_nodes[id], p, float(pose_info[0]))
 		_stages[id] = p.stage
 		_odometers[id] = p.odometer_mm
 	for id in _nodes.keys():
@@ -384,6 +387,27 @@ func sync() -> void:
 			_release(id)
 	_props.sync()
 	_resteer(steers, fresh)
+	if flush_visuals:
+		_flush_visuals()
+
+
+func _flush_visuals() -> void:
+	if sim == null:
+		return
+	VipMarker.marked_ids(incidents, _vips)
+	# Read once for the whole flush, not per passenger: every icon row asks it.
+	var built := NeedIcons.provided(sim)
+	for id in _nodes:
+		var node: Node3D = _nodes[id]
+		var p := sim.get_passenger(id)
+		if p == null:
+			continue
+		var pose_info: Array = _pending_poses.get(id, [])
+		if pose_info.is_empty():
+			pose_info = _compute_pose(node, p)
+		_apply_pose_visuals(node, p, pose_info, built)
+		VipMarker.mark(node, _vips.has(id))
+	_pending_poses.clear()
 	if _checked_bags != null:
 		_checked_bags.sync(sim, _nodes, _cur)
 	_markers.sync()
@@ -419,6 +443,9 @@ func _resteer(steers: Dictionary, fresh: Dictionary) -> void:
 ## roller stood for that way). Every turn and clip starts over, with no ease or
 ## blend from before the load.
 func snap() -> void:
+	_pending_flush = false
+	_pending_poses.clear()
+	_last_sync_tick = clock.tick if clock != null else -1
 	_turns.clear()
 	_fidgets.clear()
 	_prev_lanes.clear()
@@ -575,7 +602,8 @@ func draw() -> void:
 	_sync_security_views(alpha)
 	if _checked_bags != null:
 		_checked_bags.draw(_nodes, _turns, alpha, sim, _props, now)
-	_sync_contact_shadows(true)
+	if not (_in_process and _saw_pre_draw):
+		_sync_contact_shadows(true)
 	_pre_draw_shadows = true
 
 
@@ -587,6 +615,7 @@ func _sync_contact_shadows(build_batch: bool) -> void:
 
 
 func _on_frame_pre_draw() -> void:
+	_saw_pre_draw = true
 	if _pre_draw_shadows:
 		_pre_draw_shadows = false
 		_sync_contact_shadows(true)
@@ -697,9 +726,8 @@ func _declutter_bubbles(camera: Camera3D, unit: float) -> void:
 			_late_on,
 			all_bubbles
 		)
-		bubble.text = BubbleWords.say(english)
-		bubble.visible = true
-		if bubble.text == "" or camera == null or unit <= 0.0:
+		_sync_bubble_text(bubble, english)
+		if english == "" or bubble.text == "" or camera == null or unit <= 0.0:
 			continue
 		var at := bubble.global_position
 		var depth := (at - camera.global_position).dot(-camera.global_basis.z)
@@ -718,6 +746,26 @@ func _declutter_bubbles(camera: Camera3D, unit: float) -> void:
 		return
 	for id in BubbleDeclutter.hidden(entries):
 		((_nodes[id] as Node3D).get_node("Bubble") as Label3D).visible = false
+
+
+func _sync_bubble_text(bubble: Label3D, english: String) -> void:
+	if english == "":
+		bubble.visible = false
+		if bubble.text != "":
+			bubble.text = ""
+			bubble.set_meta(&"_bubble_en", "")
+		return
+	var locale := TranslationServer.get_locale()
+	if (
+		String(bubble.get_meta(&"_bubble_en", "")) != english
+		or String(bubble.get_meta(&"_bubble_loc", "")) != locale
+	):
+		bubble.set_meta(&"_bubble_en", english)
+		bubble.set_meta(&"_bubble_loc", locale)
+		var said := BubbleWords.say(english)
+		if bubble.text != said:
+			bubble.text = said
+	bubble.visible = true
 
 
 ## The count badges drawn this frame, each {"id": cluster id, "kind":
@@ -1031,8 +1079,21 @@ func pick_body(camera: Camera3D, screen: Vector2) -> int:
 	return best
 
 
-func _on_ticked(_tick: int) -> void:
-	sync()
+func _on_ticked(tick: int) -> void:
+	if _last_sync_tick >= 0 and tick < _last_sync_tick:
+		_pending_flush = false
+		_pending_poses.clear()
+	_last_sync_tick = tick
+	var stepping := clock != null and clock.is_stepping_frame()
+	sync(not stepping)
+	if stepping:
+		_pending_flush = true
+
+
+func _on_frame_flushed(_tick: int) -> void:
+	if _pending_flush:
+		_pending_flush = false
+		_flush_visuals()
 
 
 func _on_loaded(ok: bool) -> void:
@@ -1159,16 +1220,16 @@ func _release(id: int) -> void:
 	_cur.erase(id)
 	_stages.erase(id)
 	_odometers.erase(id)
+	_pending_poses.erase(id)
 	if _checked_bags != null:
 		_checked_bags.release(id)
 	need_clusters.forget(id)
 	wish_clusters.forget(id)
 
 
-## Sets the clip, dress, bubble and icons for this tick and returns the yaw
-## the passenger faces on this tick (NAN where it faces its walk or keeps its
-## turn).
-func _pose(node: Node3D, p: Passenger, built: Dictionary) -> float:
+## Computes [face, clip, base, moving, seat_pose, activity,
+## at_gate, at_cafe, at_stall, washing, held, step_moved].
+func _compute_pose(node: Node3D, p: Passenger) -> Array:
 	var face := NAN
 	var clip := "idle"
 	var base := 1.0
@@ -1184,17 +1245,9 @@ func _pose(node: Node3D, p: Passenger, built: Dictionary) -> float:
 	var showering := activity == ActivityPoses.Kind.SHOWER
 	var drawn_step := _at_security(p) or _stepping_in_stall(p) or showering
 	if drawn_step or _up_with_roller(p, activity):
-		# The drawn step, so a held-back queue front (its path still open)
-		# does not walk in place and a step to the table, into or out of a
-		# toilet stall or into or out of a shower, or a roller passenger's step
-		# off its seat after its pick-up, is not an idle slide.
 		mm = roundi((_cur[p.id] - _prev[p.id]).length() * 1000.0)
 		moving = mm > 0
 	elif sim.files.holds(p.id):
-		# A boarding-file waiter (its path still open) does not walk in place
-		# either. The way it walked, not the drawn step: across a corner the
-		# drawn step is a chord, 0.71 of the way walked at a right angle, and
-		# the clip played at that speed for the tick (board 03454587).
 		mm = maxi(p.odometer_mm - _odometers.get(p.id, p.odometer_mm), 0)
 		moving = mm > 0
 	var held := 0
@@ -1203,8 +1256,6 @@ func _pose(node: Node3D, p: Passenger, built: Dictionary) -> float:
 		seat_pose = ActivityPoses.pose(sim, p)
 	match seat_pose:
 		StageKinds.Pose.SITTING_DOWN:
-			# Standing while a pulled roller is set down (SitHold), then sitting
-			# over the ticks left.
 			held = SitHold.held_ticks(_props, sim, p)
 			clip = "sit_down" if ActivityPoses.clip_ticks(sim, p) >= held else "idle"
 			if clip == "sit_down":
@@ -1218,9 +1269,6 @@ func _pose(node: Node3D, p: Passenger, built: Dictionary) -> float:
 	if moving:
 		var body: int = node.get_meta(&"body")
 		var sim_mps := mm * SimClock.TICK_RATE / 1000.0
-		# A runner puts its bags into the tray at a walk and runs on after
-		# (board b1754061): the walk clip at the pace it moves, so its feet do
-		# not slide, and the clip change blends as any other (ClipCrossfade).
 		var exit_scan := (
 			SecurityLooks.in_basic_scan(sim, p)
 			and p.security_work <= SecurityLooks.BASIC_EXIT_WALK_TICKS
@@ -1231,7 +1279,6 @@ func _pose(node: Node3D, p: Passenger, built: Dictionary) -> float:
 			sim_mps
 			/ (PassengerLooks.CLIP_RUN_MPS[body] if running else PassengerLooks.CLIP_WALK_MPS[body])
 		)
-	# In the shower, between the step in and the step out: washing.
 	var washing := showering and not moving and ActivityPoses.washing(sim, p)
 	if washing:
 		clip = "shower"
@@ -1248,37 +1295,29 @@ func _pose(node: Node3D, p: Passenger, built: Dictionary) -> float:
 	)
 	var staying := activity != ActivityPoses.Kind.NONE and not stepping_off
 	node.set_meta(&"seated", at_gate or at_cafe or at_stall or staying)
-	# The icon row's seated anchor (NeedIcons.head_anchor): only a settled sit
-	# on a chair, sofa or toilet seat, not &"seated"'s wider turn lock (standing
-	# up, the upright shower, the reclined nap pod).
-	node.set_meta(
-		&"icon_seated",
-		(
-			seat_pose == StageKinds.Pose.SEATED
-			and (at_gate or at_cafe or at_stall or activity == ActivityPoses.Kind.SEAT)
-		)
-	)
-	# The nap pod's own anchor over the reclined head, for the same settled sit
-	# (the lean eases in over its first ActivityPoses.EASE_TICKS).
-	node.set_meta(
-		&"icon_reclined",
-		seat_pose == StageKinds.Pose.SEATED and activity == ActivityPoses.Kind.RECLINE
-	)
-	# Standing up from either (the stand_up clip playing, not yet stepping off)
-	# or sitting down onto it (the sit_down clip, after any SitHold set-down):
-	# the anchor moves with the body between the seat's or the pod's and the
-	# standing one (NeedIcons.Rise, board 3a5e1d0d).
-	var rise := NeedIcons.Rise.NONE
-	var rising := seat_pose == StageKinds.Pose.STANDING_UP and clip == NeedIcons.RISE_CLIP
-	var sinking := seat_pose == StageKinds.Pose.SITTING_DOWN and clip == NeedIcons.SINK_CLIP
-	if rising or sinking:
-		if activity == ActivityPoses.Kind.RECLINE:
-			rise = NeedIcons.Rise.RECLINE
-		elif at_gate or at_cafe or at_stall or activity == ActivityPoses.Kind.SEAT:
-			rise = NeedIcons.Rise.SEAT
-	node.set_meta(&"icon_rise", rise)
 	var works := SecurityLooks.face(sim, p)
 	node.set_meta(&"faces", works != Vector2.ZERO)
+	face = _pose_face(p, moving, at_gate, at_cafe, at_stall, staying, works)
+	var step_moved := (
+		_cur.has(p.id)
+		and _prev.has(p.id)
+		and (_cur[p.id] as Vector3).distance_to(_prev[p.id] as Vector3) >= 0.001
+	)
+	var flags := int(moving) | (int(at_gate) << 1) | (int(at_cafe) << 2) | (int(at_stall) << 3)
+	flags |= (int(washing) << 4) | (int(step_moved) << 5)
+	return [face, clip, base, seat_pose, activity, flags, held]
+
+
+func _pose_face(
+	p: Passenger,
+	moving: bool,
+	at_gate: bool,
+	at_cafe: bool,
+	at_stall: bool,
+	staying: bool,
+	works: Vector2,
+) -> float:
+	var dir := Vector2.ZERO
 	if at_gate:
 		var chair := sim.grid.get_object(p.seat_object)
 		var front := (
@@ -1286,94 +1325,96 @@ func _pose(node: Node3D, p: Passenger, built: Dictionary) -> float:
 			if not chair.is_empty()
 			else p.seat_front - p.seat_cell
 		)
-		face = atan2(front.x, front.y)
+		dir = Vector2(front)
 	elif at_cafe:
-		var looks := sim.cafes.seat_facing(p)
-		face = atan2(looks.x, looks.y)
+		dir = Vector2(sim.cafes.seat_facing(p))
 	elif at_stall:
-		# Seated at Mount_Use, facing out of the stall door.
-		var out := sim.toilets.use_facing(p)
-		face = atan2(out.x, out.y)
+		dir = Vector2(sim.toilets.use_facing(p))
 	elif staying:
-		# On the sofa or in the pod, or in the shower: facing out of the piece.
-		var out := ActivityPoses.facing(sim, p)
-		face = atan2(out.x, out.y)
+		dir = ActivityPoses.facing(sim, p)
 	elif works != Vector2.ZERO:
-		face = atan2(works.x, works.y)
+		dir = works
 	elif sim.shops.browse_facing(p) != Vector2i.ZERO:
-		# Browsing at a kiosk: face the display stand.
-		var shelf := sim.shops.browse_facing(p)
-		face = atan2(shelf.x, shelf.y)
+		dir = Vector2(sim.shops.browse_facing(p))
 	elif not moving and sim.cafes.counter_facing(p) != Vector2i.ZERO:
-		# Waiting in a cafe queue or ordering: face the counter.
-		var ahead := sim.cafes.counter_facing(p)
-		face = atan2(ahead.x, ahead.y)
+		dir = Vector2(sim.cafes.counter_facing(p))
 	elif not moving and EntranceLooks.face(sim, p) != Vector2.ZERO:
-		# Standing in the line outside the entrance: face the door, the way the
-		# line moves (board 814a5cfd).
-		var door := EntranceLooks.face(sim, p)
-		face = atan2(door.x, door.y)
+		dir = Vector2(EntranceLooks.face(sim, p))
 	elif not moving and p.stage == Passenger.Stage.WAIT_CURB_PICKUP:
-		face = 0.0
+		return 0.0
 	elif not moving and p.stage == Passenger.Stage.AT_CLAIM and p.claim_carousel > 0:
-		var carousel_rec := sim.grid.get_object(p.claim_carousel)
-		if (
-			not carousel_rec.is_empty()
-			and StringName(carousel_rec["def"]) == BeltShaper.CLAIM_CAROUSEL
-		):
-			var def := BuildCatalog.get_def(BeltShaper.CLAIM_CAROUSEL)
-			var fp := def.footprint(carousel_rec["anchor"], carousel_rec["facing"])
+		var rec := sim.grid.get_object(p.claim_carousel)
+		if not rec.is_empty() and StringName(rec["def"]) == BeltShaper.CLAIM_CAROUSEL:
+			var fp := BuildCatalog.get_def(BeltShaper.CLAIM_CAROUSEL).footprint(
+				rec["anchor"], rec["facing"]
+			)
 			if not fp.is_empty():
 				var sum := Vector2.ZERO
 				for cell in fp:
 					sum += Vector2(cell)
 				var ahead := sum / float(fp.size()) - Vector2(p.at)
 				if ahead.length_squared() > 0.001:
-					face = atan2(ahead.x, ahead.y)
+					dir = ahead
 	elif not moving and p.bin_detour_bin > 0 and p.bin_detour_end > 0:
 		var bin_rec := sim.grid.get_object(p.bin_detour_bin)
-		if not bin_rec.is_empty():
-			var ahead: Vector2i = bin_rec["anchor"] - p.at
-			if ahead != Vector2i.ZERO:
-				face = atan2(ahead.x, ahead.y)
+		if not bin_rec.is_empty() and bin_rec["anchor"] != p.at:
+			dir = Vector2(bin_rec["anchor"] - p.at)
+	if dir == Vector2.ZERO and sim.files.waiters.at_spot(p):
+		dir = walk_heading(p)
+	return atan2(dir.x, dir.y) if dir != Vector2.ZERO else NAN
+
+
+## Applies heavy visual/scene updates (clip, dress, poses, bubbles, icons) once per flush.
+func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Dictionary) -> void:
+	var clip: String = info[1]
+	var base: float = info[2]
+	var seat_pose: StageKinds.Pose = info[3]
+	var activity: ActivityPoses.Kind = info[4]
+	var flags: int = info[5]
+	var tick_now := float(sim.tick) if sim != null else _now()
+	var can_sit := (flags & 14) != 0 or activity == ActivityPoses.Kind.SEAT
+	var seated := seat_pose == StageKinds.Pose.SEATED
+	node.set_meta(&"icon_seated", seated and can_sit)
+	node.set_meta(&"icon_reclined", seated and activity == ActivityPoses.Kind.RECLINE)
+	var rise := NeedIcons.Rise.NONE
+	var rising := seat_pose == StageKinds.Pose.STANDING_UP and clip == NeedIcons.RISE_CLIP
+	var sinking := seat_pose == StageKinds.Pose.SITTING_DOWN and clip == NeedIcons.SINK_CLIP
+	if rising or sinking:
+		if activity == ActivityPoses.Kind.RECLINE:
+			rise = NeedIcons.Rise.RECLINE
+		elif can_sit:
+			rise = NeedIcons.Rise.SEAT
+	node.set_meta(&"icon_rise", rise)
 	ActivityPoses.dress(
 		node, ActivityPoses.recline(sim, p), ActivityPoses.foam(sim, p), ActivityPoses.bare(sim, p)
 	)
 	var dining_kind := DiningPose.Kind.NONE
 	var dining_amount := 0.0
-	if at_cafe and seat_pose == StageKinds.Pose.SEATED:
+	if (flags & 4) != 0 and seated:
 		var visit := sim.cafes.visit_of(p.id)
 		if visit != null:
 			dining_kind = DiningPose.kind_for(StringName(visit.piece.get("def", &"")))
 			dining_amount = DiningPose.seated_weight(sim, p, visit)
 	DiningPose.apply(node, dining_kind, dining_amount, p.id)
 	var repack_amount := RepackPose.weight_for(p)
-	RepackPose.apply(node, repack_amount, _now(), p.id)
-	var step_moved := (
-		_cur.has(p.id)
-		and _prev.has(p.id)
-		and (_cur[p.id] as Vector3).distance_to(_prev[p.id] as Vector3) >= 0.001
-	)
+	RepackPose.apply(node, repack_amount, tick_now, p.id)
 	var fidget_rec: Dictionary = _fidgets.get_or_add(p.id, {})
-	(
-		PassengerFidgetPose
-		. sync_passenger(
-			sim,
-			_props,
-			node,
-			p,
-			fidget_rec,
-			float(sim.tick) if sim != null else _now(),
-			moving or (step_moved and not _snapping),
-			clip,
-			seat_pose,
-			activity,
-			at_cafe,
-			at_stall,
-			dining_amount,
-			repack_amount,
-			_snapping,
-		)
+	PassengerFidgetPose.sync_passenger(
+		sim,
+		_props,
+		node,
+		p,
+		fidget_rec,
+		tick_now,
+		(flags & 1) != 0 or ((flags & 32) != 0 and not _snapping),
+		clip,
+		seat_pose,
+		activity,
+		(flags & 4) != 0,
+		(flags & 8) != 0,
+		dining_amount,
+		repack_amount,
+		_snapping
 	)
 	node.set_meta(&"base_speed", base)
 	var player := node.get_node("AnimationPlayer") as AnimationPlayer
@@ -1381,43 +1422,28 @@ func _pose(node: Node3D, p: Passenger, built: Dictionary) -> float:
 	var changed := was != clip
 	var fade: ClipCrossfade = node.get_meta(&"crossfade")
 	if fade.get_index() != 0:
-		# First on the skeleton (a recline added later goes in front of it).
 		fade.get_parent().move_child(fade, 0)
 	if changed:
 		node.set_meta(&"clip", clip)
-		# Blended from the pose drawn now; a view just taken or snapped has no
-		# clip before it and plays the new one alone.
 		if was != "":
-			fade.begin(_now())
+			fade.begin(tick_now)
 		else:
 			fade.stop()
 		player.play(clip)
-		if washing:
-			# A view made or snapped mid-wash (a load, a passenger just drawn)
-			# washes from where the sim is in the loop. The sim cannot move the
-			# loop on afterwards (the step in fixes its start), so the frames
-			# play it from there.
+		if (flags & 16) != 0:
 			var length := player.get_animation(clip).length
 			player.seek(fposmod(ActivityPoses.wash_seconds(sim, p), length), true)
-	var seat_clip := seat_pose == StageKinds.Pose.SITTING_DOWN
-	seat_clip = seat_clip or seat_pose == StageKinds.Pose.STANDING_UP
-	if seat_clip and not moving:
-		# A view made or snapped mid-way (a load, a passenger just drawn)
-		# starts the clip where the sim is in it, not from its first frame.
-		var at := maxi(ActivityPoses.clip_ticks(sim, p) - held, 0) * SimClock.STEP * base
+	var seat_clip := seat_pose in [StageKinds.Pose.SITTING_DOWN, StageKinds.Pose.STANDING_UP]
+	if seat_clip and (flags & 1) == 0:
+		var at := maxi(ActivityPoses.clip_ticks(sim, p) - int(info[6]), 0) * SimClock.STEP * base
 		if changed:
 			player.seek(at, true)
 		elif activity != ActivityPoses.Kind.NONE and player.current_animation == clip:
-			# Only an activity stay can move the sim on within a clip (its
-			# deadline brought closer during a stand-up); a seat stage's clip
-			# runs its fixed ticks and is left to the frames, which seat
-			# moves such as RollerPark follow.
-			var speed := clock.speed if clock != null else 1
-			var slack := (SEEK_SLACK_TICKS + speed) * SimClock.STEP * base
+			var slack := (
+				(SEEK_SLACK_TICKS + (clock.speed if clock != null else 1)) * SimClock.STEP * base
+			)
 			if absf(player.current_animation_position - at) > slack:
 				player.seek(at, true)
-	# What the bubble could say; draw() picks per frame whether it shows
-	# (BubbleDeclutter.shown_text()), since the hover changes between ticks.
 	var speech := sim.bubble_text(p)
 	var late := MoodTint.is_late(p)
 	node.set_meta(&"speech", speech)
@@ -1429,12 +1455,6 @@ func _pose(node: Node3D, p: Passenger, built: Dictionary) -> float:
 	var wish := WishIconView.read(sim.shops, p)
 	NeedIcons.show_needs(node, NeedIcons.shown(p, wish[1] != WishTable.State.NONE, built))
 	WishIconView.show_wish(node, wish)
-	# A boarding-file waiter on its wait spot (FileWaiters) faces its way out,
-	# not back along its walk to the spot.
-	var way := walk_heading(p)
-	if is_nan(face) and sim.files.waiters.at_spot(p) and way != Vector2.ZERO:
-		face = atan2(way.x, way.y)
-	return face
 
 
 ## The sim time now, in ticks, as frames draw it.

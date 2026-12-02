@@ -67,6 +67,12 @@ var _rest := Transform3D.IDENTITY
 ## The tick sync() last recorded, or -1.
 var _last_tick := -1
 var _contact_shadows: MultiMeshInstance3D
+var _pending_flush := false
+var _parked_cart_ids: Array[int] = []
+## Object id -> [parked_node, cart_bags_node].
+var _parked_cart_bags: Dictionary = {}
+var _parked_carts_dirty := true
+var _watched_grid: BuildGrid = null
 
 
 func _ready() -> void:
@@ -75,6 +81,7 @@ func _ready() -> void:
 	add_child(_contact_shadows)
 	if clock != null:
 		clock.ticked.connect(_on_ticked)
+		clock.frame_flushed.connect(_on_frame_flushed)
 	if save_game != null:
 		save_game.loaded.connect(_on_loaded)
 
@@ -328,10 +335,11 @@ static func carousel_transform(grid: BuildGrid, bag: Bag, at_tick: int) -> Varia
 
 
 ## Records the transforms for the tick that just ran.
-func sync() -> void:
+func sync(flush_visuals: bool = true) -> void:
 	var drawn := {}
-	var desk_stacks := _desk_stack_indices()
-	var room_stacks := _room_stack_indices()
+	var stacks := _stack_indices()
+	var desk_stacks: Dictionary = stacks[0]
+	var room_stacks: Dictionary = stacks[1]
 	for bag in sim.bags():
 		var now: Variant = null
 		if bag.on_belt():
@@ -350,9 +358,13 @@ func sync() -> void:
 			_nodes[bag.id] = _take()
 			_cur[bag.id] = Transform3D(turn_toward(place.basis, place.basis, 0.0), place.origin)
 		var bag_node: Node3D = _nodes[bag.id]
-		if not bag_node.has_meta(&"bag_color") or int(bag_node.get_meta(&"bag_color")) != bag.color:
-			Bag.paint_suitcase(bag_node, bag.color)
-			bag_node.set_meta(&"bag_color", bag.color)
+		if flush_visuals:
+			if (
+				not bag_node.has_meta(&"bag_color")
+				or int(bag_node.get_meta(&"bag_color")) != bag.color
+			):
+				Bag.paint_suitcase(bag_node, bag.color)
+				bag_node.set_meta(&"bag_color", bag.color)
 		var last: Transform3D = _cur[bag.id]
 		_prev[bag.id] = last
 		_cur[bag.id] = Transform3D(
@@ -361,18 +373,24 @@ func sync() -> void:
 	for id in _nodes.keys():
 		if not drawn.has(id):
 			_release(id)
-	_sync_shuttles()
-	_sync_contact_shadows(false)
+	_sync_shuttles(flush_visuals)
+	if flush_visuals:
+		_sync_contact_shadows(false)
 
 
-func _desk_stack_indices() -> Dictionary:
+func _stack_indices() -> Array[Dictionary]:
 	var by_desk := {}
+	var by_cell := {}
 	for bag in sim.bags():
 		if bag.state == Bag.State.AT_DESK:
-			var list: Array[Bag] = by_desk.get(bag.desk, [] as Array[Bag])
-			list.append(bag)
-			by_desk[bag.desk] = list
-	var indices := {}
+			var d_list: Array[Bag] = by_desk.get(bag.desk, [] as Array[Bag])
+			d_list.append(bag)
+			by_desk[bag.desk] = d_list
+		elif bag.state == Bag.State.IN_ROOM and bag.shuttle_id == 0:
+			var r_list: Array[Bag] = by_cell.get(bag.cell, [] as Array[Bag])
+			r_list.append(bag)
+			by_cell[bag.cell] = r_list
+	var desk_indices := {}
 	for desk_id in by_desk:
 		var list: Array[Bag] = by_desk[desk_id]
 		list.sort_custom(
@@ -380,18 +398,8 @@ func _desk_stack_indices() -> Dictionary:
 				return a.wait_tick < b.wait_tick if a.wait_tick != b.wait_tick else a.id < b.id
 		)
 		for i in mini(list.size(), MAX_DESK_STACK):
-			indices[list[i].id] = i
-	return indices
-
-
-func _room_stack_indices() -> Dictionary:
-	var by_cell := {}
-	for bag in sim.bags():
-		if bag.state == Bag.State.IN_ROOM and bag.shuttle_id == 0:
-			var list: Array[Bag] = by_cell.get(bag.cell, [] as Array[Bag])
-			list.append(bag)
-			by_cell[bag.cell] = list
-	var indices := {}
+			desk_indices[list[i].id] = i
+	var room_indices := {}
 	for cell in by_cell:
 		var list: Array[Bag] = by_cell[cell]
 		list.sort_custom(
@@ -399,11 +407,11 @@ func _room_stack_indices() -> Dictionary:
 				return a.rest_tick < b.rest_tick if a.rest_tick != b.rest_tick else a.id < b.id
 		)
 		for i in mini(list.size(), MAX_ROOM_STACK):
-			indices[list[i].id] = i
-	return indices
+			room_indices[list[i].id] = i
+	return [desk_indices, room_indices]
 
 
-func _sync_shuttles() -> void:
+func _sync_shuttles(flush_visuals: bool = true) -> void:
 	var active := {}
 	for shuttle in sim.shuttles():
 		active[shuttle.id] = true
@@ -413,14 +421,38 @@ func _sync_shuttles() -> void:
 			_shuttle_cur[shuttle.id] = place
 		_shuttle_prev[shuttle.id] = _shuttle_cur[shuttle.id]
 		_shuttle_cur[shuttle.id] = place
-		var cart_node: Node3D = _shuttle_nodes[shuttle.id]
-		var bags_node := cart_node.find_child(CART_BAGS_NODE, true, false) as Node3D
-		if bags_node != null:
-			bags_node.visible = shuttle.carrying_bags()
-			_sync_shuttle_bags(shuttle, bags_node)
+		if flush_visuals:
+			_flush_shuttle_visuals(shuttle, _shuttle_nodes[shuttle.id] as Node3D)
 	for id in _shuttle_nodes.keys():
 		if not active.has(id):
 			_release_shuttle(id)
+
+
+func _flush_shuttle_visuals(shuttle: BaggageShuttle, cart_node: Node3D) -> void:
+	var bags_node := cart_node.get_meta(&"_cart_bags_node", null) as Node3D
+	if bags_node == null:
+		bags_node = cart_node.find_child(CART_BAGS_NODE, true, false) as Node3D
+		cart_node.set_meta(&"_cart_bags_node", bags_node)
+	if bags_node != null:
+		bags_node.visible = shuttle.carrying_bags()
+		_sync_shuttle_bags(shuttle, bags_node)
+
+
+func _flush_visuals() -> void:
+	if sim == null:
+		return
+	for id in _nodes:
+		var bag := sim.get_bag(id)
+		if bag == null:
+			continue
+		var bag_node: Node3D = _nodes[id]
+		if not bag_node.has_meta(&"bag_color") or int(bag_node.get_meta(&"bag_color")) != bag.color:
+			Bag.paint_suitcase(bag_node, bag.color)
+			bag_node.set_meta(&"bag_color", bag.color)
+	for shuttle in sim.shuttles():
+		if _shuttle_nodes.has(shuttle.id):
+			_flush_shuttle_visuals(shuttle, _shuttle_nodes[shuttle.id] as Node3D)
+	_sync_contact_shadows(false)
 
 
 func _sync_shuttle_bags(shuttle: BaggageShuttle, bags_node: Node3D) -> void:
@@ -485,11 +517,13 @@ func _release_cart_bag(slot: Node3D) -> void:
 ## _on_ticked to see a gap in. Releases every record, records the loaded
 ## world with both ticks at its place, and draws it.
 func snap() -> void:
+	_pending_flush = false
+	_invalidate_parked_carts()
 	for id in _nodes.keys():
 		_release(id)
 	for id in _shuttle_nodes.keys():
 		_release_shuttle(id)
-	sync()
+	sync(true)
 	_last_tick = clock.tick if clock != null else -1
 	draw()
 
@@ -543,38 +577,95 @@ func _sync_contact_shadows(build_batch: bool) -> void:
 		ContactShadow.apply_batch(_contact_shadows, entries)
 
 
+func _watch_grid() -> void:
+	var grid: BuildGrid = sim.grid if sim != null else null
+	if grid == _watched_grid:
+		return
+	if is_instance_valid(_watched_grid):
+		if _watched_grid.graph_changed.is_connected(_invalidate_parked_carts_cells):
+			_watched_grid.graph_changed.disconnect(_invalidate_parked_carts_cells)
+		if _watched_grid.edit_applied.is_connected(_invalidate_parked_carts_edit):
+			_watched_grid.edit_applied.disconnect(_invalidate_parked_carts_edit)
+	_watched_grid = grid
+	_invalidate_parked_carts()
+	if _watched_grid != null:
+		if not _watched_grid.graph_changed.is_connected(_invalidate_parked_carts_cells):
+			_watched_grid.graph_changed.connect(_invalidate_parked_carts_cells)
+		if not _watched_grid.edit_applied.is_connected(_invalidate_parked_carts_edit):
+			_watched_grid.edit_applied.connect(_invalidate_parked_carts_edit)
+
+
+func _invalidate_parked_carts_cells(_cells: Array[Vector2i]) -> void:
+	_invalidate_parked_carts()
+
+
+func _invalidate_parked_carts_edit(_edit: BuildEdit, _result: BuildResult) -> void:
+	_invalidate_parked_carts()
+
+
+func _invalidate_parked_carts() -> void:
+	_parked_carts_dirty = true
+	_parked_cart_bags.clear()
+
+
 func _sync_parked_carts() -> void:
 	if sim == null or sim.build_mode == null or sim.grid == null:
 		return
+	_watch_grid()
 	var build_view := sim.build_mode.get_node_or_null("BuildView") as BuildView
 	if build_view == null:
+		return
+	if _parked_carts_dirty:
+		_parked_cart_ids.clear()
+		_parked_cart_bags.clear()
+		for object_id in sim.grid.object_ids():
+			var record := sim.grid.get_object(object_id)
+			if StringName(record["def"]) == BaggageSim.CART_DEF:
+				_parked_cart_ids.append(object_id)
+		_parked_carts_dirty = false
+	if _parked_cart_ids.is_empty():
 		return
 	var busy := {}
 	for cart_id in sim.active_cart_ids():
 		busy[cart_id] = true
-	for object_id in sim.grid.object_ids():
-		var record := sim.grid.get_object(object_id)
-		if StringName(record["def"]) != BaggageSim.CART_DEF:
-			continue
+	for object_id in _parked_cart_ids:
 		var parked := build_view.object_node(object_id)
 		if parked == null:
+			_parked_cart_bags.erase(object_id)
 			continue
 		var out := busy.has(object_id)
-		parked.visible = not out
+		if parked.visible != (not out):
+			parked.visible = not out
 		if not out:
-			var bags_node := parked.find_child(CART_BAGS_NODE, true, false) as Node3D
-			if bags_node != null:
+			var entry: Array = _parked_cart_bags.get(object_id, [])
+			var bags_node: Node3D = null
+			if entry.size() == 2 and entry[0] == parked and is_instance_valid(entry[1]):
+				bags_node = entry[1] as Node3D
+			else:
+				bags_node = parked.find_child(CART_BAGS_NODE, true, false) as Node3D
+				_parked_cart_bags[object_id] = [parked, bags_node]
+			if bags_node != null and bags_node.visible:
 				bags_node.visible = false
 
 
 func _on_ticked(tick: int) -> void:
 	if tick != _last_tick + 1:
+		_pending_flush = false
 		for id in _nodes.keys():
 			_release(id)
 		for id in _shuttle_nodes.keys():
 			_release_shuttle(id)
 	_last_tick = tick
-	sync()
+	var stepping := clock != null and clock.is_stepping_frame()
+	sync(not stepping)
+	if stepping:
+		_pending_flush = true
+
+
+func _on_frame_flushed(_tick: int) -> void:
+	if _pending_flush:
+		_pending_flush = false
+		_flush_visuals()
 
 
 func _on_loaded(ok: bool) -> void:
@@ -610,6 +701,8 @@ func _take_shuttle() -> Node3D:
 	var static_bags := node.find_child("Cart_Bags_Mesh", true, false) as Node3D
 	if static_bags != null:
 		static_bags.visible = false
+	var bags_node := node.find_child(CART_BAGS_NODE, true, false) as Node3D
+	node.set_meta(&"_cart_bags_node", bags_node)
 	add_child(node)
 	return node
 

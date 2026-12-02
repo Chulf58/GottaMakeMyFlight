@@ -217,6 +217,8 @@ var ticks_measured := 0
 
 var _passengers: Array[Passenger] = []
 var _by_id: Dictionary = {}
+var _cached_ids: Array[int] = []
+var _ids_dirty := true
 ## Passenger ids that PassengerGates.choose_exits() advanced on this tick.
 var _chose_exit: Dictionary = {}
 var _next_id := 1
@@ -243,6 +245,14 @@ var _late_due: Array[Passenger] = []
 var _seat_claims: Dictionary = {}
 var _made := 0
 var _missed := 0
+
+
+func _init() -> void:
+	passenger_spawned.connect(_on_passenger_spawned)
+
+
+func _on_passenger_spawned(_id: int) -> void:
+	_ids_dirty = true
 
 
 func _ready() -> void:
@@ -434,7 +444,10 @@ func on_tick(new_tick: int) -> void:
 	_settle_lateness()
 	cafes.refresh_live_deadlines()
 	SecurityForecast.end_boundary()
+	var before_retire := _passengers.size()
 	PassengerLifecycle.retire_settled(self)
+	if _passengers.size() != before_retire or _passengers.size() != _cached_ids.size():
+		_ids_dirty = true
 	PassengerLifecycle.prune_results(self)
 	tick_usec_last = Time.get_ticks_usec() - started
 	tick_usec_max = maxi(tick_usec_max, tick_usec_last)
@@ -454,10 +467,15 @@ func get_passenger(id: int) -> Passenger:
 
 
 func passenger_ids() -> Array[int]:
-	var ids: Array[int] = []
-	for p in _passengers:
-		ids.append(p.id)
-	return ids
+	if _ids_dirty or _cached_ids.size() != _passengers.size():
+		var ids: Array[int] = []
+		ids.resize(_passengers.size())
+		for i in _passengers.size():
+			ids[i] = _passengers[i].id
+		ids.make_read_only()
+		_cached_ids = ids
+		_ids_dirty = false
+	return _cached_ids
 
 
 func made_count() -> int:
@@ -695,6 +713,7 @@ func to_snapshot() -> Dictionary:
 func from_snapshot(data: Dictionary) -> bool:
 	var loaded := PassengerSimSave.from_snapshot(self, data)
 	if loaded:
+		_ids_dirty = true
 		mark_changed()
 	return loaded
 

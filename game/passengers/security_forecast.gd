@@ -74,6 +74,17 @@ static var _waiting_memo := []
 static var _boundary_sim: PassengerSim = null
 static var _boundary_waiting := false
 static var _boundary := {}
+static var _boundary_bases := {}
+static var _boundary_known := {}
+static var _boundary_solo := {}
+static var _boundary_admitted := {}
+static var _boundary_admitted_solo := {}
+static var _boundary_join_admit := {}
+static var _boundary_join_intervals := {}
+static var _boundary_wait_cps := []
+static var _boundary_scarce := {}
+static var _boundary_canon := {}
+static var _boundary_seq := 0
 ## The candidates' clearances forecast at the boundary, by [candidate id and
 ## traits, station, join tick, scarce] (clearance()).
 static var _candidates := {}
@@ -103,6 +114,9 @@ var _repairs := {}
 var _helper_from := {}
 var _cells := {}
 var _lines := {}
+var _pickups := {}
+var _primary_speed := {}
+var _helper_speed := {}
 var _queues := {}
 ## By station, for the tick being played: its queue's members (StationQueue.members()) with
 ## id -> index, built when first asked for and dropped when a queue changes
@@ -120,9 +134,7 @@ var _indexes := {}
 var _places: GateCapacity
 ## Passenger id -> its copy.
 var _units := {}
-## The copies' ids, ascending: the order PassengerSim steps passengers in.
-var _order: Array[int] = []
-## The ids of _order the replay steps: all but the waiting copies standing
+## The ids the replay steps: all but the waiting copies standing
 ## where they wait, which nothing moves until they have a place, and the
 ## copies cleared or gone from the replay (_cleared, _left).
 var _active: Array[int] = []
@@ -166,28 +178,26 @@ static func clearance(sim: PassengerSim, station: int, p: Passenger, join_tick: 
 			return _from_population(sim, station, p)
 	if sim._by_id.get(p.id) == p and PassengerStations.is_seeking(sim, p, false):
 		return _waiting_clearance(sim, station, p)
-	var scarce := sim.gates.scarce(sim, station, p)
+	var scarce := (
+		_boundary_scarce_for(sim, station, p)
+		if sim == _boundary_sim
+		else sim.gates.scarce(sim, station, p)
+	)
 	var key := []
 	if sim == _boundary_sim and p.station != station:
 		# At the boundary one state answers every ask: the same candidate on
 		# the same terms has the same clearance (VisitForecast asks again).
-		key = [
-			p.id,
-			p.carry_on,
-			p.liquids,
-			p.alarm,
-			p.body_resolved,
-			p.bag_resolved,
-			p.late,
-			p.vip,
-			station,
-			join_tick,
-			scarce,
-		]
+		key = [p.id, _traits_key(p), station, join_tick, scarce]
 		if _candidates.has(key):
 			return _candidates[key]
+		if not every_tick and not _in_security_stage(sim, p):
+			var fast_ticks := _candidate_clearance(sim, station, p, join_tick, scarce)
+			_candidates[key] = fast_ticks
+			return fast_ticks
 	var replay := SecurityForecast.new()
 	replays_played += 1
+	if sim == _boundary_sim:
+		replay._known = _boundary_known
 	# One committed to `station` is replayed where it is; any other is the
 	# candidate.
 	replay._setup(sim, station, scarce, 0 if p.station == station else p.id)
@@ -209,6 +219,7 @@ static func clearance(sim: PassengerSim, station: int, p: Passenger, join_tick: 
 ## for each passenger asked about, with no candidate (_from_population()).
 static func begin_boundary(sim: PassengerSim) -> void:
 	end_boundary()
+	_boundary_seq += 1
 	_boundary_sim = sim
 	_boundary_waiting = false
 	for p in sim._passengers:
@@ -222,21 +233,331 @@ static func end_boundary() -> void:
 	for replay: SecurityForecast in _boundary.values():
 		# The runtime holds the replay as its host: let go, or neither is freed.
 		replay._runtime.bind(null)
-	_boundary.clear()
-	_candidates.clear()
+	for tl: Dictionary in _boundary_bases.values():
+		for key_name: String in ["base0", "cursor"]:
+			if tl.get(key_name) != null:
+				(tl[key_name] as SecurityForecast)._runtime.bind(null)
+		for cp_entry: Dictionary in tl.get("checkpoints", []):
+			if cp_entry.get("cp") != null:
+				(cp_entry["cp"] as SecurityForecast)._runtime.bind(null)
+	for wcp: SecurityForecast in _boundary_wait_cps:
+		wcp._runtime.bind(null)
+	for d: Dictionary in [_boundary, _boundary_bases, _boundary_known, _boundary_solo, _candidates]:
+		d.clear()
+	for d: Dictionary in [
+		_boundary_admitted,
+		_boundary_admitted_solo,
+		_boundary_join_admit,
+		_boundary_join_intervals,
+		_boundary_scarce,
+		_boundary_canon
+	]:
+		d.clear()
+	_boundary_wait_cps.clear()
 	_boundary_sim = null
 
 
-## clearance() of `p` from the boundary's population replay.
-static func _from_population(sim: PassengerSim, station: int, p: Passenger) -> int:
-	var scarce := sim.gates.scarce(sim, station, p)
+static func _boundary_scarce_for(sim: PassengerSim, station: int, p: Passenger) -> bool:
+	var in_sim: bool = sim._by_id.get(p.id) == p
+	if (
+		in_sim
+		and (
+			p.is_done()
+			or sim.tick >= p.boarding_tick
+			or p.seat_object != 0
+			or sim.standing.spot_of(p.id) != StandingSpots.NO_SPOT
+			or sim.gates.seats.has(p.id)
+			or sim.standing.reserved_of(p.id) != StandingSpots.NO_SPOT
+			or p.cleared
+			or p.stage == Passenger.Stage.SECURITY
+			or p.station == station
+		)
+	):
+		return sim.gates.scarce(sim, station, p)
+	var self_counted: bool = in_sim and p.station != 0 and sim.queue_of(p.station).has(p.id)
+	var skey := [station, ParkRecovery.has_roller(p), self_counted]
+	if not _boundary_scarce.has(skey):
+		_boundary_scarce[skey] = sim.gates.scarce(sim, station, p)
+	return _boundary_scarce[skey]
+
+
+static func _in_security_stage(sim: PassengerSim, p: Passenger) -> bool:
+	if sim._by_id.get(p.id) != p:
+		return false
+	var st := p.stage
+	return (
+		st == Passenger.Stage.TO_SECURITY
+		or st == Passenger.Stage.SECURITY_QUEUE
+		or st == Passenger.Stage.SECURITY
+	)
+
+
+static func _traits_key(p: Passenger) -> Array:
+	return [
+		p.carry_on,
+		p.liquids,
+		p.alarm,
+		p.body_resolved,
+		p.bag_resolved,
+		p.late,
+		p.vip,
+		QueueRipple.pulls_roller(p)
+	]
+
+
+static func _solo_key(station: int, tag: Variant, hf: int, t: int, non_100: bool) -> Array:
+	var helper_rel := -1 if hf < 0 else (0 if hf <= t else hf - t)
+	return [station, tag, helper_rel, 0 if not non_100 else posmod(t, 100)]
+
+
+static func _solo_hit(cache: Dictionary, key: Array, start_t: int, base_t: int) -> int:
+	if not cache.has(key):
+		return -1
+	var dur: int = cache[key]
+	if dur >= JourneyForecast.NEVER:
+		return dur
+	return mini((start_t - base_t) + dur, JourneyForecast.NEVER)
+
+
+static func _candidate_clearance(
+	sim: PassengerSim, station: int, p: Passenger, join_tick: int, scarce: bool
+) -> int:
+	var tl := _get_boundary_timeline(sim, station, scarce)
+	if not tl["open"]:
+		return JourneyForecast.NEVER
+	var join := maxi(join_tick, sim.tick + 1)
+	if tl["mode"] == "t0_clone":
+		var c := (tl["base0"] as SecurityForecast)._clone_state()
+		if scarce:
+			c._places = sim.gates.copy(sim)
+		c._add_walker(p, join, station)
+		var ticks := c._run(p.id)
+		c._runtime.bind(null)
+		return ticks
+	var enter_tick := maxi(join, sim.tick + 2)
+	var base0: SecurityForecast = tl["base0"]
+	var active_rank: int = base0._active.bsearch(p.id)
+	var traits := _traits_key(p)
+	var ckey := [active_rank, traits, station, join]
+	if _boundary_canon.has(ckey):
+		return _boundary_canon[ckey]
+	var bag_pend: bool = (
+		base0._sim.layout.security_lanes.is_complete(station) and SecurityRuntime.bag_pending(p)
+	)
+	var jkey := [station, join, active_rank, p.late, traits[7], bag_pend]
+	var ikey := [station, active_rank, p.late, bag_pend]
+	var pre_hit: Variant = _lookup_pre_admit(jkey, ikey, enter_tick)
+	if pre_hit == null:
+		_advance_timeline(tl, sim, enter_tick, station)
+		pre_hit = _lookup_pre_admit(jkey, ikey, enter_tick)
+	var out := JourneyForecast.NEVER
+	if pre_hit != null:
+		out = _finish_from_pre_admit(pre_hit as Dictionary, p, tl)
+	elif tl["idle_tick"] >= 0 and enter_tick > int(tl["idle_tick"]):
+		out = _run_solo_from_idle(tl, sim, p, join, enter_tick, station, traits)
+	else:
+		var cp_use := _checkpoint_before(tl, enter_tick)
+		var c := (cp_use if cp_use != null else base0)._clone_state()
+		if cp_use == null:
+			c._add_walker(p, join, station)
+			out = c._run(p.id)
+		else:
+			c._inject_candidate(p, join, station, int(tl["slot_T1"]))
+			out = c._run_with_admit_memo(p, tl, jkey, enter_tick, active_rank)
+		c._runtime.bind(null)
+	_boundary_canon[ckey] = out
+	return out
+
+
+static func _lookup_pre_admit(jkey: Array, ikey: Array, enter_tick: int) -> Variant:
+	if _boundary_join_admit.has(jkey):
+		return _boundary_join_admit[jkey]
+	for iv: Array in _boundary_join_intervals.get(ikey, []):
+		if enter_tick > int(iv[0]) and enter_tick <= int(iv[1]):
+			return iv[2]
+	return null
+
+
+static func _checkpoint_before(tl: Dictionary, enter_tick: int) -> SecurityForecast:
+	var cps: Array = tl["checkpoints"]
+	for i in range(cps.size() - 1, -1, -1):
+		var entry: Dictionary = cps[i]
+		if int(entry["tick"]) < enter_tick:
+			return entry["cp"]
+	return null
+
+
+static func _solo_store(
+	cache: Dictionary, key: Array, ticks: int, start_t: int, base_t: int
+) -> void:
+	cache[key] = (
+		JourneyForecast.NEVER if ticks >= JourneyForecast.NEVER else ticks - (start_t - base_t)
+	)
+
+
+static func _run_solo_from_idle(
+	tl: Dictionary,
+	sim: PassengerSim,
+	p: Passenger,
+	join: int,
+	enter_tick: int,
+	station: int,
+	traits: Array
+) -> int:
+	var slot_t1: int = tl["slot_T1"]
+	var solo_key := _solo_key(
+		station, [slot_t1, traits], tl["helper_from"], enter_tick, tl["has_non_100_speed"]
+	)
+	var cached := _solo_hit(_boundary_solo, solo_key, enter_tick, sim.tick)
+	if cached >= 0:
+		return cached
+	var c := (tl["idle_cp"] as SecurityForecast)._clone_state()
+	c._inject_candidate(p, join, station, slot_t1)
+	var ticks := c._run(p.id)
+	c._runtime.bind(null)
+	_solo_store(_boundary_solo, solo_key, ticks, enter_tick, sim.tick)
+	return ticks
+
+
+static func _finish_from_pre_admit(entry: Dictionary, p: Passenger, tl: Dictionary) -> int:
+	var cp: SecurityForecast = entry["cp"]
+	var t_adm: int = entry["t_admit"]
+	if bool(entry["empty_admit"]):
+		var st: int = entry["station"]
+		var hf: int = cp._helper_from.get(st, -1)
+		var ask := _solo_key(st, _traits_key(p), hf, t_adm, tl.get("has_non_100_speed", true))
+		var cached := _solo_hit(_boundary_admitted_solo, ask, t_adm, cp._sim.tick)
+		if cached >= 0:
+			return cached
+	var c := cp._clone_state()
+	c._swap_candidate(cp._candidate, p)
+	var ticks := c._run_with_admit_memo(p, tl)
+	c._runtime.bind(null)
+	return ticks
+
+
+static func _get_boundary_timeline(sim: PassengerSim, station: int, scarce: bool) -> Dictionary:
+	var bkey := [station, scarce]
+	if _boundary_bases.has(bkey):
+		return _boundary_bases[bkey]
+	var base0 := SecurityForecast.new()
+	replays_played += 1
+	base0._known = _boundary_known
+	base0._setup(sim, station, scarce, 0)
+	var non_100 := (
+		_station_speed(sim.staff, station, StaffMember.Slot.PRIMARY) != 100
+		or _station_speed(sim.staff, station, StaffMember.Slot.HELPER) != 100
+	)
+	var tl := {
+		"base0": base0,
+		"open": base0._opens[station],
+		"mode": "t0_clone",
+		"checkpoints": [],
+		"cursor": null,
+		"last_next": -1,
+		"idle_tick": -1,
+		"idle_cp": null,
+		"slot_T1": 0,
+		"prev_w": base0._count_other_walkers(-1),
+		"w_change_ticks": [],
+		"helper_from": base0._helper_from[station],
+		"has_non_100_speed": non_100
+	}
+	_boundary_bases[bkey] = tl
+	if not base0._opens[station]:
+		tl["mode"] = "closed"
+		return tl
+	if scarce or not base0._waiting.is_empty():
+		return tl
+	var cursor := base0._clone_state()
+	cursor.tick = sim.tick + 1
+	cursor._step()
+	steps_played += 1
+	var count_t1 := 0
+	for id: int in cursor._active:
+		var u: Passenger = cursor._units[id]
+		if (
+			u.stage == Passenger.Stage.TO_SECURITY
+			and u.station == station
+			and not cursor._left.has(id)
+		):
+			count_t1 += 1
+	var slot_t1 := StationQueue.size_of(cursor._queues[station]) + count_t1
+	if slot_t1 >= (cursor._lines[station] as Array).size():
+		cursor._runtime.bind(null)
+		return tl
+	tl["mode"] = "timeline"
+	tl["slot_T1"] = slot_t1
+	tl["cursor"] = cursor
+	cursor._changed = true
+	_record_checkpoint(tl, cursor, station)
+	return tl
+
+
+static func _record_checkpoint(tl: Dictionary, cursor: SecurityForecast, station: int) -> void:
+	var cps: Array = tl["checkpoints"]
+	var cur_w := cursor._count_other_walkers(-1)
+	if cur_w != int(tl["prev_w"]):
+		tl["prev_w"] = cur_w
+		(tl["w_change_ticks"] as Array).append(cursor.tick)
+	var need_cp := cps.is_empty() or cursor.tick - int((cps.back() as Dictionary)["tick"]) >= 8
+	var cp: SecurityForecast = cursor._clone_state() if need_cp else null
+	var next_ev := cursor._next_event()
+	tl["last_next"] = next_ev
+	if cp != null:
+		cps.append({"tick": cursor.tick, "cp": cp})
+	var st_q: Dictionary = cursor._queues[station]
+	var empty_q := (st_q["lane"] as Array).is_empty() and (st_q["holding"] as Array).is_empty()
+	if (
+		next_ev < 0
+		and cursor._active.is_empty()
+		and cursor._claims.is_empty()
+		and cursor._repairs.is_empty()
+		and cursor._waiting.is_empty()
+		and cursor._runtime.records.is_empty()
+		and empty_q
+	):
+		tl["idle_tick"] = cursor.tick
+		tl["idle_cp"] = cp if cp != null else cursor._clone_state()
+
+
+static func _interval_min_tick(tl: Dictionary, enter_tick: int) -> int:
+	var base_t: int = (tl["base0"] as SecurityForecast).tick + 1
+	for t: int in tl.get("w_change_ticks", []):
+		if t < enter_tick and t > base_t:
+			base_t = t
+	return base_t
+
+
+static func _advance_timeline(
+	tl: Dictionary, sim: PassengerSim, enter_tick: int, station: int
+) -> void:
+	while int(tl["idle_tick"]) < 0:
+		var next_ev: int = tl["last_next"]
+		if next_ev < 0 or next_ev >= enter_tick or next_ev - sim.tick >= HORIZON:
+			break
+		var cursor: SecurityForecast = tl["cursor"]
+		cursor._skip(next_ev - cursor.tick - 1)
+		cursor.tick = next_ev
+		cursor._step()
+		steps_played += 1
+		_record_checkpoint(tl, cursor, station)
+
+
+static func _boundary_replay(sim: PassengerSim, station: int, scarce: bool) -> SecurityForecast:
 	var key := [-1 if _boundary_waiting else station, scarce]
 	if not _boundary.has(key):
 		var made := SecurityForecast.new()
 		replays_played += 1
+		made._known = _boundary_known
 		made._setup(sim, station, scarce)
 		_boundary[key] = made
-	var replay: SecurityForecast = _boundary[key]
+	return _boundary[key]
+
+
+## clearance() of `p` from the boundary's population replay.
+static func _from_population(sim: PassengerSim, station: int, p: Passenger) -> int:
+	var replay := _boundary_replay(sim, station, sim.gates.scarce(sim, station, p))
 	return replay._run(p.id) if replay._units.has(p.id) else JourneyForecast.NEVER
 
 
@@ -252,16 +573,8 @@ static func _waiting_clearance(sim: PassengerSim, station: int, p: Passenger) ->
 		if sim._queues.has(at):
 			key.append(StationQueue.members(sim._queues[at]))
 		# A fault, closure, or fast-track toggle on the same tick changes routing.
-		(
-			key
-			. append(
-				[
-					sim._is_open(at),
-					sim.staff.faults.repair_tick(at) if sim.staff != null else -1,
-					sim.layout.security_lanes.is_fast_track(at),
-				]
-			)
-		)
+		var rep := sim.staff.faults.repair_tick(at) if sim.staff != null else -1
+		key.append([sim._is_open(at), rep, sim.layout.security_lanes.is_fast_track(at)])
 	if not _waiting_memo.is_empty() and _waiting_memo[0] == key:
 		return _waiting_memo[1]
 	var replay := SecurityForecast.new()
@@ -286,12 +599,22 @@ static func clearances(sim: PassengerSim, station: int, ids: Array) -> Dictionar
 	var out := {}
 	if not sim.layout.passages.has(station) or not sim.layout.is_usable(station):
 		return out
+	if sim == _boundary_sim and not every_tick:
+		for id: int in ids:
+			var replay := _boundary_replay(
+				sim, station, sim.gates.scarce(sim, station, sim.get_passenger(id))
+			)
+			if replay._units.has(id):
+				out[id] = replay._run(id)
+		return out
 	var replays := {}
 	for id: int in ids:
 		var scarce := sim.gates.scarce(sim, station, sim.get_passenger(id))
 		if not replays.has(scarce):
 			var made := SecurityForecast.new()
 			replays_played += 1
+			if sim == _boundary_sim:
+				made._known = _boundary_known
 			made._setup(sim, station, scarce)
 			replays[scarce] = made
 		var replay: SecurityForecast = replays[scarce]
@@ -331,6 +654,16 @@ func _on_cleared(p: Passenger) -> void:
 ## are `scarce` (GateCapacity.scarce(), the places are copied too) or when a
 ## passenger waits for a place. `candidate` (0: none) is left out: clearance()
 ## adds it.
+static func _station_speed(staff_sim: StaffSim, station: int, slot: int) -> int:
+	if staff_sim == null:
+		return 100
+	var sid := staff_sim.staff_at(station, slot)
+	if sid == 0:
+		return 100
+	var m := staff_sim.get_member(sid)
+	return m.work_speed_percent() if m != null else 100
+
+
 func _setup(sim: PassengerSim, station: int, scarce: bool, candidate := 0) -> void:
 	_sim = sim
 	tick = sim.tick
@@ -339,6 +672,7 @@ func _setup(sim: PassengerSim, station: int, scarce: bool, candidate := 0) -> vo
 	_candidate = candidate
 	var waiting: Array[Passenger] = []
 	var dispersed: Array[Passenger] = []
+	var to_sec: Array[Passenger] = []
 	for p in sim._passengers:
 		if p.id == candidate:
 			continue
@@ -346,6 +680,8 @@ func _setup(sim: PassengerSim, station: int, scarce: bool, candidate := 0) -> vo
 			waiting.append(p)
 		elif _leaves_station(sim, p):
 			dispersed.append(p)
+		elif p.stage == Passenger.Stage.TO_SECURITY:
+			to_sec.append(p)
 	_stations = [station]
 	if scarce:
 		_places = sim.gates.copy(sim)
@@ -357,6 +693,7 @@ func _setup(sim: PassengerSim, station: int, scarce: bool, candidate := 0) -> vo
 		_stations.sort()
 	_runtime.bind(self, _on_admitted, _on_cleared, _placed)
 	var records := {}
+	var lanes := sim.layout.security_lanes
 	for at in _stations:
 		_opens[at] = sim.staff != null and sim.staff.is_open(at)
 		if not _opens[at] and sim.staff != null and sim.staff.faults.open_but_for_fault(at):
@@ -367,6 +704,13 @@ func _setup(sim: PassengerSim, station: int, scarce: bool, candidate := 0) -> vo
 		_helper_from[at] = StaffPosts.helper_from(sim.staff, at) if sim.staff != null else -1
 		_cells[at] = sim.layout.lanes[at]
 		_lines[at] = sim.layout.line_of(at)
+		_pickups[at] = (
+			lanes.lane(at).get("pickup", Passenger.NO_CELL)
+			if lanes.is_complete(at)
+			else Passenger.NO_CELL
+		)
+		_primary_speed[at] = _station_speed(sim.staff, at, StaffMember.Slot.PRIMARY)
+		_helper_speed[at] = _station_speed(sim.staff, at, StaffMember.Slot.HELPER)
 		var record := sim.security.record_of(at)
 		if not record.is_empty():
 			records[at] = record
@@ -383,10 +727,8 @@ func _setup(sim: PassengerSim, station: int, scarce: bool, candidate := 0) -> vo
 			_add(sim.get_passenger(id))
 		for id: int in _queues[at]["lane"] + _queues[at]["holding"]:
 			_add(sim.get_passenger(id))
-	for id in sim.passenger_ids():
-		var walker := sim.get_passenger(id)
-		var walking := walker.stage == Passenger.Stage.TO_SECURITY and id != candidate
-		if walking and _opens.get(walker.station, false):
+	for walker in to_sec:
+		if _opens.get(walker.station, false):
 			_add(walker)
 	for p in waiting:
 		_add_waiting(p)
@@ -563,38 +905,96 @@ func _walkers_of(station: int) -> Array[Passenger]:
 	return out
 
 
-func _add(p: Passenger) -> Passenger:
+static func _copy_passenger(src: Passenger) -> Passenger:
 	var copy := Passenger.new()
-	copy.id = p.id
+	copy.id = src.id
 	# The body decides whether a roller fits beside a gate chair
 	# (GateRoller.walled_tight()), so a reserved place stays valid as live.
-	copy.variant = p.variant
-	copy.stage = p.stage
-	copy.stage_tick = p.stage_tick
-	copy.station = p.station
-	copy.at = p.at
-	copy.path = p.path.duplicate()
-	copy.path_index = p.path_index
-	copy.seg_mm = p.seg_mm
-	copy.flight_id = p.flight_id
-	copy.boarding_tick = p.boarding_tick
-	copy.stuck = p.stuck
-	copy.carry_on = p.carry_on
-	copy.late = p.late
-	copy.vip = p.vip
-	copy.halt_tick = p.halt_tick
-	copy.liquids = p.liquids
-	copy.alarm = p.alarm
-	copy.body_resolved = p.body_resolved
-	copy.bag_resolved = p.bag_resolved
-	copy.security_phase = p.security_phase
-	copy.security_work = p.security_work
+	copy.variant = src.variant
+	copy.stage = src.stage
+	copy.stage_tick = src.stage_tick
+	copy.station = src.station
+	copy.at = src.at
+	copy.path = src.path.duplicate()
+	copy.path_index = src.path_index
+	copy.seg_mm = src.seg_mm
+	copy.flight_id = src.flight_id
+	copy.boarding_tick = src.boarding_tick
+	copy.stuck = src.stuck
+	copy.carry_on = src.carry_on
+	copy.late = src.late
+	copy.vip = src.vip
+	copy.halt_tick = src.halt_tick
+	copy.liquids = src.liquids
+	copy.alarm = src.alarm
+	copy.body_resolved = src.body_resolved
+	copy.bag_resolved = src.bag_resolved
+	copy.security_phase = src.security_phase
+	copy.security_work = src.security_work
+	return copy
+
+
+func _add(p: Passenger) -> Passenger:
+	var copy := _copy_passenger(p)
 	_units[copy.id] = copy
-	var at := _order.bsearch(copy.id)
-	if at >= _order.size() or _order[at] != copy.id:
-		_order.insert(at, copy.id)
 	_activate(copy.id)
 	return copy
+
+
+func _clone_state() -> SecurityForecast:
+	var c := SecurityForecast.new()
+	c.tick = tick
+	c.layout = layout
+	c.staff = staff
+	c._sim = _sim
+	c._stations = _stations
+	c._opens = _opens.duplicate()
+	c._repairs = _repairs.duplicate()
+	c._helper_from = _helper_from
+	c._cells = _cells
+	c._lines = _lines
+	c._pickups = _pickups
+	c._primary_speed = _primary_speed
+	c._helper_speed = _helper_speed
+	for at: int in _queues:
+		var q: Dictionary = _queues[at]
+		c._queues[at] = {
+			"lane": (q["lane"] as Array[int]).duplicate(),
+			"holding": (q["holding"] as Array[int]).duplicate(),
+		}
+	c._claims = _claims.duplicate()
+	c._known = _known
+	c._indexes = _indexes
+	c._places = null
+	c._runtime.helper_from = _helper_from
+	c._runtime.bind(c, c._on_admitted, c._on_cleared, c._placed)
+	c._runtime.restore(_runtime.records)
+	for id: int in _units:
+		if not _cleared.has(id) and not _left.has(id):
+			c._units[id] = _copy_passenger(_units[id])
+	c._active = _active.duplicate()
+	c._joins = _joins.duplicate()
+	c._waiting = _waiting.duplicate()
+	c._keys = _keys.duplicate()
+	c._candidate = _candidate
+	c._candidate_station = _candidate_station
+	c._candidate_walk = _candidate_walk
+	c._changed = _changed
+	return c
+
+
+func _inject_candidate(p: Passenger, join: int, station: int, slot_t1: int) -> void:
+	var u := _add(p)
+	u.stage = Passenger.Stage.TO_SECURITY
+	u.station = station
+	u.at = _lines[station][slot_t1]
+	u.security_phase = SecurityRuntime.Phase.NONE
+	u.security_work = 0
+	u.clear_path()
+	u.halt_tick = join - 1
+	_candidate = u.id
+	_candidate_station = station
+	_joins[u.id] = join
 
 
 ## The candidate: it waits for a place on `station`'s line among the waiting
@@ -614,6 +1014,212 @@ func _add_walker(p: Passenger, join: int, station: int) -> void:
 	# sim (a forecast's copy of it may not carry its check-in end).
 	var own: Passenger = _sim._by_id.get(p.id, p)
 	_wait(copy.id, PassengerStations.wait_key(own, false))
+
+
+func _count_other_walkers(target: int) -> int:
+	var n := 0
+	for id in _active:
+		if id != target and not _cleared.has(id) and not _left.has(id):
+			if (_units[id] as Passenger).stage == Passenger.Stage.TO_SECURITY:
+				n += 1
+	return n
+
+
+func _prune_behind(target: int, station: int) -> bool:
+	var q: Dictionary = _queues[station]
+	var keep := {}
+	for aid: int in _runtime.record_of(station).get("admitted", []):
+		keep[aid] = true
+	var found := false
+	var new_lane: Array[int] = []
+	for id: int in q["lane"]:
+		new_lane.append(id)
+		keep[id] = true
+		if id == target:
+			found = true
+			break
+	var new_holding: Array[int] = []
+	if not found:
+		for id: int in q["holding"]:
+			new_holding.append(id)
+			keep[id] = true
+			if id == target:
+				found = true
+				break
+	if not found:
+		return false
+	q["lane"] = new_lane
+	q["holding"] = new_holding
+	_claims.clear()
+	_drop_members()
+	var new_active: Array[int] = []
+	for id: int in _active:
+		if keep.has(id):
+			new_active.append(id)
+		else:
+			_units.erase(id)
+	_active = new_active
+	return true
+
+
+func _admitted_sig(station: int, exclude_id: int) -> Array:
+	var sig := []
+	for aid: int in _runtime.record_of(station).get("admitted", []):
+		var a: Passenger = _units.get(aid) if aid != exclude_id else null
+		if a != null:
+			var tr := _traits_key(a)
+			sig.append(
+				[a.security_phase, a.security_work, a.at, a.path_index, a.seg_mm, a.path, tr]
+			)
+	return sig
+
+
+func _swap_candidate(old_id: int, p: Passenger) -> void:
+	var u: Passenger = _units[old_id]
+	_units.erase(old_id)
+	u.id = p.id
+	u.variant = p.variant
+	u.carry_on = p.carry_on
+	u.liquids = p.liquids
+	u.alarm = p.alarm
+	u.body_resolved = p.body_resolved
+	u.bag_resolved = p.bag_resolved
+	u.late = p.late
+	u.vip = p.vip
+	_units[p.id] = u
+	_candidate = p.id
+	for k: String in ["lane", "holding"]:
+		var arr: Array = _queues[u.station][k]
+		var idx := arr.find(old_id)
+		if idx >= 0:
+			arr[idx] = p.id
+	_drop_members()
+	_active.erase(old_id)
+	_activate(p.id)
+
+
+func _queue_tail_is(station: int, target: int) -> bool:
+	var h: Array = _queues[station]["holding"]
+	if not h.is_empty():
+		return h[h.size() - 1] == target
+	var l: Array = _queues[station]["lane"]
+	return not l.is_empty() and l[l.size() - 1] == target
+
+
+func _run_with_admit_memo(
+	p: Passenger, tl: Dictionary = {}, jkey: Array = [], enter_tick := -1, active_rank := -1
+) -> int:
+	var target := p.id
+	var can_prune := _places == null and _waiting.is_empty() and _repairs.is_empty()
+	var pruned := false
+	var admit_key := []
+	var admit_solo_key := []
+	var admit_tick := -1
+	var checked_admit := false
+	var w_at_start := _count_other_walkers(target)
+	var joined_same_w := false
+	var prev_cp: SecurityForecast = null
+	var front_safe := false
+	var traits := _traits_key(p)
+	var hit := -1
+	while not _cleared.has(target):
+		if _left.has(target):
+			hit = JourneyForecast.NEVER
+			break
+		var u_pre: Passenger = _units.get(target)
+		var front_wait: bool = (
+			can_prune
+			and not checked_admit
+			and u_pre != null
+			and u_pre.stage == Passenger.Stage.SECURITY_QUEUE
+			and not u_pre.is_moving()
+			and u_pre.at == _lines[u_pre.station][0]
+		)
+		if prev_cp != null:
+			prev_cp._runtime.bind(null)
+		prev_cp = _clone_state() if front_wait else null
+		if front_wait:
+			front_safe = (
+				pruned
+				or (
+					_count_other_walkers(target) == 0
+					and _claims.is_empty()
+					and _queue_tail_is(u_pre.station, target)
+				)
+			)
+		var next := _next_event()
+		if next < 0 or next - _sim.tick >= HORIZON:
+			hit = JourneyForecast.NEVER
+			break
+		_skip(next - tick - 1)
+		tick = next
+		_step()
+		steps_played += 1
+		if _cleared.has(target) or _left.has(target):
+			continue
+		var u: Passenger = _units.get(target)
+		if u == null:
+			continue
+		if can_prune and not pruned and u.stage == Passenger.Stage.SECURITY_QUEUE:
+			joined_same_w = joined_same_w or _count_other_walkers(target) == w_at_start
+			if not _runtime.is_lane(u.station) or not SecurityRuntime.bag_pending(u):
+				pruned = _prune_behind(target, u.station)
+		if can_prune and not checked_admit and u.stage == Passenger.Stage.SECURITY:
+			checked_admit = true
+			var bag_p := _runtime.is_lane(u.station) and SecurityRuntime.bag_pending(u)
+			if not pruned and not bag_p:
+				pruned = _prune_behind(target, u.station)
+			var others := _admitted_sig(u.station, target)
+			if prev_cp != null and front_safe and not jkey.is_empty():
+				var pe := {
+					"cp": prev_cp,
+					"t_admit": tick,
+					"station": u.station,
+					"empty_admit": others.is_empty() and not bag_p
+				}
+				_boundary_wait_cps.append(prev_cp)
+				_boundary_join_admit[jkey] = pe
+				if enter_tick >= 0 and active_rank >= 0 and joined_same_w:
+					var ikey := [u.station, active_rank, p.late, bag_p]
+					if not _boundary_join_intervals.has(ikey):
+						_boundary_join_intervals[ikey] = []
+					(_boundary_join_intervals[ikey] as Array).append(
+						[_interval_min_tick(tl, enter_tick), enter_tick, pe]
+					)
+				prev_cp = null
+			elif prev_cp != null:
+				prev_cp._runtime.bind(null)
+				prev_cp = null
+			var q_u: Dictionary = _queues[u.station]
+			var q_empty := (
+				(q_u["lane"] as Array).is_empty() and (q_u["holding"] as Array).is_empty()
+			)
+			if not bag_p or (q_empty and _count_other_walkers(target) == 0):
+				if others.is_empty():
+					admit_tick = tick
+					var hf: int = _helper_from.get(u.station, -1)
+					var n100: bool = tl.get("has_non_100_speed", true)
+					admit_solo_key = _solo_key(u.station, traits, hf, tick, n100)
+					var cached_s := _solo_hit(
+						_boundary_admitted_solo, admit_solo_key, tick, _sim.tick
+					)
+					if cached_s >= 0:
+						hit = cached_s
+						break
+				admit_key = [u.station, tick, others, traits]
+				if _boundary_admitted.has(admit_key):
+					hit = _boundary_admitted[admit_key]
+					break
+	if prev_cp != null:
+		prev_cp._runtime.bind(null)
+	if hit >= 0:
+		return hit
+	var out := mini(int(_cleared[target]) - _sim.tick, JourneyForecast.NEVER)
+	if not admit_solo_key.is_empty() and admit_tick >= 0:
+		_solo_store(_boundary_admitted_solo, admit_solo_key, out, admit_tick - _sim.tick, 0)
+	if not admit_key.is_empty():
+		_boundary_admitted[admit_key] = out
+	return out
 
 
 func _run(target: int) -> int:
@@ -657,29 +1263,30 @@ func _step() -> void:
 		if walker and not _joins.has(id) and not _left.has(id):
 			walkers.append(u)
 			before.append([u.at, u.path_end()])
-	var claims_before := _claims.duplicate()
-	var stranded: Array = []
-	var joined := StationQueue.arrive(
-		_sim.grid, _queues, _cells, _lines, walkers, _units, tick, stranded, _claims, _known
-	)
-	if _claims != claims_before:
-		_changed = true
-	for u in joined:
-		u.stage = Passenger.Stage.SECURITY_QUEUE
-		_changed = true
-		_drop_members()
-	for u: Passenger in stranded:
-		# A committed walker with no way to the line chooses again in the sim.
-		_left[u.id] = true
-		_active.erase(u.id)
-		_changed = true
-	# A walker the pass sent on, turned round or set off changes the next
-	# tick's order and cells, so that tick is played.
-	for i in walkers.size():
-		if _changed:
-			break
-		var u := walkers[i]
-		_changed = u.at != before[i][0] or u.path_end() != before[i][1]
+	if not walkers.is_empty() or not _claims.is_empty():
+		var claims_before := _claims.duplicate()
+		var stranded: Array = []
+		var joined := StationQueue.arrive(
+			_sim.grid, _queues, _cells, _lines, walkers, _units, tick, stranded, _claims, _known
+		)
+		if _claims != claims_before:
+			_changed = true
+		for u in joined:
+			u.stage = Passenger.Stage.SECURITY_QUEUE
+			_changed = true
+			_drop_members()
+		for u: Passenger in stranded:
+			# A committed walker with no way to the line chooses again in the sim.
+			_left[u.id] = true
+			_active.erase(u.id)
+			_changed = true
+		# A walker the pass sent on, turned round or set off changes the next
+		# tick's order and cells, so that tick is played.
+		for i in walkers.size():
+			if _changed:
+				break
+			var u := walkers[i]
+			_changed = u.at != before[i][0] or u.path_end() != before[i][1]
 	if not _waiting.is_empty():
 		# The walkers each line has now, the candidate on its way among them.
 		var counts := {}
@@ -906,15 +1513,7 @@ func _next_event() -> int:
 				u.security_phase == SecurityRuntime.Phase.TO_BERTH
 				or (
 					u.security_phase == SecurityRuntime.Phase.LEAVE
-					and (
-						u.at
-						== (
-							_sim.layout.security_lanes.lane(u.station).get(
-								"pickup", Passenger.NO_CELL
-							)
-							as Vector2i
-						)
-					)
+					and u.at == (_pickups.get(u.station, Passenger.NO_CELL) as Vector2i)
 				)
 			)
 			if off and u.seg_mm * 2 < left:
@@ -934,7 +1533,7 @@ func _next_event() -> int:
 		if u.stage == Passenger.Stage.SECURITY and _works(u) and u.security_work > 0:
 			var rate := _runtime.rate_for(u.station, u)
 			if rate > 0:
-				var speed := _runtime.officer_work_speed_percent(u.station, u.security_phase)
+				var speed := _cached_speed(u.station, u.security_phase)
 				var ends := SecurityRuntime.work_finish_tick(tick, u.security_work, rate, speed)
 				at = ends if at < 0 else mini(at, ends)
 		if at >= 0 and (best < 0 or at < best):
@@ -971,11 +1570,26 @@ func _skip(ticks: int) -> void:
 		if u.stage == Passenger.Stage.SECURITY and _works(u) and u.security_work > 0:
 			var rate := _runtime.rate_for(u.station, u)
 			if rate > 0:
-				var speed := _runtime.officer_work_speed_percent(u.station, u.security_phase)
+				var speed := _cached_speed(u.station, u.security_phase)
 				var steps := SecurityRuntime.work_steps_in_range(tick, ticks, speed)
 				u.security_work -= steps * rate
 		if u.is_moving():
 			u.walk(ticks * u.pace_mm())
+
+
+func _cached_speed(station: int, phase: int) -> int:
+	if staff == null:
+		return 100
+	var hf: int = _helper_from.get(station, -1)
+	var helped := (
+		hf >= 0
+		and tick >= hf
+		and (
+			phase == SecurityRuntime.Phase.REPACK
+			or (phase == SecurityRuntime.Phase.BODY_CHECK and not _runtime._has_repack(station))
+		)
+	)
+	return int(_helper_speed[station]) if helped else int(_primary_speed[station])
 
 
 static func _works(u: Passenger) -> bool:

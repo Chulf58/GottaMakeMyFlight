@@ -86,6 +86,9 @@ var _today_count := 0
 var _last_toggle_text := ""
 var _progress := {}
 var _progress_key := []
+var _refresh_key := []
+var _flights_rev := 0
+var _watched_flights: FlightSim
 var _rows_pending_layout := false
 var _autowrap_labels: Array[Label] = []
 
@@ -416,9 +419,21 @@ func _late_counts() -> Dictionary:
 	if key != _late_key:
 		_late_key = key
 		_late = LateCount.by_flight(passengers)
-		var tightest := LateCount.tightest_overall(passengers)
-		_late_total = int(tightest.get("total", 0))
-		_tightest_late_flight = String(tightest.get("flight", ""))
+		if _late.is_empty():
+			_late_total = 0
+			_tightest_late_flight = ""
+		elif is_panel_visible():
+			var own_boundary := SecurityForecast._boundary_sim == null
+			if own_boundary:
+				SecurityForecast.begin_boundary(passengers)
+			var tightest := LateCount.tightest_overall(passengers)
+			if own_boundary:
+				SecurityForecast.end_boundary()
+			_late_total = int(tightest.get("total", 0))
+			_tightest_late_flight = String(tightest.get("flight", ""))
+		else:
+			_late_total = LateCount.total_late(_late)
+			_tightest_late_flight = ""
 	return _late
 
 
@@ -433,7 +448,7 @@ func _progress_counts() -> Dictionary:
 
 
 func _late_signature() -> Array:
-	return [passengers.get_instance_id(), passengers.revision]
+	return [passengers.get_instance_id(), passengers.revision, is_panel_visible()]
 
 
 ## True when `entries` lists at least one flight row (not empty).
@@ -485,9 +500,80 @@ func _sync_header() -> void:
 	_on_time_label.text = _on_time_text()
 
 
+func _bump_flights_rev_0() -> void:
+	_flights_rev += 1
+
+
+func _bump_flights_rev_1(_a: Variant) -> void:
+	_flights_rev += 1
+
+
+func _bump_flights_rev_2(_a: Variant, _b: Variant) -> void:
+	_flights_rev += 1
+
+
+func _watch_flights() -> void:
+	if flights == _watched_flights:
+		return
+	if is_instance_valid(_watched_flights):
+		_disconnect_flights(_watched_flights)
+	_watched_flights = flights
+	_flights_rev += 1
+	if _watched_flights != null:
+		_watched_flights.state_changed.connect(_bump_flights_rev_2)
+		_watched_flights.doors_closed.connect(_bump_flights_rev_1)
+		_watched_flights.occurrence_added.connect(_bump_flights_rev_1)
+		_watched_flights.contract_ended.connect(_bump_flights_rev_1)
+		_watched_flights.snapshot_loaded.connect(_bump_flights_rev_0)
+		_watched_flights.planning_changed.connect(_bump_flights_rev_0)
+		_watched_flights.spur_moved.connect(_bump_flights_rev_1)
+
+
+func _disconnect_flights(f: FlightSim) -> void:
+	if f.state_changed.is_connected(_bump_flights_rev_2):
+		f.state_changed.disconnect(_bump_flights_rev_2)
+	if f.doors_closed.is_connected(_bump_flights_rev_1):
+		f.doors_closed.disconnect(_bump_flights_rev_1)
+	if f.occurrence_added.is_connected(_bump_flights_rev_1):
+		f.occurrence_added.disconnect(_bump_flights_rev_1)
+	if f.contract_ended.is_connected(_bump_flights_rev_1):
+		f.contract_ended.disconnect(_bump_flights_rev_1)
+	if f.snapshot_loaded.is_connected(_bump_flights_rev_0):
+		f.snapshot_loaded.disconnect(_bump_flights_rev_0)
+	if f.planning_changed.is_connected(_bump_flights_rev_0):
+		f.planning_changed.disconnect(_bump_flights_rev_0)
+	if f.spur_moved.is_connected(_bump_flights_rev_1):
+		f.spur_moved.disconnect(_bump_flights_rev_1)
+
+
 func _refresh(force: bool) -> void:
 	if flights == null or clock == null:
 		return
+	_watch_flights()
+	var rating_pct := (
+		roundi(float(rating.parts()["made_share"]) * 100.0)
+		if rating != null and rating.has_data()
+		else -1
+	)
+	var refresh_key := [
+		flights.get_instance_id(),
+		_flights_rev,
+		int(flights._revision),
+		flights.opened_tick,
+		clock.tick,
+		clock.epoch,
+		passengers.get_instance_id() if passengers != null else 0,
+		passengers.revision if passengers != null else 0,
+		passengers.pending_spawns() if passengers != null else 0,
+		rating.get_instance_id() if rating != null else 0,
+		rating_pct,
+		_shown,
+		_setting,
+		_manual_open,
+	]
+	if not force and refresh_key == _refresh_key:
+		return
+	_refresh_key = refresh_key
 	var late := _late_counts()
 	var progress := _progress_counts()
 	_today_count = _count_today_live(flights, clock.tick)
@@ -506,6 +592,8 @@ func _refresh(force: bool) -> void:
 			_apply_shown()
 	if not _shown:
 		return
+	if is_panel_visible() and _late_total > 0 and _tightest_late_flight == "":
+		late = _late_counts()
 	_sync_header()
 	if not force and entries == _entries:
 		return
