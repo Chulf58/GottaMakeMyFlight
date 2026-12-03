@@ -70,7 +70,7 @@ func test_a_meal_paid_in_full_is_recorded_at_the_cafe() -> void:
 	var p := _cafe_guest()
 	var visit := _world.sim.cafes.visit_of(p.id)
 	assert_array(_kinds(p)).is_empty()
-	_run_until_resumed(p, 1400)
+	_run_until_resumed(p, PassengerTestWorld.doors_tick())
 	print("outcome %d, thoughts %s" % [visit.outcome, PassengerThoughts.entries(p)])
 	assert_int(visit.outcome).is_equal(CafeVisit.Outcome.COMPLETE)
 	assert_array(_kinds(p)).is_equal(["MEAL"])
@@ -97,7 +97,7 @@ func test_a_meal_cut_short_is_no_meal_and_no_food_given_up() -> void:
 		_world.step()
 	assert_int(p.stage).is_equal(Passenger.Stage.CAFE_SEATED)
 	visit.deadline = _world.clock.tick + 1
-	_run_until_resumed(p, 1400)
+	_run_until_resumed(p, PassengerTestWorld.doors_tick())
 	print("outcome %d, thoughts %s" % [visit.outcome, _kinds(p)])
 	assert_int(visit.outcome).is_equal(CafeVisit.Outcome.SHORT)
 	assert_array(_kinds(p)).is_empty()

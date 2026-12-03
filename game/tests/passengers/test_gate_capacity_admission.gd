@@ -356,6 +356,10 @@ func test_visit_hand_back_to_gate_plans_spot_on_next_tick() -> void:
 	while p.stage != Passenger.Stage.TO_GATE and world.clock.tick < 3000:
 		world.step()
 	assert_bool(world.sim.cafes.try_visit(p)).is_true()
+	while p.stage != Passenger.Stage.CAFE_SEATED and world.clock.tick < 3000:
+		world.step()
+	assert_int(p.stage).is_equal(Passenger.Stage.CAFE_SEATED)
+	world.sim.cafes.visit_of(p.id).deadline = world.clock.tick + 1
 	while p.stage != Passenger.Stage.CAFE_STANDING_UP and world.clock.tick < 3000:
 		world.step()
 	while p.stage == Passenger.Stage.CAFE_STANDING_UP and world.clock.tick < 3000:
