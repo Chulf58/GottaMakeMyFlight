@@ -124,10 +124,35 @@ static func free_index(queue: Dictionary, line: Array, by_id: Dictionary, index 
 ## but may cross the empty cells past it, which are kept for walkers still on
 ## their way (approach(), `shut`).
 static func set_off(
-	grid: BuildGrid, queue: Dictionary, line: Array, by_id: Dictionary, from: Vector2i, slot: int
+	grid: BuildGrid,
+	queue: Dictionary,
+	line: Array,
+	by_id: Dictionary,
+	from: Vector2i,
+	slot: int,
+	known: Dictionary = {},
+	station: int = -1
 ) -> Array[Vector2i]:
-	var free := free_index(queue, line, by_id)
-	return approach(grid, line, from, mini(maxi(slot, free), line.size() - 1), free)
+	if station < 0:
+		var free := free_index(queue, line, by_id)
+		return approach(grid, line, from, mini(maxi(slot, free), line.size() - 1), free)
+	var mine_known: Array = known.get(station, [])
+	var rver := grid.route_version()
+	if mine_known.size() < 7 or not is_same(mine_known[0], line) or int(mine_known[5]) != rver:
+		mine_known = [line, line_index(line), {}, {}, {}, rver, {}]
+		known[station] = mine_known
+	var index: Dictionary = mine_known[1]
+	var set_off_paths: Dictionary = mine_known[6]
+	var free := free_index(queue, line, by_id, index)
+	var target := mini(maxi(slot, free), line.size() - 1)
+	var key := [from, target, mini(free, target)]
+	var cached: Array[Vector2i]
+	if set_off_paths.has(key):
+		cached = set_off_paths[key]
+	else:
+		cached = approach(grid, line, from, target, free)
+		set_off_paths[key] = cached
+	return cached.duplicate()
 
 
 ## Cell -> its index on `line`, the first when a cell repeats.
@@ -250,7 +275,8 @@ static func arrive(
 	now: int,
 	stranded: Array = [],
 	claims: Dictionary = {},
-	known: Dictionary = {}
+	known: Dictionary = {},
+	inside_override: Variant = null
 ) -> Array[Passenger]:
 	var by_station := {}
 	var held := {}
@@ -264,15 +290,15 @@ static func arrive(
 	for station: int in claims.keys():
 		if not held.has(station):
 			claims.erase(station)
-	var inside := _inside(by_id)
+	var inside: Dictionary = inside_override if inside_override != null else _inside(by_id)
 	var joined: Array[Passenger] = []
 	for station: int in by_station:
 		var line: Array = lines[station]
 		var queue: Dictionary = queues[station]
 		var mine_known: Array = known.get(station, [])
 		var rver := grid.route_version()
-		if mine_known.is_empty() or not is_same(mine_known[0], line) or int(mine_known[5]) != rver:
-			mine_known = [line, line_index(line), {}, {}, {}, rver]
+		if mine_known.size() < 7 or not is_same(mine_known[0], line) or int(mine_known[5]) != rver:
+			mine_known = [line, line_index(line), {}, {}, {}, rver, {}]
 			known[station] = mine_known
 		var index: Dictionary = mine_known[1]
 		var paths: Dictionary = mine_known[2]
@@ -680,6 +706,8 @@ static func _assign_hold_spot(
 		if taken.has(spot):
 			continue
 		var ring: int = rings[spot]
+		if found and ring > best_ring:
+			break
 		var dist := (spot - from).length_squared()
 		if not found or ring < best_ring or (ring == best_ring and dist < best_dist):
 			found = true
