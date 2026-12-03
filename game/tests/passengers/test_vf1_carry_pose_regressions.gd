@@ -324,6 +324,10 @@ func test_step_off_turns_onto_walk_and_desks_near_isolates_gate_desks() -> void:
 	while p.stage != Passenger.Stage.TO_GATE and world.clock.tick < 3000:
 		world.step()
 	assert_bool(world.sim.cafes.try_visit(p)).is_true()
+	while p.stage != Passenger.Stage.CAFE_SEATED and world.clock.tick < 3000:
+		world.step()
+	assert_int(p.stage).is_equal(Passenger.Stage.CAFE_SEATED)
+	world.sim.cafes.visit_of(p.id).deadline = world.clock.tick + 1
 	while p.stage != Passenger.Stage.CAFE_STANDING_UP and world.clock.tick < 3000:
 		world.step()
 	var props := views.carry_on_props()
