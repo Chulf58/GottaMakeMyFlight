@@ -1,0 +1,18 @@
+[gd_resource type="ShaderMaterial" load_steps=3 format=3]
+
+[ext_resource type="Shader" path="res://shaders/apron_concrete_toon.gdshader" id="1_apron"]
+[ext_resource type="Texture2D" path="res://assets/textures/tp_toon_ramp_1d_d.png" id="2_ramp"]
+
+[resource]
+resource_name = "ApronConcreteToon"
+render_priority = 0
+next_pass = null
+shader = ExtResource("1_apron")
+shader_parameter/ramp_texture = ExtResource("2_ramp")
+shader_parameter/light_gain = 1.0
+shader_parameter/concrete_base = Color(0.63, 0.65, 0.68, 1)
+shader_parameter/concrete_alt = Color(0.59, 0.61, 0.64, 1)
+shader_parameter/joint_color = Color(0.43, 0.45, 0.48, 1)
+shader_parameter/skirt_color = Color(0.24, 0.255, 0.275, 1)
+shader_parameter/slab_size_m = 6.0
+shader_parameter/joint_width_m = 0.09

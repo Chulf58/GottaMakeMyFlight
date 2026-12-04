@@ -75,16 +75,30 @@ void fragment() {
 	float cross_step = smoothstep(0.45, 0.55, cross_wave);
 	col = mix(col, mix(col, grass_light, 0.30), infield_mask * cross_step * 0.45 * detail_fade);
 
-	// Graded turf shoulder hugging the active runway length and north operations apron.
-	float rwy_d = rect_sdf(xz, vec2(-runway_half_length - 10.0, -372.0), vec2(runway_half_length + 10.0, -304.0));
-	float rwy_shoulder = (1.0 - smoothstep(4.0, 14.0, rwy_d)) * airfield_mask;
-	float rwy_trim = 1.0 - smoothstep(0.5, 4.0, rwy_d);
+	// Graded turf shoulder hugging the active runway length and north operations apron,
+	// keeping the narrow grass infield strip (z -306..-299) crisp mowed green.
+	float rwy_d = rect_sdf(xz, vec2(-runway_half_length - 10.0, -371.5), vec2(runway_half_length + 10.0, -305.5));
+	float infield_band = (
+		smoothstep(-306.0, -304.2, xz.y)
+		* (1.0 - smoothstep(-300.8, -299.0, xz.y))
+		* (1.0 - smoothstep(138.0, 145.0, abs(xz.x)))
+	);
+	float rwy_shoulder = (1.0 - smoothstep(2.5, 11.0, rwy_d)) * airfield_mask * mix(1.0, 0.25, infield_band);
+	float rwy_trim = (1.0 - smoothstep(0.4, 2.2, rwy_d)) * mix(1.0, 0.45, infield_band);
 	col = mix(col, shoulder_turf, rwy_shoulder * 0.72);
-	col = mix(col, border_earth, rwy_trim * 0.50);
+	col = mix(col, border_earth, rwy_trim * 0.48);
 
 	float ops_d = rect_sdf(xz, vec2(-148.0, -460.0), vec2(148.0, -382.0));
 	float ops_shoulder = 1.0 - smoothstep(2.0, 10.0, ops_d);
 	col = mix(col, shoulder_turf, ops_shoulder * 0.65);
+
+	// Graded turf/earth shoulder hugging the parallel taxiway lane & side stub corridors
+	// without dulling the green grass infield or outlining unbought grass plots.
+	float lane_d = rect_sdf(xz, vec2(-141.5, -301.0), vec2(141.5, -267.0));
+	float lane_shoulder = (1.0 - smoothstep(1.2, 6.5, lane_d)) * step(0.0, lane_d);
+	float lane_trim = (1.0 - smoothstep(0.2, 2.0, lane_d)) * step(0.0, lane_d);
+	col = mix(col, shoulder_turf, lane_shoulder * 0.50 * mix(1.0, 0.25, infield_band));
+	col = mix(col, border_earth, lane_trim * 0.38 * mix(1.0, 0.45, infield_band));
 
 	// Compacted earth/gravel patrol trim grounding the perimeter fences.
 	float fl_w = rect_sdf(xz, vec2(-236.2, -296.0), vec2(-233.8, -61.0));

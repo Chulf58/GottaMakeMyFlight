@@ -59,8 +59,12 @@ static func mesh_of(
 	var uvs := PackedVector2Array()
 	var index := PackedInt32Array()
 	var y := TaxiPaving.HEIGHT_M + TaxiPaving.LINE_LIFT_M
+	var corner_fillets := fillets(strip_list, runway_south_z, pad_list)
 
-	_add_taxiway_edge_lines(strip_list, pad_list, runway_south_z, y, verts, normals, uvs, index)
+	_add_taxiway_edge_lines(
+		strip_list, pad_list, runway_south_z, corner_fillets, y, verts, normals, uvs, index
+	)
+	_add_fillet_edge_arcs(corner_fillets, runway_south_z, y, verts, normals, uvs, index)
 	_add_hold_dashed_bars(holds, strip_list, runway_south_z, y, verts, normals, uvs, index)
 	_add_stand_markings(stand_pts, strip_list, pad_list, y, verts, normals, uvs, index)
 	_add_pad_safety_borders(
@@ -84,6 +88,7 @@ static func _add_taxiway_edge_lines(
 	strip_list: Array[Dictionary],
 	pad_list: Array[Rect2],
 	runway_south_z: float,
+	corner_fillets: Array[Dictionary],
 	y: float,
 	verts: PackedVector3Array,
 	normals: PackedVector3Array,
@@ -104,11 +109,14 @@ static func _add_taxiway_edge_lines(
 						rect.position.y,
 						rect.end.y,
 						cx,
+						base_x,
+						sign_x,
 						false,
 						strip,
 						strip_list,
 						pad_list,
-						runway_south_z
+						runway_south_z,
+						corner_fillets
 					)
 					for span in spans:
 						_add_rect(
@@ -129,11 +137,14 @@ static func _add_taxiway_edge_lines(
 						rect.position.x,
 						rect.end.x,
 						cz,
+						base_z,
+						sign_z,
 						true,
 						strip,
 						strip_list,
 						pad_list,
-						runway_south_z
+						runway_south_z,
+						corner_fillets
 					)
 					for span in spans:
 						_add_rect(
@@ -151,11 +162,14 @@ static func _uncovered_spans(
 	from_s: float,
 	to_s: float,
 	fixed_coord: float,
+	edge_coord: float,
+	out_sign: float,
 	horizontal: bool,
 	owner_strip: Dictionary,
 	strip_list: Array[Dictionary],
 	pad_list: Array[Rect2],
-	runway_south_z: float
+	runway_south_z: float,
+	corner_fillets: Array[Dictionary]
 ) -> Array[Vector2]:
 	var intervals: Array[Vector2] = [Vector2(from_s, to_s)]
 	var owner_rect: Rect2 = owner_strip["rect"]
@@ -203,7 +217,115 @@ static func _uncovered_spans(
 		else:
 			if fixed_coord >= pr.position.x and fixed_coord <= pr.end.x:
 				intervals = _subtract_interval(intervals, pr.position.y, pr.end.y)
+	for f in corner_fillets:
+		var fc: Vector2 = f["corner"]
+		var fr: float = f["radius"]
+		var fu: Vector2 = f["dir_u"]
+		var fv: Vector2 = f["dir_v"]
+		for arm_pair: Array in [[fu, fv], [fv, fu]]:
+			var along: Vector2 = arm_pair[0]
+			var perp: Vector2 = arm_pair[1]
+			var h_hit := (
+				horizontal
+				and absf(along.x) > 0.5
+				and absf(fc.y - edge_coord) < TaxiPaving.SAME_M
+				and perp.y * out_sign > 0.5
+			)
+			var v_hit := (
+				not horizontal
+				and absf(along.y) > 0.5
+				and absf(fc.x - edge_coord) < TaxiPaving.SAME_M
+				and perp.x * out_sign > 0.5
+			)
+			if h_hit:
+				var lo := minf(fc.x, fc.x + along.x * fr)
+				var hi := maxf(fc.x, fc.x + along.x * fr)
+				intervals = _subtract_interval(intervals, lo, hi, 0.01)
+			elif v_hit:
+				var lo := minf(fc.y, fc.y + along.y * fr)
+				var hi := maxf(fc.y, fc.y + along.y * fr)
+				intervals = _subtract_interval(intervals, lo, hi, 0.01)
 	return intervals
+
+
+static func _add_fillet_edge_arcs(
+	corner_fillets: Array[Dictionary],
+	runway_south_z: float,
+	y: float,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var half_w := EDGE_LINE_W * 0.5
+	var segs := TaxiPaving.FILLET_SEGMENTS
+	for f in corner_fillets:
+		var corner: Vector2 = f["corner"]
+		var du: Vector2 = f["dir_u"]
+		var dv: Vector2 = f["dir_v"]
+		var r: float = f["radius"]
+		var center := corner + (du + dv) * r
+		for inset: float in [EDGE_INSET_INNER_M, EDGE_INSET_OUTER_M]:
+			var r_in := r + inset - half_w
+			var r_out := r + inset + half_w
+			for i in segs:
+				var a0 := (PI * 0.5) * float(i) / float(segs)
+				var a1 := (PI * 0.5) * float(i + 1) / float(segs)
+				var n0 := du * cos(a0) + dv * sin(a0)
+				var n1 := du * cos(a1) + dv * sin(a1)
+				var p0_in := center - n0 * r_in
+				var p0_out := center - n0 * r_out
+				var p1_in := center - n1 * r_in
+				var p1_out := center - n1 * r_out
+				if runway_south_z > -INF:
+					var min_z := runway_south_z + 0.15
+					if maxf(maxf(p0_in.y, p0_out.y), maxf(p1_in.y, p1_out.y)) <= min_z:
+						continue
+					p0_in.y = maxf(p0_in.y, min_z)
+					p0_out.y = maxf(p0_out.y, min_z)
+					p1_in.y = maxf(p1_in.y, min_z)
+					p1_out.y = maxf(p1_out.y, min_z)
+				_add_quad_points(
+					p0_in,
+					p1_in,
+					p1_out,
+					p0_out,
+					y,
+					TaxiPaving.MARKING_UV,
+					verts,
+					normals,
+					uvs,
+					index
+				)
+
+
+static func _add_quad_points(
+	p0: Vector2,
+	p1: Vector2,
+	p2: Vector2,
+	p3: Vector2,
+	y: float,
+	uv: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var pts: Array[Vector2] = [p0, p1, p2, p3]
+	var area := 0.0
+	for i in 4:
+		var nxt := pts[(i + 1) % 4]
+		area += pts[i].x * nxt.y - nxt.x * pts[i].y
+	if absf(area) < 0.0001:
+		return
+	if area < 0.0:
+		pts.reverse()
+	var base := verts.size()
+	for p in pts:
+		verts.append(Vector3(p.x, y, p.y))
+		normals.append(Vector3.UP)
+		uvs.append(uv)
+	index.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
 
 
 static func _rects_touch_or_overlap(a: Rect2, b: Rect2, tol: float) -> bool:
@@ -216,7 +338,7 @@ static func _rects_touch_or_overlap(a: Rect2, b: Rect2, tol: float) -> bool:
 
 
 static func _subtract_interval(
-	intervals: Array[Vector2], cut_a: float, cut_b: float
+	intervals: Array[Vector2], cut_a: float, cut_b: float, min_keep := 0.25
 ) -> Array[Vector2]:
 	if cut_b <= cut_a:
 		return intervals
@@ -225,9 +347,9 @@ static func _subtract_interval(
 		if cut_b <= seg.x or cut_a >= seg.y:
 			out.append(seg)
 			continue
-		if cut_a > seg.x + 0.25:
+		if cut_a > seg.x + min_keep:
 			out.append(Vector2(seg.x, cut_a))
-		if cut_b < seg.y - 0.25:
+		if cut_b < seg.y - min_keep:
 			out.append(Vector2(cut_b, seg.y))
 	return out
 
@@ -759,3 +881,609 @@ static func _add_rect(
 		normals.append(Vector3.UP)
 		uvs.append(uv)
 	index.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+
+
+## Curved fillets at 90-degree corners, T-junctions, and runway-exit throats:
+## {"corner", "dir_u", "dir_v", "radius", "clip_runway"}.
+static func fillets(
+	strip_list: Array[Dictionary], runway_south_z := -INF, pad_list: Array[Rect2] = []
+) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var seen := {}
+	for h in strip_list:
+		if h.has("quad") or h["across_x"]:
+			continue
+		var hr: Rect2 = h["rect"]
+		for v in strip_list:
+			if v.has("quad") or not v["across_x"]:
+				continue
+			_collect_hv_fillets(out, seen, hr, v["rect"], strip_list, pad_list, runway_south_z)
+	if runway_south_z > -INF:
+		for v in strip_list:
+			if v.has("quad") or not v["across_x"]:
+				continue
+			var vr: Rect2 = v["rect"]
+			if (
+				vr.position.y >= runway_south_z - TaxiPaving.SAME_M
+				or vr.end.y <= runway_south_z + TaxiPaving.SAME_M
+			):
+				continue
+			for sign_x: float in [-1.0, 1.0]:
+				var cx := vr.position.x if sign_x < 0.0 else vr.end.x
+				_try_add_fillet(
+					out,
+					seen,
+					Vector2(cx, runway_south_z),
+					Vector2(sign_x, 0.0),
+					Vector2(0.0, 1.0),
+					true,
+					strip_list,
+					pad_list,
+					runway_south_z
+				)
+	return out
+
+
+## Builds the curved corner fillets and dark paved asphalt shoulders outside
+## exposed taxiway boundaries (clipped clear of abutting strips, stand pads, and
+## runway_south_z). Returns an empty ArrayMesh if nothing is built.
+static func shoulders_mesh_of(
+	strip_list: Array[Dictionary], pad_list: Array[Rect2] = [], runway_south_z := -INF
+) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	if strip_list.is_empty():
+		return out
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var index := PackedInt32Array()
+	var corner_fillets := fillets(strip_list, runway_south_z, pad_list)
+	var fillet_uv := Vector2(TaxiPaving.ASPHALT_U, TaxiPaving.ASPHALT_V_FROM)
+	for f in corner_fillets:
+		_add_fillet_geometry(f, fillet_uv, verts, normals, uvs, index)
+	_add_straight_shoulders(
+		strip_list, pad_list, runway_south_z, corner_fillets, verts, normals, uvs, index
+	)
+	_add_convex_shoulder_caps(strip_list, pad_list, runway_south_z, verts, normals, uvs, index)
+	if index.is_empty():
+		return out
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = index
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	out.surface_set_material(0, TaxiPaving.MATERIAL)
+	return out
+
+
+static func _collect_hv_fillets(
+	out: Array[Dictionary],
+	seen: Dictionary,
+	hr: Rect2,
+	vr: Rect2,
+	strip_list: Array[Dictionary],
+	pad_list: Array[Rect2],
+	runway_south_z: float
+) -> void:
+	var tol := TaxiPaving.SAME_M
+	if vr.end.x > hr.position.x + tol and vr.position.x < hr.end.x - tol:
+		if absf(vr.end.y - hr.position.y) < tol:
+			for du in [Vector2(-1.0, 0.0), Vector2(1.0, 0.0)]:
+				var cx := vr.position.x if du.x < 0.0 else vr.end.x
+				_try_add_fillet(
+					out,
+					seen,
+					Vector2(cx, hr.position.y),
+					du,
+					Vector2(0.0, -1.0),
+					false,
+					strip_list,
+					pad_list,
+					runway_south_z
+				)
+		elif absf(vr.position.y - hr.end.y) < tol:
+			for du in [Vector2(-1.0, 0.0), Vector2(1.0, 0.0)]:
+				var cx := vr.position.x if du.x < 0.0 else vr.end.x
+				_try_add_fillet(
+					out,
+					seen,
+					Vector2(cx, hr.end.y),
+					du,
+					Vector2(0.0, 1.0),
+					false,
+					strip_list,
+					pad_list,
+					runway_south_z
+				)
+	if hr.end.y > vr.position.y + tol and hr.position.y < vr.end.y - tol:
+		if absf(hr.end.x - vr.position.x) < tol:
+			for dv in [Vector2(0.0, -1.0), Vector2(0.0, 1.0)]:
+				var cz := hr.position.y if dv.y < 0.0 else hr.end.y
+				_try_add_fillet(
+					out,
+					seen,
+					Vector2(vr.position.x, cz),
+					Vector2(-1.0, 0.0),
+					dv,
+					false,
+					strip_list,
+					pad_list,
+					runway_south_z
+				)
+		elif absf(hr.position.x - vr.end.x) < tol:
+			for dv in [Vector2(0.0, -1.0), Vector2(0.0, 1.0)]:
+				var cz := hr.position.y if dv.y < 0.0 else hr.end.y
+				_try_add_fillet(
+					out,
+					seen,
+					Vector2(vr.end.x, cz),
+					Vector2(1.0, 0.0),
+					dv,
+					false,
+					strip_list,
+					pad_list,
+					runway_south_z
+				)
+
+
+static func _try_add_fillet(
+	out: Array[Dictionary],
+	seen: Dictionary,
+	corner: Vector2,
+	dir_u: Vector2,
+	dir_v: Vector2,
+	clip_runway: bool,
+	strip_list: Array[Dictionary],
+	pad_list: Array[Rect2],
+	runway_south_z: float
+) -> void:
+	var key := (
+		"%d|%d|%d|%d|%d|%d"
+		% [
+			roundi(corner.x * 100.0),
+			roundi(corner.y * 100.0),
+			roundi(dir_u.x),
+			roundi(dir_u.y),
+			roundi(dir_v.x),
+			roundi(dir_v.y),
+		]
+	)
+	if seen.has(key):
+		return
+	var max_u := _arm_clearance(
+		corner, dir_u, dir_v, strip_list, pad_list, runway_south_z, clip_runway
+	)
+	var max_v := _arm_clearance(
+		corner, dir_v, dir_u, strip_list, pad_list, runway_south_z, clip_runway
+	)
+	var cap := TaxiPaving.RUNWAY_THROAT_RADIUS_M if clip_runway else TaxiPaving.FILLET_RADIUS_M
+	var r := minf(cap, minf(max_u, max_v))
+	if r < TaxiPaving.SHOULDER_WIDTH_M + 1.5:
+		return
+	var pocket := corner + (dir_u + dir_v) * (r * 0.25)
+	if _pocket_occupied(pocket, strip_list, pad_list, runway_south_z):
+		return
+	if _fillet_conflicts(out, corner, dir_u, dir_v, r):
+		return
+	seen[key] = true
+	(
+		out
+		. append(
+			{
+				"corner": corner,
+				"dir_u": dir_u,
+				"dir_v": dir_v,
+				"radius": r,
+				"clip_runway": clip_runway,
+			}
+		)
+	)
+
+
+static func _arm_clearance(
+	corner: Vector2,
+	dir: Vector2,
+	other_dir: Vector2,
+	strip_list: Array[Dictionary],
+	pad_list: Array[Rect2],
+	runway_south_z: float,
+	clip_runway: bool
+) -> float:
+	var tol := TaxiPaving.SAME_M
+	var limit := TaxiPaving.RUNWAY_THROAT_RADIUS_M if clip_runway else TaxiPaving.FILLET_RADIUS_M
+	if dir.y < -0.5 and runway_south_z > -INF:
+		limit = minf(limit, corner.y - runway_south_z)
+	if not clip_runway and dir.y > 0.5 and runway_south_z > -INF and corner.y < runway_south_z:
+		limit = minf(limit, runway_south_z - corner.y)
+	var on_runway := clip_runway and absf(dir.y) < 0.5 and absf(corner.y - runway_south_z) < tol
+	if not on_runway:
+		limit = minf(limit, _edge_support_len(corner, dir, other_dir, strip_list, limit))
+	var origin := corner + dir * 0.25 + other_dir * 0.25
+	if TaxiPaving.covers(strip_list, Vector3(origin.x, 0.0, origin.y)):
+		return 0.0
+	for pad in pad_list:
+		if pad.grow(tol).has_point(origin):
+			return 0.0
+	for strip in strip_list:
+		if strip.has("quad"):
+			continue
+		var d := _ray_rect_dist(origin, dir, strip["rect"])
+		if d > 0.0:
+			limit = minf(limit, (d + 0.25) * 0.5 - 0.1)
+	for pad in pad_list:
+		var d := _ray_rect_dist(origin, dir, pad)
+		if d > 0.0:
+			limit = minf(limit, d + 0.15)
+	return maxf(0.0, limit)
+
+
+static func _edge_support_len(
+	corner: Vector2, dir: Vector2, other_dir: Vector2, strip_list: Array[Dictionary], max_len: float
+) -> float:
+	var tol := TaxiPaving.SAME_M
+	var reached := 0.0
+	while reached < max_len:
+		var probe := corner + dir * (reached + 0.1) - other_dir * 0.5
+		var best := reached
+		for strip in strip_list:
+			if strip.has("quad"):
+				continue
+			var rect: Rect2 = strip["rect"]
+			if rect.grow(tol).has_point(probe):
+				best = maxf(best, _dist_to_exit(rect, corner, dir))
+		if best <= reached + tol:
+			break
+		reached = best
+	return reached
+
+
+static func _dist_to_exit(rect: Rect2, pt: Vector2, dir: Vector2) -> float:
+	if dir.x > 0.5:
+		return rect.end.x - pt.x
+	if dir.x < -0.5:
+		return pt.x - rect.position.x
+	if dir.y > 0.5:
+		return rect.end.y - pt.y
+	return pt.y - rect.position.y
+
+
+static func _ray_rect_dist(origin: Vector2, dir: Vector2, rect: Rect2) -> float:
+	var tol := TaxiPaving.SAME_M
+	if absf(dir.x) > 0.5:
+		if origin.y < rect.position.y - tol or origin.y > rect.end.y + tol:
+			return -1.0
+		if dir.x > 0.0 and rect.position.x >= origin.x - tol:
+			return maxf(0.0, rect.position.x - origin.x)
+		if dir.x < 0.0 and rect.end.x <= origin.x + tol:
+			return maxf(0.0, origin.x - rect.end.x)
+		return -1.0
+	if origin.x < rect.position.x - tol or origin.x > rect.end.x + tol:
+		return -1.0
+	if dir.y > 0.0 and rect.position.y >= origin.y - tol:
+		return maxf(0.0, rect.position.y - origin.y)
+	if dir.y < 0.0 and rect.end.y <= origin.y + tol:
+		return maxf(0.0, origin.y - rect.end.y)
+	return -1.0
+
+
+static func _pocket_occupied(
+	pt: Vector2, strip_list: Array[Dictionary], pad_list: Array[Rect2], runway_south_z: float
+) -> bool:
+	if runway_south_z > -INF and pt.y < runway_south_z - TaxiPaving.SAME_M:
+		return true
+	return _any_covers(strip_list, pad_list, pt)
+
+
+static func _any_covers(strip_list: Array[Dictionary], pad_list: Array[Rect2], pt: Vector2) -> bool:
+	if TaxiPaving.covers(strip_list, Vector3(pt.x, 0.0, pt.y)):
+		return true
+	for pad in pad_list:
+		if pad.grow(TaxiPaving.SAME_M).has_point(pt):
+			return true
+	return false
+
+
+static func _fillet_conflicts(
+	existing: Array[Dictionary], corner: Vector2, dir_u: Vector2, dir_v: Vector2, r: float
+) -> bool:
+	for f in existing:
+		var fc: Vector2 = f["corner"]
+		var fr: float = f["radius"]
+		var fu: Vector2 = f["dir_u"]
+		var fv: Vector2 = f["dir_v"]
+		for pair: Array in [[dir_u, fu], [dir_u, fv], [dir_v, fu], [dir_v, fv]]:
+			var my_d: Vector2 = pair[0]
+			var their_d: Vector2 = pair[1]
+			if my_d.dot(their_d) < -0.9 and absf((fc - corner).dot(Vector2(-my_d.y, my_d.x))) < 0.5:
+				var span := (fc - corner).dot(my_d)
+				if span > 0.0 and span < r + fr - 0.1:
+					return true
+	return false
+
+
+static func _add_fillet_geometry(
+	f: Dictionary,
+	fillet_uv: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var corner: Vector2 = f["corner"]
+	var du: Vector2 = f["dir_u"]
+	var dv: Vector2 = f["dir_v"]
+	var r: float = f["radius"]
+	var clip_runway: bool = f["clip_runway"]
+	var sw := TaxiPaving.SHOULDER_WIDTH_M
+	var center := corner + (du + dv) * r
+	var sh_center := corner + du * (r + sw) + dv * r if clip_runway else center
+	var sh_r := r if clip_runway else (r - sw)
+	var sh_y := TaxiPaving.HEIGHT_M - TaxiPaving.SHOULDER_DROP_M
+	var segs := TaxiPaving.FILLET_SEGMENTS
+	for i in segs:
+		var a0 := (PI * 0.5) * float(i) / float(segs)
+		var a1 := (PI * 0.5) * float(i + 1) / float(segs)
+		var n0 := du * cos(a0) + dv * sin(a0)
+		var n1 := du * cos(a1) + dv * sin(a1)
+		var p0 := center - n0 * r
+		var p1 := center - n1 * r
+		_add_flat_tri(corner, p0, p1, TaxiPaving.HEIGHT_M, fillet_uv, verts, normals, uvs, index)
+		var s0 := sh_center - n0 * sh_r
+		var s1 := sh_center - n1 * sh_r
+		_add_flat_quad(p0, p1, s1, s0, sh_y, TaxiPaving.SHOULDER_UV, verts, normals, uvs, index)
+
+
+static func _add_straight_shoulders(
+	strip_list: Array[Dictionary],
+	pad_list: Array[Rect2],
+	runway_south_z: float,
+	corner_fillets: Array[Dictionary],
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var sw := TaxiPaving.SHOULDER_WIDTH_M
+	var sh_y := TaxiPaving.HEIGHT_M - TaxiPaving.SHOULDER_DROP_M
+	var sh_uv := TaxiPaving.SHOULDER_UV
+	for strip in strip_list:
+		if strip.has("quad"):
+			var quad: Array[Vector2] = strip["quad"]
+			var a := (quad[0] + quad[3]) * 0.5
+			var b := (quad[1] + quad[2]) * 0.5
+			var dir := (b - a).normalized()
+			var side := Vector2(-dir.y, dir.x)
+			for s_sign: float in [-1.0, 1.0]:
+				var n := side * s_sign
+				var h := TaxiPaving.WIDTH_M * 0.5
+				var p0 := a + n * h
+				var p1 := b + n * h
+				_add_flat_quad(
+					p0, p1, p1 + n * sw, p0 + n * sw, sh_y, sh_uv, verts, normals, uvs, index
+				)
+			continue
+		var rect: Rect2 = strip["rect"]
+		for sign_x: float in [-1.0, 1.0]:
+			var edge_x := rect.position.x if sign_x < 0.0 else rect.end.x
+			var spans := _shoulder_spans(
+				rect.position.y,
+				rect.end.y,
+				edge_x,
+				sign_x,
+				false,
+				strip,
+				strip_list,
+				pad_list,
+				runway_south_z,
+				corner_fillets
+			)
+			var x0 := edge_x - sw if sign_x < 0.0 else edge_x
+			for span in spans:
+				_add_rect(
+					Rect2(x0, span.x, sw, span.y - span.x), sh_y, sh_uv, verts, normals, uvs, index
+				)
+		for sign_z: float in [-1.0, 1.0]:
+			var edge_z := rect.position.y if sign_z < 0.0 else rect.end.y
+			var spans := _shoulder_spans(
+				rect.position.x,
+				rect.end.x,
+				edge_z,
+				sign_z,
+				true,
+				strip,
+				strip_list,
+				pad_list,
+				runway_south_z,
+				corner_fillets
+			)
+			var z0 := edge_z - sw if sign_z < 0.0 else edge_z
+			for span in spans:
+				_add_rect(
+					Rect2(span.x, z0, span.y - span.x, sw), sh_y, sh_uv, verts, normals, uvs, index
+				)
+
+
+static func _shoulder_spans(
+	from_s: float,
+	to_s: float,
+	edge_coord: float,
+	out_sign: float,
+	horizontal: bool,
+	owner_strip: Dictionary,
+	strip_list: Array[Dictionary],
+	pad_list: Array[Rect2],
+	runway_south_z: float,
+	corner_fillets: Array[Dictionary]
+) -> Array[Vector2]:
+	var tol := TaxiPaving.SAME_M
+	var intervals: Array[Vector2] = [Vector2(from_s, to_s)]
+	var probe := edge_coord + out_sign * 0.25
+	if not horizontal and runway_south_z > -INF:
+		intervals = _subtract_interval(intervals, -INF, runway_south_z, tol)
+	if horizontal and edge_coord <= runway_south_z + tol and out_sign < 0.0:
+		return []
+	if horizontal and probe <= runway_south_z:
+		return []
+	for other in strip_list:
+		if other == owner_strip or other.has("quad"):
+			continue
+		var or_rect: Rect2 = other["rect"].grow(tol)
+		if horizontal and probe >= or_rect.position.y and probe <= or_rect.end.y:
+			intervals = _subtract_interval(intervals, or_rect.position.x, or_rect.end.x, tol)
+		elif not horizontal and probe >= or_rect.position.x and probe <= or_rect.end.x:
+			intervals = _subtract_interval(intervals, or_rect.position.y, or_rect.end.y, tol)
+	for pad in pad_list:
+		var pr := pad.grow(tol)
+		if horizontal and probe >= pr.position.y and probe <= pr.end.y:
+			intervals = _subtract_interval(intervals, pr.position.x, pr.end.x, tol)
+		elif not horizontal and probe >= pr.position.x and probe <= pr.end.x:
+			intervals = _subtract_interval(intervals, pr.position.y, pr.end.y, tol)
+	return _trim_fillet_arms(intervals, edge_coord, out_sign, horizontal, corner_fillets, tol)
+
+
+static func _trim_fillet_arms(
+	intervals: Array[Vector2],
+	edge_coord: float,
+	out_sign: float,
+	horizontal: bool,
+	corner_fillets: Array[Dictionary],
+	min_keep: float
+) -> Array[Vector2]:
+	var tol := TaxiPaving.SAME_M
+	for f in corner_fillets:
+		var fc: Vector2 = f["corner"]
+		var fr: float = f["radius"]
+		var fu: Vector2 = f["dir_u"]
+		var fv: Vector2 = f["dir_v"]
+		for arm_pair: Array in [[fu, fv], [fv, fu]]:
+			var along: Vector2 = arm_pair[0]
+			var perp: Vector2 = arm_pair[1]
+			var h_hit := (
+				horizontal
+				and absf(along.x) > 0.5
+				and absf(fc.y - edge_coord) < tol
+				and perp.y * out_sign > 0.5
+			)
+			var v_hit := (
+				not horizontal
+				and absf(along.y) > 0.5
+				and absf(fc.x - edge_coord) < tol
+				and perp.x * out_sign > 0.5
+			)
+			if h_hit:
+				intervals = _subtract_interval(
+					intervals,
+					minf(fc.x, fc.x + along.x * fr),
+					maxf(fc.x, fc.x + along.x * fr),
+					min_keep
+				)
+			elif v_hit:
+				intervals = _subtract_interval(
+					intervals,
+					minf(fc.y, fc.y + along.y * fr),
+					maxf(fc.y, fc.y + along.y * fr),
+					min_keep
+				)
+	return intervals
+
+
+static func _add_convex_shoulder_caps(
+	strip_list: Array[Dictionary],
+	pad_list: Array[Rect2],
+	runway_south_z: float,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var sh_y := TaxiPaving.HEIGHT_M - TaxiPaving.SHOULDER_DROP_M
+	var sw := TaxiPaving.SHOULDER_WIDTH_M
+	var seen := {}
+	for strip in strip_list:
+		if strip.has("quad"):
+			continue
+		var rect: Rect2 = strip["rect"]
+		for sx: float in [-1.0, 1.0]:
+			for sz: float in [-1.0, 1.0]:
+				var corner := Vector2(
+					rect.position.x if sx < 0.0 else rect.end.x,
+					rect.position.y if sz < 0.0 else rect.end.y
+				)
+				if runway_south_z > -INF and corner.y <= runway_south_z + TaxiPaving.SAME_M:
+					continue
+				var key := "%d|%d" % [roundi(corner.x * 100.0), roundi(corner.y * 100.0)]
+				if seen.has(key):
+					continue
+				var free := true
+				for probe: Vector2 in [
+					corner + Vector2(sx * 0.25, 0.0),
+					corner + Vector2(0.0, sz * 0.25),
+					corner + Vector2(sx * 0.25, sz * 0.25),
+				]:
+					if _any_covers(strip_list, pad_list, probe):
+						free = false
+						break
+				if not free:
+					continue
+				seen[key] = true
+				var du := Vector2(sx, 0.0)
+				var dv := Vector2(0.0, sz)
+				for i in 4:
+					var a0 := (PI * 0.5) * float(i) / 4.0
+					var a1 := (PI * 0.5) * float(i + 1) / 4.0
+					var p0 := corner + (du * cos(a0) + dv * sin(a0)) * sw
+					var p1 := corner + (du * cos(a1) + dv * sin(a1)) * sw
+					_add_flat_tri(
+						corner, p0, p1, sh_y, TaxiPaving.SHOULDER_UV, verts, normals, uvs, index
+					)
+
+
+static func _add_flat_tri(
+	a: Vector2,
+	b: Vector2,
+	c: Vector2,
+	y: float,
+	uv: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var tri: Array[Vector2] = [a, b, c]
+	var area := _signed_area(tri)
+	if absf(area) < TaxiPaving.SAME_M * TaxiPaving.SAME_M:
+		return
+	if area < 0.0:
+		tri = [a, c, b]
+	var base := verts.size()
+	for p in tri:
+		verts.append(Vector3(p.x, y, p.y))
+		normals.append(Vector3.UP)
+		uvs.append(uv)
+	index.append_array(PackedInt32Array([base, base + 1, base + 2]))
+
+
+static func _add_flat_quad(
+	a: Vector2,
+	b: Vector2,
+	c: Vector2,
+	d: Vector2,
+	y: float,
+	uv: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	_add_flat_tri(a, b, c, y, uv, verts, normals, uvs, index)
+	_add_flat_tri(a, c, d, y, uv, verts, normals, uvs, index)
+
+
+static func _signed_area(corners: Array[Vector2]) -> float:
+	var total := 0.0
+	for i in corners.size():
+		var next := corners[(i + 1) % corners.size()]
+		total += corners[i].x * next.y - next.x * corners[i].y
+	return total

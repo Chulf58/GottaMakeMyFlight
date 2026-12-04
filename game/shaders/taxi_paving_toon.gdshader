@@ -35,11 +35,20 @@ void vertex() {
 
 void fragment() {
 	vec3 tex_col = texture(albedo_texture, UV).rgb * albedo_tint.rgb;
-	// Asphalt strips/pads/runway sample column ASPHALT_U (~0.5047); markings sample MARKING_UV (~0.6083).
-	bool is_asphalt = abs(UV.x - 0.5047) < 0.03;
+	// Asphalt strips/pads/runway sample column ASPHALT_U (~0.5047); shoulders sample ~0.5147;
+	// markings sample MARKING_UV (~0.6083).
+	bool is_shoulder = abs(UV.x - 0.5147) < 0.004;
+	bool is_asphalt = !is_shoulder && abs(UV.x - 0.5047) < 0.03;
 	bool is_concrete = length(UV - vec2(0.078125, 0.95625)) < 0.015;
 	vec3 col = tex_col;
-	if (is_asphalt) {
+	if (is_shoulder) {
+		vec3 flat_asphalt = texture(albedo_texture, vec2(0.5047, 0.028)).rgb * albedo_tint.rgb;
+		col = flat_asphalt * 0.72;
+		float sn_broad = value_noise(world_pos.xz * 0.045 + vec2(5.7, 9.2));
+		float sn_fine = value_noise(world_pos.xz * 0.24 + vec2(2.3, 14.1));
+		float s_grain = (sn_broad * 0.65 + sn_fine * 0.35 - 0.5) * 0.05;
+		col *= (1.0 + s_grain);
+	} else if (is_asphalt) {
 		// Smooth out the harsh pyramid-like center-to-edge ramp in the vendor swatch
 		// while preserving subtle shoulder edge shading.
 		vec3 flat_asphalt = texture(albedo_texture, vec2(UV.x, 0.028)).rgb * albedo_tint.rgb;
