@@ -90,6 +90,8 @@ const PROPELLER_NODE := "TP_Plane_03A_Propeller"
 const ROTOR_PATTERN := "^TP_Plane_\\d+A_(?:Propeller|Rotor|Fan)(?:[._][LRM])?$"
 ## Propeller spin rate per sim tick (20 ticks/s; avoids 3-blade 120 deg aliasing).
 const PROPELLER_REV_PER_TICK := 0.27
+## Ticks over which rotors/props coast to a stop after entering AT_STAND.
+const PROPELLER_COAST_TICKS := 40.0
 ## Standing phases at the gate where passengers/crew are near and props stay off.
 const PROPELLER_STOPPED_PHASES: Array[int] = [
 	FlightSim.State.AT_STAND,
@@ -128,6 +130,7 @@ var _pivot: Node3D
 var _model: Node3D
 var _silhouette: Node3D
 var _rotors: Array[Dictionary] = []
+var _bogies: Array[Dictionary] = []
 var _far_shadow: Node3D
 var _far_material: StandardMaterial3D
 ## The tug and the bridge reports that go with the plane (board 4c08b8e5).
@@ -179,6 +182,7 @@ func update_pose() -> void:
 	_phase_progress = float(shown[slot].get("phase_progress", 0.5))
 	transform = shown[slot]["transform"]
 	_set_model_position(model_position_at(phase, transform, class_of(flight_id)))
+	_apply_bogie_tilt(float(shown[slot].get("bogie_tilt", 0.0)))
 	_spin_propeller(time)
 	_place_far_shadow()
 	_follow_props()
@@ -199,7 +203,8 @@ func sightings(time: float) -> Array[Dictionary]:
 			has_full_lead_in(id),
 			class_of(id),
 			sim.taxi_plan(id),
-			PlaneClasses.self_taxis(model_of(id))
+			PlaneClasses.self_taxis(model_of(id)),
+			model_of(id)
 		)
 		if not at.is_empty():
 			at["id"] = id
@@ -243,7 +248,8 @@ func pose_at(
 	full_lead_in := true,
 	plane_class := PlaneClasses.MEDIUM,
 	pauses := {},
-	self_taxi := false
+	self_taxi := false,
+	model := ""
 ) -> Dictionary:
 	var approach := starts[FlightSim.State.APPROACH]
 	var departed := starts[FlightSim.State.DEPARTED]
@@ -281,14 +287,106 @@ func pose_at(
 		budget,
 		self_taxi
 	)
-	if ON_GROUND.has(moving):
-		pose.origin.y += ground_height_at(pose.origin)
+	var m_name := model if model != "" else _default_model_for_class(plane_class)
+	var grounded := _apply_surface_grounding(pose, moving, progress, m_name, plane_class)
+	pose = grounded["transform"]
 	var state_progress := 1.0
 	if starts[state + 1] > starts[state]:
 		state_progress = clampf(
 			(time - starts[state]) / float(starts[state + 1] - starts[state]), 0.0, 1.0
 		)
-	return {"phase": state, "transform": pose, "phase_progress": state_progress}
+	return {
+		"phase": state,
+		"transform": pose,
+		"phase_progress": state_progress,
+		"bogie_tilt": grounded["bogie_tilt"],
+	}
+
+
+func _default_model_for_class(plane_class: String) -> String:
+	var models: Array = PlaneClasses.CLASSES.get(plane_class, {}).get("models", [])
+	return String(models[0]) if not models.is_empty() else starter_model()
+
+
+func _apply_surface_grounding(
+	pose: Transform3D, moving: int, progress: float, model: String, plane_class := ""
+) -> Dictionary:
+	var row: Dictionary = PlaneModels.PLANES.get(model, PlaneModels.PLANES[starter_model()])
+	var wheel_lift := float(row["wheel_y_offset"])
+	var z_f := float(row["nose_wheel_z"])
+	var z_r := float(row["main_wheel_z"])
+	var z_r_rear := float(row.get("main_wheel_rear_z", z_r))
+	if ON_GROUND.has(moving):
+		var delta_local := _stand_shift_local(pose, model, row, plane_class)
+		var z_f_eff := z_f + delta_local.z
+		var z_r_eff := z_r + delta_local.z
+		var y_f := _wheel_surface_y(pose, delta_local, z_f)
+		var y_r := _wheel_surface_y(pose, delta_local, z_r)
+		var bogie_tilt := 0.0
+		var wb := z_f_eff - z_r_eff
+		var slope := 0.0
+		if row.has("main_wheel_rear_z"):
+			var z_r_front := float(row["main_wheel_front_z"])
+			var y_rf := _wheel_surface_y(pose, delta_local, z_r_front)
+			var y_rr := _wheel_surface_y(pose, delta_local, z_r_rear)
+			var trunnion_t := (z_r - z_r_rear) / (z_r_front - z_r_rear)
+			y_r = lerpf(y_rr, y_rf, trunnion_t)
+			slope = atan2(y_f - y_r, wb) if wb > 0.01 else 0.0
+			bogie_tilt = atan2(y_rf - y_rr, z_r_front - z_r_rear) - slope
+		else:
+			slope = atan2(y_f - y_r, wb) if wb > 0.01 else 0.0
+		var ground_y := y_r + (y_f - y_r) * (-z_r_eff) / wb if wb > 0.01 else y_r
+		pose.origin.y += ground_y + wheel_lift
+		if absf(slope) > 1e-5:
+			pose.basis = pose.basis * Basis(Vector3.RIGHT, -slope)
+		return {"transform": pose, "bogie_tilt": bogie_tilt}
+	var pitch := asin(clampf(pose.basis.z.y, -1.0, 1.0))
+	var lift := Runway.TOP_Y + wheel_lift + _pitch_gear_lift(pitch, z_f, z_r_rear)
+	if moving == FlightSim.State.APPROACH:
+		pose.origin.y += lift * smoothstep(0.5, 1.0, clampf(progress, 0.0, 1.0))
+	elif moving == FlightSim.State.LANDING:
+		pose.origin.y += lift
+	elif moving == FlightSim.State.TAKEOFF:
+		pose.origin.y += lift * clampf(1.0 - pose.origin.y / 5.0, 0.0, 1.0)
+	return {"transform": pose, "bogie_tilt": 0.0}
+
+
+func _stand_shift_local(
+	pose: Transform3D, model: String, row: Dictionary, plane_class: String
+) -> Vector3:
+	if airside == null or plane_class == "":
+		return Vector3.ZERO
+	var push_path := _path(FlightSim.State.PUSHBACK, plane_class)
+	if push_path.is_empty():
+		return Vector3.ZERO
+	var stand := push_path[0]
+	var facing := _entry_dir(FlightSim.State.PUSHBACK, plane_class)
+	return FlightPose.model_position(model, pose, stand, facing) - Vector3(row["model_offset"])
+
+
+func _wheel_surface_y(pose: Transform3D, delta_local: Vector3, z_local: float) -> float:
+	var at := pose.origin + pose.basis * Vector3(delta_local.x, 0.0, z_local + delta_local.z)
+	return _surface_height_at(at)
+
+
+static func _pitch_gear_lift(pitch: float, z_f: float, z_r: float) -> float:
+	if pitch >= 0.0:
+		return -z_r * sin(pitch)
+	return -z_f * sin(pitch)
+
+
+func _surface_height_at(point: Vector3) -> float:
+	return maxf(ground_height_at(point), _runway_height_at(point))
+
+
+func _runway_height_at(point: Vector3) -> float:
+	var r_size := sim.runway.size if sim != null else Runway.LARGE
+	var half_x := Runway.length_m(r_size) * 0.5
+	var south := Airside.runway_south()
+	var north := south - Runway.WIDTH_M
+	var flat := Vector2(point.x, point.z)
+	var outside := flat.distance_to(flat.clamp(Vector2(-half_x, north), Vector2(half_x, south)))
+	return Runway.TOP_Y * clampf(1.0 - outside / PAVING_RAMP_M, 0.0, 1.0)
 
 
 ## The ground's height under `point`: the site's paving height on the whole
@@ -433,6 +531,7 @@ func show_model(model: String) -> void:
 	_silhouette = _new_model()
 	_far_shadow.add_child(_silhouette)
 	_rotors = _collect_rotors(_model, _silhouette)
+	_bogies = _collect_bogies(_model, _silhouette, model)
 	for mesh in _silhouette.find_children("*", "MeshInstance3D", true, false):
 		mesh.material_override = _far_material
 		mesh.material_overlay = null
@@ -447,8 +546,37 @@ static func _collect_rotors(model_node: Node3D, silhouette_node: Node3D) -> Arra
 			continue
 		var rotor := child as Node3D
 		var sil := silhouette_node.find_child(String(rotor.name), true, false) as Node3D
-		out.append({"node": rotor, "rest": rotor.basis, "silhouette": sil})
+		var axis := Vector3.BACK if String(rotor.name).contains("_Rotor") else Vector3.UP
+		out.append({"node": rotor, "rest": rotor.basis, "silhouette": sil, "axis": axis})
 	return out
+
+
+static func _collect_bogies(
+	model_node: Node3D, silhouette_node: Node3D, model: String
+) -> Array[Dictionary]:
+	if not PlaneModels.PLANES.get(model, {}).has("main_wheel_rear_z"):
+		return []
+	var pattern := RegEx.create_from_string("^TP_Plane_\\d+A_Wheels_R([._][LR])?$")
+	var out: Array[Dictionary] = []
+	for child in model_node.find_children("*", "MeshInstance3D", true, false):
+		if pattern.search(String(child.name)) == null:
+			continue
+		var bogie := child as Node3D
+		var sil := silhouette_node.find_child(String(bogie.name), true, false) as Node3D
+		out.append({"node": bogie, "rest": bogie.basis, "silhouette": sil})
+	return out
+
+
+func _apply_bogie_tilt(tilt: float) -> void:
+	if _bogies.is_empty():
+		return
+	var tilt_basis := Basis(Vector3.RIGHT, -tilt)
+	for bogie in _bogies:
+		var tilted: Basis = (bogie["rest"] as Basis) * tilt_basis
+		(bogie["node"] as Node3D).basis = tilted
+		var sil: Node3D = bogie["silhouette"]
+		if sil != null:
+			sil.basis = tilted
 
 
 ## Where the model on show sits under a pose of `at_phase` (a pose_at phase)
@@ -494,7 +622,10 @@ func _uncouple_model_xform() -> Transform3D:
 		0.0,
 		false
 	)
-	pose.origin.y += ground_height_at(pose.origin)
+	var grounded := _apply_surface_grounding(
+		pose, FlightSim.State.PUSHBACK, 1.0, model_name, p_class
+	)
+	pose = grounded["transform"]
 	var model_pos := model_position_at(FlightSim.State.PUSHBACK, pose, p_class)
 	var local_model := Transform3D(Basis(Vector3.UP, deg_to_rad(model_yaw_degrees)), model_pos)
 	var parent_xform := (
@@ -510,21 +641,40 @@ func _set_model_position(at: Vector3) -> void:
 	_silhouette.position = at
 
 
-## Spins every propeller, rotor or turbofan around its local hub axis (Y in prop
-## space = +Z ahead under the glb +90 deg X rest basis) from sim time during
-## powered phases, and holds it at rest while parked at the gate.
+## Spins every propeller, rotor or turbofan around its local hub axis (Vector3.BACK
+## for tp_plane_04a _Rotor nodes under +90 deg X Engine parents, Vector3.UP for
+## 03a/05a-07a _Propeller/_Fan nodes), and coasts down smoothly when entering stand.
 func _spin_propeller(time: float) -> void:
 	if _rotors.is_empty():
 		return
-	var spinning := _propeller_spinning(phase, model_name)
-	var angle := TAU * PROPELLER_REV_PER_TICK * time if spinning else 0.0
-	var spin := Basis(Vector3.UP, angle)
+	var angle := _propeller_angle(time)
 	for rotor in _rotors:
+		var spin := Basis(rotor["axis"] as Vector3, angle)
 		var spun: Basis = (rotor["rest"] as Basis) * spin
 		(rotor["node"] as Node3D).basis = spun
 		var sil: Node3D = rotor["silhouette"]
 		if sil != null:
 			sil.basis = spun
+
+
+func _propeller_angle(time: float) -> float:
+	if not is_finite(time):
+		return 0.0
+	if _propeller_spinning(phase, model_name):
+		return TAU * PROPELLER_REV_PER_TICK * time
+	var stop_tick := (
+		sim.state_start(flight_id, FlightSim.State.AT_STAND)
+		if sim != null and flight_id != ""
+		else -1
+	)
+	if stop_tick < 0:
+		return 0.0
+	var dt := clampf(time - float(stop_tick), 0.0, PROPELLER_COAST_TICKS)
+	var u := dt / PROPELLER_COAST_TICKS
+	var coast_revs := (
+		PROPELLER_REV_PER_TICK * (PROPELLER_COAST_TICKS / 3.0) * (1.0 - pow(1.0 - u, 3.0))
+	)
+	return TAU * (PROPELLER_REV_PER_TICK * float(stop_tick) + coast_revs)
 
 
 static func _propeller_spinning(at_phase: int, model: String) -> bool:

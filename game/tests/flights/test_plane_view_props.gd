@@ -164,16 +164,22 @@ func test_small_flight_propeller_spins_on_hub_when_powered_and_stops_at_gate() -
 	add_child(view)
 	view.set_process(false)
 	var stand_pos := StandPlacement.stand_point(STAND)
-	# Stopped at the stand (AT_STAND, BOARDING, DOORS_CLOSED): 0 delta across ticks + fraction.
-	for gate_state in [
-		FlightSim.State.AT_STAND, FlightSim.State.BOARDING, FlightSim.State.DOORS_CLOSED
-	]:
+	# Coasts down smoothly on AT_STAND arrival, then holds stationary at BOARDING and DOORS_CLOSED.
+	var stand_tick := sim.state_start(id, FlightSim.State.AT_STAND) + 2
+	view.clock.alpha = 0.0
+	_step(view, stand_tick)
+	var model := view.get_node("Pivot").get_child(0) as Node3D
+	var prop := model.find_child(PlaneView.PROPELLER_NODE, true, false) as Node3D
+	assert_object(prop).is_not_null()
+	var basis_coast_a := prop.basis
+	view.clock.alpha = 0.65
+	_step(view, stand_tick + 3)
+	assert_int(view.phase).is_equal(FlightSim.State.AT_STAND)
+	assert_float(basis_coast_a.x.angle_to(prop.basis.x)).is_greater(0.1)
+	for gate_state in [FlightSim.State.BOARDING, FlightSim.State.DOORS_CLOSED]:
 		var gate_tick := sim.state_start(id, gate_state) + 2
 		view.clock.alpha = 0.0
 		_step(view, gate_tick)
-		var model := view.get_node("Pivot").get_child(0) as Node3D
-		var prop := model.find_child(PlaneView.PROPELLER_NODE, true, false) as Node3D
-		assert_object(prop).is_not_null()
 		var basis_a := prop.basis
 		view.clock.alpha = 0.65
 		_step(view, gate_tick + 3)
@@ -185,8 +191,8 @@ func test_small_flight_propeller_spins_on_hub_when_powered_and_stops_at_gate() -
 	var turn_a := push_start + int((push_end - push_start) * 0.15)
 	view.clock.alpha = 0.10
 	_step(view, turn_a)
-	var model := view.get_node("Pivot").get_child(0) as Node3D
-	var prop := model.find_child(PlaneView.PROPELLER_NODE, true, false) as Node3D
+	model = view.get_node("Pivot").get_child(0) as Node3D
+	prop = model.find_child(PlaneView.PROPELLER_NODE, true, false) as Node3D
 	var sil := view.get_node("FarShadow").get_child(0) as Node3D
 	var sil_prop := sil.find_child(PlaneView.PROPELLER_NODE, true, false) as Node3D
 	var hub_local := prop.position

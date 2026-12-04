@@ -8,7 +8,8 @@ extends RefCounted
 ## swing and the sky poses.
 
 const APPROACH_PITCH := deg_to_rad(-4.0)
-const FLARE_PITCH := deg_to_rad(2.0)
+const FLARE_PITCH := deg_to_rad(4.0)
+const ROTATE_PITCH := deg_to_rad(7.5)
 const CLIMB_PITCH := deg_to_rad(12.0)
 const PUSHBACK_SWING_START := 0.3
 ## Share of PUSHBACK over which a self-taxiing plane pivots 180 degrees in
@@ -264,13 +265,15 @@ static func _distance_fraction(state: int, t: float) -> float:
 static func _pitch(state: int, t: float) -> float:
 	match state:
 		FlightSim.State.APPROACH:
+			if t > 0.70:
+				return lerpf(APPROACH_PITCH, FLARE_PITCH, smoothstep(0.70, 1.0, t))
 			return APPROACH_PITCH
 		FlightSim.State.LANDING:
-			if t < 0.15:
-				return lerpf(APPROACH_PITCH, FLARE_PITCH, t / 0.15)
-			return lerpf(FLARE_PITCH, 0.0, smoothstep(0.15, 0.5, t))
+			return lerpf(FLARE_PITCH, 0.0, smoothstep(0.0, 0.35, t))
 		FlightSim.State.TAKEOFF:
-			return CLIMB_PITCH * smoothstep(0.55, 0.85, t)
+			if t < 0.65:
+				return ROTATE_PITCH * smoothstep(0.35, 0.62, t)
+			return lerpf(ROTATE_PITCH, CLIMB_PITCH, smoothstep(0.75, 0.92, t))
 	return 0.0
 
 

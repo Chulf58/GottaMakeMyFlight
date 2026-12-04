@@ -231,3 +231,30 @@ func test_flat_speed_is_the_speed_a_sky_phase_joins_at() -> void:
 	var b := FlightPose.pose(FlightSim.State.TAKEOFF, 1.0, path, Vector3.RIGHT).origin
 	var flat_step := Vector2(b.x - a.x, b.z - a.z).length() / (0.001 * 200.0)
 	assert_float(flat_step).is_equal_approx(takeoff, 0.01)
+
+
+func test_landing_flare_and_earlier_takeoff_rotation() -> void:
+	var app_path := PackedVector3Array([Vector3(-340, 45, -338), Vector3(-110, 0, -338)])
+	var land_path := PackedVector3Array([Vector3(-110, 0, -338), Vector3(124, 0, -338)])
+	var to_path := PackedVector3Array(
+		[Vector3(-124, 0, -338), Vector3(60, 0, -338), Vector3(260, 45, -338)]
+	)
+	var app_mid := FlightPose.pose(FlightSim.State.APPROACH, 0.5, app_path, Vector3.RIGHT)
+	var app_end := FlightPose.pose(FlightSim.State.APPROACH, 1.0, app_path, Vector3.RIGHT)
+	var land_start := FlightPose.pose(FlightSim.State.LANDING, 0.0, land_path, Vector3.RIGHT)
+	var land_settle := FlightPose.pose(FlightSim.State.LANDING, 0.4, land_path, Vector3.RIGHT)
+	# Approach flares up to positive nose-up FLARE_PITCH at touchdown, then settles to 0.
+	assert_float(asin(app_mid.basis.z.y)).is_equal_approx(FlightPose.APPROACH_PITCH, 0.001)
+	assert_float(asin(app_end.basis.z.y)).is_greater(deg_to_rad(2.5))
+	assert_float(asin(land_start.basis.z.y)).is_equal_approx(asin(app_end.basis.z.y), 0.001)
+	assert_float(asin(land_settle.basis.z.y)).is_equal_approx(0.0, 0.001)
+	# Takeoff rotates visibly before 50%, reaches >= 7 deg by 65%, stays <= 8 deg before 0.75,
+	# and completes CLIMB_PITCH smoothly by 1.0.
+	var to_early := FlightPose.pose(FlightSim.State.TAKEOFF, 0.45, to_path, Vector3.RIGHT)
+	var to_65 := FlightPose.pose(FlightSim.State.TAKEOFF, 0.65, to_path, Vector3.RIGHT)
+	var to_74 := FlightPose.pose(FlightSim.State.TAKEOFF, 0.74, to_path, Vector3.RIGHT)
+	var to_end := FlightPose.pose(FlightSim.State.TAKEOFF, 1.0, to_path, Vector3.RIGHT)
+	assert_float(rad_to_deg(asin(to_early.basis.z.y))).is_greater(1.0)
+	assert_float(rad_to_deg(asin(to_65.basis.z.y))).is_greater_equal(7.0)
+	assert_float(rad_to_deg(asin(to_74.basis.z.y))).is_less_equal(8.0)
+	assert_float(asin(to_end.basis.z.y)).is_equal_approx(FlightPose.CLIMB_PITCH, 0.001)
