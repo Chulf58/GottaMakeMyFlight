@@ -9,6 +9,12 @@ extends Node3D
 
 const PROPS_DIR := "res://assets/airside/props/"
 const LANDMARKS_DIR := "res://assets/airside/landmarks/"
+const VEHICLE_STEMS := [
+	"tp_cistern_01a",
+	"tp_pick_up_01a",
+	"tp_bus_01a",
+	"tp_loading_truck_02a",
+]
 const WEAR_MATERIAL := preload("res://assets/airside/materials/runway_wear.tres")
 const GROUND_MATERIAL := preload("res://assets/airside/materials/airfield_ground_toon.tres")
 const GLOW_MATERIAL := preload("res://assets/airside/materials/airfield_light_glow.tres")
@@ -448,6 +454,8 @@ func _build_landmarks() -> void:
 	for spec in landmark_specs():
 		var path: String = spec["dir"] + spec["stem"] + ".glb"
 		var node := (_scene(path).instantiate()) as Node3D
+		if VEHICLE_STEMS.has(spec["stem"]):
+			PlaneView._apply_tinted_glass(node)
 		node.position = spec["pos"]
 		node.rotation.y = deg_to_rad(float(spec["yaw_deg"]))
 		var s := float(spec.get("scale", 1.0))

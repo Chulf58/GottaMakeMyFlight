@@ -404,6 +404,7 @@ func _spawn_parked_stand_west(parent: Node3D) -> void:
 	tug.name = "WestPushbackTug"
 	tug.position = Vector3(0.0, 0.0, 12.2)
 	tug.rotation.y = PI
+	PlaneView._apply_tinted_glass(tug)
 	plane.add_child(tug)
 
 	var cart := CART_SCENE.instantiate() as Node3D
@@ -431,6 +432,7 @@ func _spawn_parked_stand_east(parent: Node3D) -> void:
 	cistern.name = "EastFuelTruck"
 	cistern.position = Vector3(6.8, 0.0, 15.2)
 	cistern.rotation.y = deg_to_rad(-38.0)
+	PlaneView._apply_tinted_glass(cistern)
 	plane.add_child(cistern)
 
 	var cart := CART_SCENE.instantiate() as Node3D
@@ -556,6 +558,7 @@ func _build_animated_actors() -> void:
 
 	var west_pickup := PICKUP_SCENE.instantiate() as Node3D
 	west_pickup.name = "WestApronPickup"
+	PlaneView._apply_tinted_glass(west_pickup)
 	actors.add_child(west_pickup)
 	var west_loop := {
 		"node": west_pickup,
@@ -568,6 +571,7 @@ func _build_animated_actors() -> void:
 
 	var east_truck := TRUCK_SCENE.instantiate() as Node3D
 	east_truck.name = "EastServiceTruck"
+	PlaneView._apply_tinted_glass(east_truck)
 	actors.add_child(east_truck)
 	var east_loop := {
 		"node": east_truck,
@@ -590,6 +594,7 @@ func _build_animated_actors() -> void:
 		var packed := spec["scene"] as PackedScene
 		var car := packed.instantiate() as Node3D
 		car.name = "RoadVehicle_%d" % i
+		PlaneView._apply_tinted_glass(car)
 		actors.add_child(car)
 		var entry := {
 			"node": car,
