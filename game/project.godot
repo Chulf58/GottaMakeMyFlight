@@ -14,6 +14,12 @@ config/name="Gotta Make My Flight"
 config/version="1.0.0"
 config/features=PackedStringArray("4.7", "Forward Plus")
 run/main_scene="res://main/title.tscn"
+boot_splash/show_image=true
+boot_splash/image="res://assets/ui/boot_splash.png"
+boot_splash/bg_color=Color(0.55, 0.8, 0.93, 1)
+boot_splash/stretch_mode=0
+boot_splash/use_filter=true
+config/icon="res://assets/ui/app_icon.png"
 
 [audio]
 
@@ -25,6 +31,7 @@ PlaytestHook="*res://debug/playtest_hook.gd"
 LocaleSettings="*res://locale/locale_settings.gd"
 GameAudio="*res://audio/game_audio.gd"
 SteamBridge="*res://core/steam_bridge.gd"
+GameCursor="*res://ui/game_cursor.gd"
 
 [display]
 
@@ -33,6 +40,8 @@ window/size/viewport_height=1080
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/stretch/scale=1.25
+mouse_cursor/custom_image="res://assets/ui/cursor_arrow.png"
+mouse_cursor/custom_image_hotspot=Vector2(5, 4)
 
 [editor_plugins]
 
