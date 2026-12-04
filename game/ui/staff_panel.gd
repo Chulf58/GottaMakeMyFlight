@@ -313,6 +313,24 @@ func role_tooltip(role: StaffMember.Role) -> String:
 	return _role_tooltip(role)
 
 
+func hire_tooltip(role: StaffMember.Role) -> String:
+	var tpl := ""
+	match role:
+		StaffMember.Role.CHECKIN:
+			tpl = tr("Hire 1 Check-in (${wage}/day)")
+		StaffMember.Role.SECURITY:
+			tpl = tr("Hire 1 Security (${wage}/day)")
+		StaffMember.Role.GATE:
+			tpl = tr("Hire 1 Gate (${wage}/day)")
+		StaffMember.Role.SHOP:
+			tpl = tr("Hire 1 Shop (${wage}/day)")
+		StaffMember.Role.RAMP:
+			tpl = tr("Hire 1 Ramp (${wage}/day)")
+		_:
+			tpl = tr("Hire 1 Cleaner (${wage}/day)")
+	return tpl.format({"wage": PriceTable.wage_of(role)})
+
+
 func role_title(role: StaffMember.Role) -> String:
 	return _role_name(role)
 

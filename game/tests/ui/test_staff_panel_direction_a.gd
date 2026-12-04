@@ -2,7 +2,7 @@ class_name TestStaffPanelDirectionA
 extends GdUnitTestSuite
 ## Direction A StaffPanel tests: fixed 820x360 geometry (zero resize bounce on
 ## hire/fire across all 6 roles and UI scales 1.0/1.25/1.5), header totals &
-## Close button, overview strip stripes/coverage/active gold tab border, and
+## Close button, overview strip stripes/coverage/active navy folder-tab border, and
 ## tabbed 3-column (2-column narrow) compact member cards (name, quirks, live
 ## activity, Tier-2 energy gating, Train vs Fixed speed, Locate camera glide,
 ## per-person Fire, FOCUS_NONE).
@@ -175,7 +175,7 @@ func test_header_payroll_close_button_and_role_tabs_with_uniform_stripes() -> vo
 		"%d staff · Payroll: $%d/day" % [StaffPanel.ROLES.size(), expected_payroll]
 	)
 
-	# Switch through all 6 role tabs: active gold border moves, matching roster grid shows.
+	# Switch through all 6 role tabs: active navy folder-tab border moves, matching grid shows.
 	for role in StaffPanel.ROLES:
 		var tab_btn := sp.role_tab_button(role)
 		assert_object(tab_btn).is_not_null()
@@ -459,3 +459,117 @@ func _assert_card_children_clear(
 		for prev in controls:
 			assert_bool(prev.get_global_rect().intersects(crect)).is_false()
 		controls.append(c)
+
+
+func test_role_tab_folder_affordance_roster_frame_and_tooltips() -> void:
+	var menu := _main.get_node("BuildMenu") as BuildMenu
+	var mode := _main.get_node("BuildMode") as BuildMode
+	var sp := _main.get_node("StaffPanel") as StaffPanel
+	mode.require_unlocks = false
+	menu.press_staff()
+	await _settle()
+
+	var strip := sp.card().find_child("StaffOverviewStrip", true, false) as Control
+	var frame := sp.card().find_child("RosterFrame", true, false) as PanelContainer
+	var chip := sp.card().find_child("RosterRoleChip", true, false) as ColorRect
+	var summary := sp.card().find_child("RosterRoleSummary", true, false) as Control
+	var scroll := sp.card().find_child("RosterScroll", true, false) as Control
+	assert_object(strip).is_not_null()
+	assert_object(frame).is_not_null()
+	assert_bool(frame.visible).is_true()
+	assert_object(chip).is_not_null()
+	assert_bool(frame.is_ancestor_of(summary)).is_true()
+	assert_bool(frame.is_ancestor_of(scroll)).is_true()
+	(
+		assert_float(absf(frame.get_global_rect().position.y - strip.get_global_rect().end.y))
+		. is_less_equal(0.5)
+	)
+
+	var frame_sb := frame.get_theme_stylebox(&"panel") as StyleBoxFlat
+	assert_object(frame_sb).is_not_null()
+	assert_bool(frame_sb.bg_color.is_equal_approx(StaffPanelRoster.ACTIVE_BG_COLOR)).is_true()
+	(
+		assert_bool(frame_sb.border_color.is_equal_approx(StaffPanelRoster.ACTIVE_BORDER_COLOR))
+		. is_true()
+	)
+	(
+		assert_bool(
+			StaffPanelRoster.ACTIVE_BG_COLOR.is_equal_approx(StaffPanelRoster.INACTIVE_BG_COLOR)
+		)
+		. is_false()
+	)
+
+	# Check-in starts active; Security starts recessed inactive.
+	var ci_card := sp.role_column(StaffMember.Role.CHECKIN) as PanelContainer
+	var sec_card := sp.role_column(StaffMember.Role.SECURITY) as PanelContainer
+	var ci_sb := ci_card.get_theme_stylebox(&"panel") as StyleBoxFlat
+	var sec_sb := sec_card.get_theme_stylebox(&"panel") as StyleBoxFlat
+	assert_bool(ci_sb.bg_color.is_equal_approx(StaffPanelRoster.ACTIVE_BG_COLOR)).is_true()
+	assert_bool(sec_sb.bg_color.is_equal_approx(StaffPanelRoster.INACTIVE_BG_COLOR)).is_true()
+	assert_int(ci_sb.border_width_bottom).is_equal(0)
+	assert_int(ci_sb.corner_radius_bottom_left).is_equal(0)
+	assert_int(ci_sb.corner_radius_bottom_right).is_equal(0)
+	assert_int(sec_sb.border_width_bottom).is_greater(0)
+
+	var ci_stripe := ci_card.find_child("CheckinStripe", true, false) as ColorRect
+	var sec_stripe := sec_card.find_child("SecurityStripe", true, false) as ColorRect
+	assert_float(ci_stripe.custom_minimum_size.y).is_equal_approx(
+		StaffPanelRoster.ACTIVE_STRIPE_H, 0.1
+	)
+	assert_float(sec_stripe.custom_minimum_size.y).is_equal_approx(StaffPanelRoster.STRIPE_H, 0.1)
+	assert_float(sec_stripe.color.a).is_equal_approx(0.55, 0.02)
+	(
+		assert_bool(
+			chip.color.is_equal_approx(StaffPanelRoster.UNIFORM_COLORS[StaffMember.Role.CHECKIN])
+		)
+		. is_true()
+	)
+
+	# Hovering inactive Security card lifts its fill and border, then exiting restores inactive.
+	sec_card.mouse_entered.emit()
+	await _settle(1)
+	var sec_hover_sb := sec_card.get_theme_stylebox(&"panel") as StyleBoxFlat
+	assert_bool(sec_hover_sb.bg_color.is_equal_approx(StaffPanelRoster.HOVER_BG_COLOR)).is_true()
+	(
+		assert_bool(sec_hover_sb.border_color.is_equal_approx(StaffPanelRoster.HOVER_BORDER_COLOR))
+		. is_true()
+	)
+	sec_card.mouse_exited.emit()
+	await _settle(1)
+	var sec_rest_sb := sec_card.get_theme_stylebox(&"panel") as StyleBoxFlat
+	assert_bool(sec_rest_sb.bg_color.is_equal_approx(StaffPanelRoster.INACTIVE_BG_COLOR)).is_true()
+
+	# Clicking Security switches elevated folder tab and RosterRoleChip color.
+	sp.role_tab_button(StaffMember.Role.SECURITY).pressed.emit()
+	await _settle(1)
+	assert_int(sp.selected_role()).is_equal(StaffMember.Role.SECURITY)
+	(
+		assert_bool(
+			chip.color.is_equal_approx(StaffPanelRoster.UNIFORM_COLORS[StaffMember.Role.SECURITY])
+		)
+		. is_true()
+	)
+	(
+		assert_bool(
+			(ci_card.get_theme_stylebox(&"panel") as StyleBoxFlat).bg_color.is_equal_approx(
+				StaffPanelRoster.INACTIVE_BG_COLOR
+			)
+		)
+		. is_true()
+	)
+
+	# Clickable cursor, pill tab style (not StyleBoxEmpty), and concise tooltips across all 6 roles.
+	for role in StaffPanel.ROLES:
+		var card := sp.role_column(role)
+		var tab := sp.role_tab_button(role)
+		var hire_btn := sp.hire_button(role)
+		assert_int(card.mouse_default_cursor_shape).is_equal(Control.CURSOR_POINTING_HAND)
+		assert_int(tab.mouse_default_cursor_shape).is_equal(Control.CURSOR_POINTING_HAND)
+		assert_int(tab.focus_mode).is_equal(Control.FOCUS_NONE)
+		assert_bool(tab.get_theme_stylebox(&"normal") is StyleBoxFlat).is_true()
+		assert_str(card.tooltip_text).contains(sp.role_tooltip(role))
+		assert_str(card.tooltip_text).contains("Click to view roster.")
+		assert_str(tab.tooltip_text).contains("Click to view roster.")
+		assert_str(hire_btn.tooltip_text).starts_with("Hire 1 ")
+		assert_str(hire_btn.tooltip_text).contains("$%d/day" % PriceTable.wage_of(role))
+		assert_int(hire_btn.tooltip_text.length()).is_less(45)

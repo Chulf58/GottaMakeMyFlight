@@ -8,16 +8,21 @@ extends VBoxContainer
 const CARD_W := 820.0
 const CARD_H := 360.0
 const STRIPE_H := 4.0
+const ACTIVE_STRIPE_H := 6.0
+const INACTIVE_STRIPE_ALPHA := 0.55
+const HOVER_STRIPE_ALPHA := 0.85
 const STRIP_SEPARATION := 4
 const ROSTER_COLUMNS_WIDE := 3
 const ROSTER_COLUMNS_NARROW := 2
 const WIDE_COLUMNS_MIN_W := 680.0
 const ROSTER_H_SEP := 6
 const ROSTER_V_SEP := 5
-const ACTIVE_BORDER_COLOR := Color(1.0, 0.8, 0.3, 1.0)
-const INACTIVE_BORDER_COLOR := Color(0.1, 0.13, 0.26, 0.35)
-const ACTIVE_BG_COLOR := Color(1.0, 0.985, 0.92, 1.0)
-const INACTIVE_BG_COLOR := Color(0.99, 0.97, 0.92, 1.0)
+const ACTIVE_BORDER_COLOR := Color(0.1, 0.13, 0.26, 1.0)
+const INACTIVE_BORDER_COLOR := Color(0.1, 0.13, 0.26, 0.45)
+const HOVER_BORDER_COLOR := Color(0.1, 0.13, 0.26, 0.78)
+const ACTIVE_BG_COLOR := Color(0.99, 0.97, 0.92, 1.0)
+const INACTIVE_BG_COLOR := Color(0.89, 0.86, 0.80, 1.0)
+const HOVER_BG_COLOR := Color(0.94, 0.91, 0.85, 1.0)
 const UNIFORM_COLORS := {
 	StaffMember.Role.CHECKIN: Color(0.18, 0.30, 0.58),
 	StaffMember.Role.SECURITY: Color(0.30, 0.56, 0.84),
@@ -32,7 +37,10 @@ var _header := HBoxContainer.new()
 var _title := Label.new()
 var _summary := Label.new()
 var _close := Button.new()
+var _tab_group := VBoxContainer.new()
 var _strip := HBoxContainer.new()
+var _roster_frame := PanelContainer.new()
+var _role_chip := ColorRect.new()
 var _role_sub := Label.new()
 var _roster_scroll := ScrollContainer.new()
 var _roster_stack := VBoxContainer.new()
@@ -40,12 +48,14 @@ var _empty_box := CenterContainer.new()
 var _empty_label := Label.new()
 
 var _role_cards: Dictionary = {}
+var _stripes: Dictionary = {}
 var _tab_buttons: Dictionary = {}
 var _counts: Dictionary = {}
 var _wages: Dictionary = {}
 var _hire: Dictionary = {}
 var _fire: Dictionary = {}
 var _roster_grids: Dictionary = {}
+var _hover_counts: Dictionary = {}
 var _roster_columns := ROSTER_COLUMNS_WIDE
 var _retired_nodes: Array[Node] = []
 
@@ -57,6 +67,11 @@ func _init(owner_panel: StaffPanel) -> void:
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 4)
 	_build_header()
+	_tab_group.name = "StaffTabGroup"
+	_tab_group.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_group.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_tab_group.add_theme_constant_override("separation", 0)
+	add_child(_tab_group)
 	_build_strip()
 	_build_roster()
 
@@ -204,19 +219,19 @@ func retranslate(selected_role: StaffMember.Role) -> void:
 	_close.tooltip_text = tr("Close")
 	_empty_label.text = tr("No staff hired for this role yet. Use + above to hire.")
 	for role in StaffPanel.ROLES:
-		var tip := _panel.role_tooltip(role)
+		var card_tip := _card_tooltip(role)
 		if _role_cards.has(role):
-			(_role_cards[role] as Control).tooltip_text = tip
+			(_role_cards[role] as Control).tooltip_text = card_tip
 		if _tab_buttons.has(role):
 			var tab_btn := _tab_buttons[role] as Button
 			tab_btn.text = _tab_role_name(role)
-			tab_btn.tooltip_text = tip
+			tab_btn.tooltip_text = card_tip
 		if _counts.has(role):
-			(_counts[role] as Control).tooltip_text = tip
+			(_counts[role] as Control).tooltip_text = card_tip
 		if _hire.has(role):
 			var hire_btn := _hire[role] as Button
 			hire_btn.text = tr("+")
-			hire_btn.tooltip_text = tip
+			hire_btn.tooltip_text = _panel.hire_tooltip(role)
 		if _fire.has(role):
 			var fire_btn := _fire[role] as Button
 			fire_btn.text = tr("-")
@@ -253,22 +268,26 @@ func _build_strip() -> void:
 	_strip.name = "StaffOverviewStrip"
 	_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_strip.add_theme_constant_override("separation", STRIP_SEPARATION)
-	add_child(_strip)
+	_tab_group.add_child(_strip)
 	for role in StaffPanel.ROLES:
 		var key: String = StaffPanel.ROLE_KEYS[role]
-		var tip := _panel.role_tooltip(role)
+		var card_tip := _card_tooltip(role)
 		var card := PanelContainer.new()
 		card.name = "%sCard" % key
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.mouse_filter = Control.MOUSE_FILTER_STOP
-		card.tooltip_text = tip
+		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		card.tooltip_text = card_tip
 		card.gui_input.connect(func(ev: InputEvent) -> void: _on_card_gui_input(ev, role))
+		card.mouse_entered.connect(func() -> void: _on_role_hover(role, true))
+		card.mouse_exited.connect(func() -> void: _on_role_hover(role, false))
 		_role_cards[role] = card
 		_strip.add_child(card)
 
 		var vbox := VBoxContainer.new()
 		vbox.add_theme_constant_override("separation", 1)
 		vbox.mouse_filter = Control.MOUSE_FILTER_PASS
+		vbox.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		card.add_child(vbox)
 
 		var stripe := ColorRect.new()
@@ -276,6 +295,7 @@ func _build_strip() -> void:
 		stripe.custom_minimum_size = Vector2(0.0, STRIPE_H)
 		stripe.color = UNIFORM_COLORS.get(role, Color(0.3, 0.4, 0.6))
 		stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_stripes[role] = stripe
 		vbox.add_child(stripe)
 
 		var tab := Button.new()
@@ -285,14 +305,17 @@ func _build_strip() -> void:
 		tab.clip_text = true
 		tab.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tab.tooltip_text = tip
+		tab.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		tab.tooltip_text = card_tip
 		tab.add_theme_font_size_override("font_size", HudLayout.CAPTION)
 		if BuildMenu.HUD_THEME != null:
 			var bold_font := BuildMenu.HUD_THEME.get_font(&"font", &"HudCardName")
 			if bold_font != null:
 				tab.add_theme_font_override("font", bold_font)
-		_style_tab_button(tab)
+		_style_tab_button(tab, false, false)
 		tab.pressed.connect(func() -> void: _panel.select_role(role))
+		tab.mouse_entered.connect(func() -> void: _on_role_hover(role, true))
+		tab.mouse_exited.connect(func() -> void: _on_role_hover(role, false))
 		_tab_buttons[role] = tab
 		vbox.add_child(tab)
 
@@ -304,7 +327,7 @@ func _build_strip() -> void:
 		counts.autowrap_mode = TextServer.AUTOWRAP_OFF
 		counts.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		counts.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		counts.tooltip_text = tip
+		counts.tooltip_text = card_tip
 		_counts[role] = counts
 		vbox.add_child(counts)
 
@@ -322,6 +345,7 @@ func _build_strip() -> void:
 		var actions := HBoxContainer.new()
 		actions.name = "%sActions" % key
 		actions.add_theme_constant_override("separation", 4)
+		actions.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		vbox.add_child(actions)
 
 		var fire_btn := _compact_button(
@@ -343,7 +367,7 @@ func _build_strip() -> void:
 			"Hire%s" % key,
 			tr("+"),
 			&"HudButtonTeal",
-			tip,
+			_panel.hire_tooltip(role),
 			HudLayout.CAPTION,
 			22.0,
 			6.0,
@@ -354,18 +378,43 @@ func _build_strip() -> void:
 
 
 func _build_roster() -> void:
+	_roster_frame.name = "RosterFrame"
+	_roster_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_roster_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_roster_frame.add_theme_stylebox_override(&"panel", _roster_frame_style())
+	_tab_group.add_child(_roster_frame)
+
+	var frame_body := VBoxContainer.new()
+	frame_body.name = "RosterFrameBody"
+	frame_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	frame_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame_body.add_theme_constant_override("separation", 3)
+	_roster_frame.add_child(frame_body)
+
+	var role_header := HBoxContainer.new()
+	role_header.name = "RosterRoleHeader"
+	role_header.add_theme_constant_override("separation", 6)
+	frame_body.add_child(role_header)
+
+	_role_chip.name = "RosterRoleChip"
+	_role_chip.custom_minimum_size = Vector2(10.0, 14.0)
+	_role_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_role_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	role_header.add_child(_role_chip)
+
 	_role_sub.name = "RosterRoleSummary"
 	_role_sub.theme_type_variation = &"HudCardName"
 	_role_sub.add_theme_font_size_override("font_size", HudLayout.CAPTION)
+	_role_sub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_role_sub.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_role_sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	add_child(_role_sub)
+	role_header.add_child(_role_sub)
 
 	_roster_scroll.name = "RosterScroll"
 	_roster_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_roster_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_roster_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_child(_roster_scroll)
+	frame_body.add_child(_roster_scroll)
 
 	_roster_stack.name = "RosterStack"
 	_roster_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -403,33 +452,86 @@ func _on_card_gui_input(event: InputEvent, role: StaffMember.Role) -> void:
 		_panel.select_role(role)
 
 
+func _on_role_hover(role: StaffMember.Role, entered: bool) -> void:
+	var prev := int(_hover_counts.get(role, 0))
+	var next := (prev + 1) if entered else maxi(0, prev - 1)
+	_hover_counts[role] = next
+	if _panel != null:
+		_apply_tab_styles(_panel.selected_role())
+
+
+func _card_tooltip(role: StaffMember.Role) -> String:
+	return _panel.role_tooltip(role) + "\n" + tr("Click to view roster.")
+
+
 func _apply_tab_styles(selected_role: StaffMember.Role) -> void:
+	_role_chip.color = UNIFORM_COLORS.get(selected_role, Color(0.3, 0.4, 0.6))
 	for role in StaffPanel.ROLES:
 		var card := _role_cards.get(role) as PanelContainer
 		if card == null:
 			continue
 		var is_active := role == selected_role
-		card.add_theme_stylebox_override(&"panel", _role_card_style(is_active))
+		var is_hovered := not is_active and int(_hover_counts.get(role, 0)) > 0
+		card.z_index = 1 if is_active else 0
+		card.add_theme_stylebox_override(&"panel", _role_card_style(is_active, is_hovered))
+		var stripe := _stripes.get(role) as ColorRect
+		if stripe != null:
+			stripe.custom_minimum_size = Vector2(0.0, ACTIVE_STRIPE_H if is_active else STRIPE_H)
+			var base_color: Color = UNIFORM_COLORS.get(role, Color(0.3, 0.4, 0.6))
+			var alpha := (
+				1.0 if is_active else (HOVER_STRIPE_ALPHA if is_hovered else INACTIVE_STRIPE_ALPHA)
+			)
+			stripe.color = Color(base_color.r, base_color.g, base_color.b, alpha)
+		var tab := _tab_buttons.get(role) as Button
+		if tab != null:
+			_style_tab_button(tab, is_active, is_hovered)
 		var grid := _roster_grids.get(role) as GridContainer
 		if grid != null:
 			grid.visible = is_active
 
 
-func _role_card_style(active: bool) -> StyleBoxFlat:
+func _role_card_style(active: bool, hovered := false) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
 	box.content_margin_left = 4.0
-	box.content_margin_top = 4.0
+	box.content_margin_top = 3.0 if active else 5.0
 	box.content_margin_right = 4.0
 	box.content_margin_bottom = 4.0
-	box.bg_color = ACTIVE_BG_COLOR if active else INACTIVE_BG_COLOR
+	box.bg_color = (
+		ACTIVE_BG_COLOR if active else (HOVER_BG_COLOR if hovered else INACTIVE_BG_COLOR)
+	)
 	var bw := 3 if active else 2
 	box.border_width_left = bw
 	box.border_width_top = bw
 	box.border_width_right = bw
-	box.border_width_bottom = bw
-	box.border_color = ACTIVE_BORDER_COLOR if active else INACTIVE_BORDER_COLOR
+	box.border_width_bottom = 0 if active else bw
+	box.border_color = (
+		ACTIVE_BORDER_COLOR
+		if active
+		else (HOVER_BORDER_COLOR if hovered else INACTIVE_BORDER_COLOR)
+	)
 	box.corner_radius_top_left = 10
 	box.corner_radius_top_right = 10
+	box.corner_radius_bottom_right = 0 if active else 6
+	box.corner_radius_bottom_left = 0 if active else 6
+	if active:
+		box.expand_margin_bottom = 3.0
+	return box
+
+
+func _roster_frame_style() -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.content_margin_left = 8.0
+	box.content_margin_top = 5.0
+	box.content_margin_right = 8.0
+	box.content_margin_bottom = 5.0
+	box.bg_color = ACTIVE_BG_COLOR
+	box.border_width_left = 3
+	box.border_width_top = 3
+	box.border_width_right = 3
+	box.border_width_bottom = 3
+	box.border_color = ACTIVE_BORDER_COLOR
+	box.corner_radius_top_left = 0
+	box.corner_radius_top_right = 0
 	box.corner_radius_bottom_right = 10
 	box.corner_radius_bottom_left = 10
 	return box
@@ -454,19 +556,37 @@ func _member_card_style() -> StyleBoxFlat:
 	return box
 
 
-func _style_tab_button(btn: Button) -> void:
-	var empty := StyleBoxEmpty.new()
-	var hover := StyleBoxFlat.new()
-	hover.bg_color = Color(0.1, 0.13, 0.26, 0.08)
-	hover.corner_radius_top_left = 6
-	hover.corner_radius_top_right = 6
-	hover.corner_radius_bottom_right = 6
-	hover.corner_radius_bottom_left = 6
-	btn.add_theme_stylebox_override(&"normal", empty)
+func _style_tab_button(btn: Button, active := false, hovered := false) -> void:
+	var normal := StyleBoxFlat.new()
+	normal.content_margin_left = 4.0
+	normal.content_margin_top = 1.0
+	normal.content_margin_right = 4.0
+	normal.content_margin_bottom = 1.0
+	normal.corner_radius_top_left = 6
+	normal.corner_radius_top_right = 6
+	normal.corner_radius_bottom_right = 6
+	normal.corner_radius_bottom_left = 6
+	if active:
+		normal.bg_color = Color(0.1, 0.13, 0.26, 0.06)
+	else:
+		normal.bg_color = Color(0.99, 0.97, 0.92, 0.90 if hovered else 0.55)
+		normal.border_width_left = 1
+		normal.border_width_top = 1
+		normal.border_width_right = 1
+		normal.border_width_bottom = 1
+		normal.border_color = Color(0.1, 0.13, 0.26, 0.40 if hovered else 0.22)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.99, 0.97, 0.92, 0.95)
+	hover.border_width_left = 1
+	hover.border_width_top = 1
+	hover.border_width_right = 1
+	hover.border_width_bottom = 1
+	hover.border_color = Color(0.1, 0.13, 0.26, 0.50)
+	btn.add_theme_stylebox_override(&"normal", normal)
 	btn.add_theme_stylebox_override(&"hover", hover)
 	btn.add_theme_stylebox_override(&"pressed", hover)
 	btn.add_theme_stylebox_override(&"hover_pressed", hover)
-	btn.add_theme_stylebox_override(&"focus", empty)
+	btn.add_theme_stylebox_override(&"focus", normal)
 	btn.add_theme_color_override(&"font_color", Color(0.1, 0.13, 0.26, 1.0))
 	btn.add_theme_color_override(&"font_hover_color", Color(0.1, 0.13, 0.26, 1.0))
 	btn.add_theme_color_override(&"font_pressed_color", Color(0.1, 0.13, 0.26, 1.0))

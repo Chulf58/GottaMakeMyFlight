@@ -10089,3 +10089,31 @@ msgstr ""
 #: ui/staff_panel_roster.gd
 msgid "{hired} · {active} active"
 msgstr ""
+
+#: ui/staff_panel_roster.gd
+msgid "Click to view roster."
+msgstr ""
+
+#: ui/staff_panel.gd
+msgid "Hire 1 Check-in (${wage}/day)"
+msgstr ""
+
+#: ui/staff_panel.gd
+msgid "Hire 1 Security (${wage}/day)"
+msgstr ""
+
+#: ui/staff_panel.gd
+msgid "Hire 1 Gate (${wage}/day)"
+msgstr ""
+
+#: ui/staff_panel.gd
+msgid "Hire 1 Shop (${wage}/day)"
+msgstr ""
+
+#: ui/staff_panel.gd
+msgid "Hire 1 Ramp (${wage}/day)"
+msgstr ""
+
+#: ui/staff_panel.gd
+msgid "Hire 1 Cleaner (${wage}/day)"
+msgstr ""
