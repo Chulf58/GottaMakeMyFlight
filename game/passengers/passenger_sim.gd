@@ -59,7 +59,6 @@ const STAND_UP_TICKS := 24
 const DEFAULT_PASSENGERS := 24
 const FOLLOW_WALK_STAGES := [
 	Passenger.Stage.TO_GATE,
-	Passenger.Stage.TO_AIRSIDE_EXIT,
 	Passenger.Stage.TO_ROAD_EXIT,
 	Passenger.Stage.TO_PARKED_CAR,
 	Passenger.Stage.TO_CURB_PICKUP,
@@ -180,6 +179,9 @@ var gates := GateCapacity.new()
 ## The ordered files walkers keep to on the way out to the plane, so they do
 ## not walk through each other (BoardingFiles).
 var files := BoardingFiles.new()
+## Derived-only 1D ordered files for arriving passengers (DEPLANING and
+## TO_AIRSIDE_EXIT), never persisted in saves.
+var arrival_files := ArrivalFiles.new()
 ## The line arrivals wait in outside the entrance while check-in is full, and
 ## the claims of those admitted and walking in (EntranceLine).
 var entrance := EntranceLine.new()
@@ -195,6 +197,8 @@ var site: SiteDefinition:
 		site = value
 		layout.site = value
 		files.clear_derived()
+		arrival_files.clear_derived()
+		CorridorLane.clear_cache()
 		env_revision += 1
 		if grid != null:
 			layout.rebuild(grid)
@@ -883,6 +887,8 @@ func _move(p: Passenger) -> void:
 		speed = maxi(speed, DEPLANE_MM)
 	if files.holds(p.id) or files.waiters.back_mm(p.id) > 0:
 		speed = files.step_of(self, p, speed)
+	elif p.stage == Passenger.Stage.DEPLANING or p.stage == Passenger.Stage.TO_AIRSIDE_EXIT:
+		speed = arrival_files.step_of(self, p, speed)
 	# The line outside moves up together at a walk, so it keeps its spacing.
 	if entrance.waiting(p.id):
 		speed = mini(speed, WALK_MM)
@@ -893,8 +899,7 @@ func _move(p: Passenger) -> void:
 		speed = entrance.step_of(p, speed, self)
 		speed = OutsideWalks.follow_step(self, p, speed)
 	elif (
-		p.stage == Passenger.Stage.DEPLANING
-		or p.walking_outside()
+		(p.stage != Passenger.Stage.DEPLANING and p.walking_outside())
 		or (p.stage == Passenger.Stage.SPAWNED and p.apron_mm < p.apron_total_mm())
 		or p.stage in FOLLOW_WALK_STAGES
 	):
@@ -1169,6 +1174,8 @@ func _rederive() -> void:
 				if seat["object_id"] == p.seat_object and seat["cell"] == p.seat_cell:
 					_seat_claims[seat["key"]] = p.id
 	files.clear_derived()
+	arrival_files.clear_derived()
+	CorridorLane.clear_cache()
 	cafes.rederive()
 	toilets.rederive()
 	shops.rederive()

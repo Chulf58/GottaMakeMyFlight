@@ -33,6 +33,7 @@ static func replan(sim: PassengerSim, p: Passenger) -> void:
 		if not _is_open_passenger_cell(sim.grid, p.at):
 			_recover_from(sim, p, p.at, p.path[p.path_index + 1])
 		p.clear_path()
+		sim.arrival_files.clear_derived()
 		PassengerArrivals.advance(sim, p)
 		return
 	var here := p.at

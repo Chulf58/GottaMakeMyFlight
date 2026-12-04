@@ -106,6 +106,11 @@ func may_return(sim: PassengerSim, files: BoardingFiles, p: Passenger) -> bool:
 	return _walk_clear(own + _ground(shift(p)), own, others)
 
 
+## Whether `id` currently holds a wait spot.
+func has(id: int) -> bool:
+	return _spots.has(id)
+
+
 ## The ids with a wait spot, lowest first.
 func ids() -> Array[int]:
 	var out: Array[int] = []

@@ -33,7 +33,7 @@ static func schedule_deboarding(sim: PassengerSim, flight_id: String, count: int
 	var window := sim.flights.deboarding_window(flight_id)
 	var start_t := maxi(sim.tick + 1, window.x)
 	var end_t := mini(
-		maxi(start_t, window.y - DEBOARD_FINISH_MARGIN_TICKS), start_t + maxi(0, count - 1) * 3
+		maxi(start_t, window.y - DEBOARD_FINISH_MARGIN_TICKS), start_t + maxi(0, count - 1) * 7
 	)
 	for i in count:
 		var at := start_t
@@ -257,7 +257,8 @@ static func step_outside(sim: PassengerSim, p: Passenger, speed: int) -> void:
 	if p.stage == Passenger.Stage.WAIT_CURB_PICKUP:
 		return
 	var total := p.apron_total_mm()
-	p.odometer_mm += mini(speed, total - p.apron_mm)
+	var used := mini(speed, total - p.apron_mm)
+	p.odometer_mm += used
 	p.apron_mm = mini(p.apron_mm + speed, total)
 	if p.apron_mm < total:
 		return
@@ -265,6 +266,12 @@ static func step_outside(sim: PassengerSim, p: Passenger, speed: int) -> void:
 		if _waits_for_inbound_bus(sim, p):
 			return
 		_enter_airside_from_deplane(sim, p, p.exit_object)
+		if p.stage == Passenger.Stage.TO_AIRSIDE_EXIT and p.is_moving():
+			var carry := mini(p.pace_mm(), speed) - used
+			if carry > 0:
+				var allowed := sim.arrival_files.step_of(sim, p, carry)
+				if allowed > 0:
+					QueueRipple.walk(p, allowed, sim.tick)
 	elif p.stage == Passenger.Stage.TO_ROAD_EXIT:
 		finish(sim, p)
 	elif p.stage == Passenger.Stage.TO_PARKED_CAR:
@@ -283,6 +290,7 @@ static func board_bus(sim: PassengerSim, p: Passenger) -> void:
 	p.apron_mm = 0
 	p.stuck = Passenger.Stuck.NONE
 	sim._set_stage(p, Passenger.Stage.ON_BUS)
+	sim.arrival_files.clear_derived()
 
 
 ## Unloads arriving `p` from the inbound shuttle bus at `exit_id` into TO_AIRSIDE_EXIT.
@@ -324,6 +332,7 @@ static func _enter_airside_from_deplane(sim: PassengerSim, p: Passenger, exit_id
 	p.stuck = Passenger.Stuck.NONE
 	sim._set_stage(p, Passenger.Stage.TO_AIRSIDE_EXIT)
 	_plan_airside_exit(sim, p)
+	sim.arrival_files.clear_derived()
 
 
 static func _waits_for_inbound_bus(sim: PassengerSim, p: Passenger) -> bool:
@@ -369,6 +378,7 @@ static func finish(sim: PassengerSim, p: Passenger) -> void:
 	p.late = false
 	p.arrival_done = true
 	p.outcome_tick = sim.tick
+	sim.arrival_files.clear_derived()
 	sim.mark_changed()
 	sim.arrival_finished.emit(p.id)
 
@@ -480,18 +490,21 @@ static func _plan_airside_exit(sim: PassengerSim, p: Passenger) -> void:
 	if best.size() >= 2:
 		p.stuck = Passenger.Stuck.NONE
 		p.set_path(best)
+		sim.arrival_files.clear_derived()
 		return
 	# Open-plan terminal with no divider: already able to route straight to an entrance.
 	if not _find_entrance_path(sim, p.at).is_empty() or _entrance_at(sim, p.at) != 0:
 		_enter_landside(sim, p, false)
 		return
 	p.stuck = Passenger.Stuck.NO_ROUTE
+	sim.arrival_files.clear_derived()
 
 
 static func _enter_landside(sim: PassengerSim, p: Passenger, crossed_door: bool) -> void:
 	p.cleared = false
 	p.stuck = Passenger.Stuck.NONE
 	p.clear_path()
+	sim.arrival_files.clear_derived()
 	if crossed_door and p.at != Passenger.NO_CELL:
 		PassengerThoughts.record(p, PassengerThoughts.Kind.QUICK_EXIT, sim.tick, p.at)
 	if _try_start_claim(sim, p):
