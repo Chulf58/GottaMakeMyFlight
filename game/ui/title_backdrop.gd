@@ -243,8 +243,8 @@ func _build_apron_paving_mesh() -> ArrayMesh:
 	var index := PackedInt32Array()
 	var rects: Array[Rect2] = [
 		Rect2(-34.0, -96.0, 68.0, 38.0),
-		Rect2(-74.0, -112.0, 40.0, 42.0),
-		Rect2(34.0, -112.0, 40.0, 42.0),
+		Rect2(-74.0, -112.0, 40.0, 48.0),
+		Rect2(34.0, -112.0, 40.0, 48.0),
 		Rect2(-64.0, -126.0, 20.0, 14.0),
 		Rect2(44.0, -126.0, 20.0, 14.0),
 	]
@@ -353,9 +353,9 @@ func _build_terminal_and_landmarks() -> void:
 
 	var tower := TOWER_SCENE.instantiate() as Node3D
 	tower.name = "ControlTower"
-	tower.position = Vector3(-42.0, 0.0, -104.0)
-	tower.rotation.y = deg_to_rad(18.0)
-	tower.scale = Vector3.ONE * 0.48
+	tower.position = Vector3(-52.5, 0.0, -108.3)
+	tower.rotation.y = 0.0
+	tower.scale = Vector3.ONE * 0.28
 	landmarks.add_child(tower)
 
 	var radar := RADAR_SCENE.instantiate() as Node3D
@@ -367,14 +367,14 @@ func _build_terminal_and_landmarks() -> void:
 
 	_windsock_node = WINDSOCK_SCENE.instantiate() as Node3D
 	_windsock_node.name = "Windsock"
-	_windsock_node.position = Vector3(-35.0, GROUND_Y, -116.0)
+	_windsock_node.position = Vector3(-32.0, GROUND_Y, -116.0)
 	_windsock_base_yaw = deg_to_rad(75.0)
 	_windsock_node.rotation.y = _windsock_base_yaw
 	landmarks.add_child(_windsock_node)
 
 	var hangar_w := HANGAR_W_SCENE.instantiate() as Node3D
 	hangar_w.name = "WestHangar"
-	hangar_w.position = Vector3(-78.0, 0.0, -90.0)
+	hangar_w.position = Vector3(-81.0, 0.0, -90.0)
 	hangar_w.rotation.y = deg_to_rad(90.0)
 	hangar_w.scale = Vector3.ONE * 0.45
 	landmarks.add_child(hangar_w)
@@ -402,7 +402,7 @@ func _spawn_parked_stand_west(parent: Node3D) -> void:
 
 	var tug := TUG_SCENE.instantiate() as Node3D
 	tug.name = "WestPushbackTug"
-	tug.position = Vector3(0.0, 0.0, 10.6)
+	tug.position = Vector3(0.0, 0.0, 12.2)
 	tug.rotation.y = PI
 	plane.add_child(tug)
 
@@ -416,7 +416,7 @@ func _spawn_parked_stand_west(parent: Node3D) -> void:
 func _spawn_parked_stand_east(parent: Node3D) -> void:
 	var plane := PLANE_05_SCENE.instantiate() as Node3D
 	plane.name = "EastParkedPlane"
-	plane.position = Vector3(50.0, APRON_Y, -90.0)
+	plane.position = Vector3(50.0, APRON_Y, -92.0)
 	plane.rotation.y = deg_to_rad(26.0)
 	PlaneView._apply_tinted_glass(plane)
 	parent.add_child(plane)
@@ -429,20 +429,20 @@ func _spawn_parked_stand_east(parent: Node3D) -> void:
 
 	var cistern := CISTERN_SCENE.instantiate() as Node3D
 	cistern.name = "EastFuelTruck"
-	cistern.position = Vector3(-4.8, 0.0, 5.5)
-	cistern.rotation.y = deg_to_rad(-20.0)
+	cistern.position = Vector3(6.8, 0.0, 15.2)
+	cistern.rotation.y = deg_to_rad(-38.0)
 	plane.add_child(cistern)
 
 	var cart := CART_SCENE.instantiate() as Node3D
 	cart.name = "EastBaggageCart"
-	cart.position = Vector3(-3.6, 0.0, -2.5)
+	cart.position = Vector3(-3.8, 0.0, 4.0)
 	cart.rotation.y = deg_to_rad(10.0)
 	plane.add_child(cart)
 
 
 func _spawn_perimeter_fences(parent: Node3D) -> void:
 	for sx: float in [-1.0, 1.0]:
-		var fx := sx * 86.0
+		var fx := -98.0 if sx < 0.0 else 86.0
 		var fz := -112.0
 		while fz <= -64.0:
 			var fence := FENCE_SCENE.instantiate() as Node3D
@@ -559,8 +559,8 @@ func _build_animated_actors() -> void:
 	actors.add_child(west_pickup)
 	var west_loop := {
 		"node": west_pickup,
-		"center": Vector2(-56.0, -76.0),
-		"radius": Vector2(12.0, 5.5),
+		"center": Vector2(-49.0, -69.0),
+		"radius": Vector2(9.5, 2.2),
 		"speed": 0.42,
 		"phase": 0.3,
 	}
@@ -571,8 +571,8 @@ func _build_animated_actors() -> void:
 	actors.add_child(east_truck)
 	var east_loop := {
 		"node": east_truck,
-		"center": Vector2(56.0, -76.0),
-		"radius": Vector2(12.0, 5.5),
+		"center": Vector2(53.0, -71.3),
+		"radius": Vector2(7.5, 0.6),
 		"speed": -0.36,
 		"phase": 1.8,
 	}
@@ -580,10 +580,10 @@ func _build_animated_actors() -> void:
 
 	var car_specs := [
 		{"scene": TAXI_SCENES[0], "dir": -1.0, "z": ROAD_Z - 2.0, "x0": -34.0, "speed": 10.5},
-		{"scene": SUV_SCENES[0], "dir": -1.0, "z": ROAD_Z - 2.0, "x0": 42.0, "speed": 11.2},
-		{"scene": BUS_SCENE, "dir": 1.0, "z": ROAD_Z + 2.0, "x0": -48.0, "speed": 8.4},
-		{"scene": TAXI_SCENES[1], "dir": 1.0, "z": ROAD_Z + 2.0, "x0": 20.0, "speed": 11.8},
-		{"scene": SUV_SCENES[2], "dir": -1.0, "z": ROAD_Z - 2.0, "x0": 8.0, "speed": 10.0},
+		{"scene": SUV_SCENES[0], "dir": -1.0, "z": ROAD_Z - 2.0, "x0": 42.0, "speed": 10.5},
+		{"scene": BUS_SCENE, "dir": 1.0, "z": ROAD_Z + 2.0, "x0": -48.0, "speed": 9.0},
+		{"scene": TAXI_SCENES[1], "dir": 1.0, "z": ROAD_Z + 2.0, "x0": 20.0, "speed": 9.0},
+		{"scene": SUV_SCENES[2], "dir": -1.0, "z": ROAD_Z - 2.0, "x0": 8.0, "speed": 10.5},
 	]
 	for i in car_specs.size():
 		var spec: Dictionary = car_specs[i]
@@ -730,23 +730,19 @@ func _update_hero_plane(t: float) -> void:
 	elif cycle_t < 18.0:
 		var u := (cycle_t - 11.5) / 6.5
 		var climb := pow(u, 1.25)
-		var pz := RUNWAY_Z - 42.0 * pow(u, 1.8)
-		pos = Vector3(lerpf(48.0, 230.0, u), lerpf(0.2, 42.0, climb), pz)
-		yaw = PI * 0.5 + deg_to_rad(28.0 * u)
+		pos = Vector3(lerpf(48.0, 230.0, u), lerpf(0.2, 42.0, climb), RUNWAY_Z)
 		pitch = lerpf(deg_to_rad(-11.0), deg_to_rad(-13.0), smoothstep(0.0, 0.35, u))
-		roll = deg_to_rad(-16.0 * sin(u * PI))
 	else:
 		var u := (cycle_t - 18.0) / (HERO_CYCLE_S - 18.0)
 		var arc := u * PI
-		var pz := lerpf(RUNWAY_Z - 42.0, RUNWAY_Z, u) - 95.0 * sin(arc)
+		var pz := RUNWAY_Z - 95.0 * sin(arc)
 		pos = Vector3(lerpf(230.0, -230.0, u), 42.0 - 10.0 * u, pz)
-		var yaw3 := PI * 0.5 + deg_to_rad(28.0)
 		if u < 0.20:
-			yaw = lerp_angle(yaw3, -PI * 0.5, smoothstep(0.0, 0.20, u))
+			yaw = lerpf(PI * 0.5, 1.5 * PI, smoothstep(0.0, 0.20, u))
 		elif u < 0.75:
 			yaw = -PI * 0.5
 		else:
-			yaw = lerp_angle(-PI * 0.5, PI * 0.5, smoothstep(0.75, 1.0, u))
+			yaw = lerpf(-PI * 0.5, PI * 0.5, smoothstep(0.75, 1.0, u))
 		if u < 0.25:
 			pitch = lerpf(deg_to_rad(-13.0), 0.0, smoothstep(0.0, 0.25, u))
 		elif u > 0.75:
@@ -785,8 +781,9 @@ func _update_rotors(t: float) -> void:
 		var node := entry["node"] as Node3D
 		if is_instance_valid(node):
 			var rest := entry["rest"] as Basis
+			var axis := entry["axis"] as Vector3
 			var rps := float(entry["rps"])
-			node.basis = rest * Basis(Vector3.UP, wrapf(t * rps * TAU, 0.0, TAU))
+			node.basis = rest * Basis(axis, wrapf(t * rps * TAU, 0.0, TAU))
 
 
 func _update_apron_loops(t: float) -> void:
@@ -837,7 +834,8 @@ func _register_rotors(root: Node3D, rps: float) -> void:
 		var cur: Node = stack.pop_back()
 		if cur is Node3D and rx.search(cur.name) != null:
 			var n3 := cur as Node3D
-			_rotor_entries.append({"node": n3, "rest": n3.basis, "rps": rps})
+			var axis := Vector3.BACK if n3.name.contains("_Rotor") else Vector3.UP
+			_rotor_entries.append({"node": n3, "rest": n3.basis, "axis": axis, "rps": rps})
 		for child in cur.get_children():
 			stack.append(child)
 
