@@ -412,7 +412,7 @@ func test_walking_parallel_past_door_wall_stays_within_walking_step() -> void:
 	views.snap()
 	var prev := views.tick_position(p.id, true)
 	var max_step := 0.0
-	var zeroed_at_door := false
+	var reduced_at_door := false
 	var active_away := false
 	while p.is_moving():
 		p.walk(PassengerSim.WALK_MM)
@@ -423,13 +423,16 @@ func test_walking_parallel_past_door_wall_stays_within_walking_step() -> void:
 		var lane := views.corridor_offset(p.id)
 		var x := p.grid_position().x
 		if absf(x - 8.5) <= 0.5:
-			assert_vector(lane).is_equal(Vector3.ZERO)
-			zeroed_at_door = true
+			assert_float(lane.length()).is_greater_equal(0.05)
+			assert_float(lane.length()).is_less_equal(
+				CorridorLane.LANE_OFFSET_M * CorridorLane.DOOR_MIN_WEIGHT + 0.02
+			)
+			reduced_at_door = true
 		elif x > 4.0 and x < 5.0 and lane.length() > 0.15:
 			active_away = true
 	views.free()
 	w.free_all()
-	assert_bool(zeroed_at_door).is_true()
+	assert_bool(reduced_at_door).is_true()
 	assert_bool(active_away).is_true()
 	assert_float(max_step).is_less_equal(PassengerSim.WALK_MM / 1000.0 + 0.002)
 
@@ -473,3 +476,322 @@ func test_walking_east_past_obstacle_cell_stays_within_walking_step() -> void:
 	assert_bool(clamped_beside).is_true()
 	assert_bool(recovered_past).is_true()
 	assert_float(max_step).is_less_equal(PassengerSim.WALK_MM / 1000.0 + 0.002)
+
+
+func test_arrival_exit_stages_get_indoor_lanes_and_skip_outside() -> void:
+	var path: Array[Vector2i] = []
+	for x in range(2, 12):
+		path.append(Vector2i(x, 3))
+	var airside := _walker(Passenger.Stage.TO_AIRSIDE_EXIT, path, 4)
+	airside.direction = Passenger.Direction.ARRIVING
+	var road_in := _walker(Passenger.Stage.TO_ROAD_EXIT, path, 4)
+	road_in.direction = Passenger.Direction.ARRIVING
+	var road_out := _walker(Passenger.Stage.TO_ROAD_EXIT, path, 4)
+	road_out.direction = Passenger.Direction.ARRIVING
+	road_out.apron = [Vector3(0.5, 0.0, 3.5), Vector3(0.5, 0.0, -5.0)]
+	_views.snap()
+	assert_float(_views.corridor_offset(airside.id).z).is_equal_approx(
+		CorridorLane.LANE_OFFSET_M, 0.005
+	)
+	assert_float(_views.corridor_offset(road_in.id).z).is_equal_approx(
+		CorridorLane.LANE_OFFSET_M, 0.005
+	)
+	assert_vector(_views.corridor_offset(road_out.id)).is_equal(Vector3.ZERO)
+
+
+func test_doorway_crossing_clamps_to_zero_and_wide_corners_keep_continuity() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(14, 11))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(0, 5), 3)
+	var xs := range(14)
+	xs.erase(7)
+	xs.append(7)
+	for x: int in xs:
+		var kind := BuildGrid.WallKind.DOOR if x == 7 else BuildGrid.WallKind.PLAIN
+		var wall := BuildEdit.place_wall(Vector2i(x, 5), BuildGrid.Side.NORTH, kind)
+		assert_bool(grid.apply(wall).ok).is_true()
+	var w := PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(60000, 80000))
+	var views := PassengerTestWorld.views()
+	views.clock = w.clock
+	views.sim = w.sim
+	add_child(views)
+
+	# 1-cell doorway crossing: jambs at y = 5 force offset to 0.0 at the doorway plane.
+	var door_path: Array[Vector2i] = []
+	for y in range(9, 1, -1):
+		door_path.append(Vector2i(7, y))
+	var crosser := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	crosser.stage = Passenger.Stage.TO_GATE
+	crosser.at = door_path[0]
+	crosser.set_path(door_path)
+	views.snap()
+	var saw_zero_at_jamb := false
+	while crosser.is_moving():
+		crosser.walk(PassengerSim.WALK_MM)
+		views.sync()
+		if absf(crosser.grid_position().y - 5.0) <= 0.06:
+			assert_float(views.corridor_offset(crosser.id).length()).is_less(0.008)
+			saw_zero_at_jamb = true
+	assert_bool(saw_zero_at_jamb).is_true()
+	# Directly on the doorway plane (7.5, 5.0), _tapered_clamp clamps strictly to 0.0.
+	var exact_jamb := Vector2(7.5, 5.0)
+	var jamb_clamp := CorridorLane._tapered_clamp(
+		grid, exact_jamb, Vector2(0.0, -1.0), Vector2(1.0, 0.0), CorridorLane.LANE_OFFSET_M
+	)
+	assert_float(jamb_clamp).is_equal(0.0)
+
+	# Open wide 90-degree right turn in south hall (y = 6..10): keeps >= 0.08 m and <= 0.100 m/tick.
+	var right_turn: Array[Vector2i] = [
+		Vector2i(2, 6),
+		Vector2i(3, 6),
+		Vector2i(4, 6),
+		Vector2i(5, 6),
+		Vector2i(6, 6),
+		Vector2i(6, 7),
+		Vector2i(6, 8),
+		Vector2i(6, 9),
+		Vector2i(6, 10),
+	]
+	var rt := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	rt.stage = Passenger.Stage.TO_GATE
+	rt.at = right_turn[0]
+	rt.set_path(right_turn)
+	views.snap()
+	var prev_rt := views.tick_position(rt.id, true)
+	var min_corner_rt := INF
+	var max_step_rt := 0.0
+	while rt.is_moving():
+		rt.walk(PassengerSim.WALK_MM)
+		views.sync()
+		var now := views.tick_position(rt.id, true)
+		max_step_rt = maxf(max_step_rt, now.distance_to(prev_rt))
+		prev_rt = now
+		if rt.grid_position().distance_to(Vector2(6.5, 6.5)) < 0.8:
+			min_corner_rt = minf(min_corner_rt, views.corridor_offset(rt.id).length())
+	print("wide right turn: min_corner=%.3f m max_step=%.4f m" % [min_corner_rt, max_step_rt])
+	assert_float(min_corner_rt).is_greater_equal(0.08)
+	assert_float(max_step_rt).is_less_equal(PassengerSim.WALK_MM / 1000.0 + 0.002)
+
+	views.free()
+	w.free_all()
+
+
+func test_deterministic_same_direction_passing_sublanes() -> void:
+	var east_path: Array[Vector2i] = []
+	var west_path: Array[Vector2i] = []
+	for x in range(1, 13):
+		east_path.append(Vector2i(x, 3))
+		west_path.append(Vector2i(13 - x, 3))
+
+	# 1. Wide corridor: faster late walker uses outer right passing sub-lane (~0.44 m).
+	var slow := _walker(Passenger.Stage.TO_GATE, east_path, 5)
+	var fast := _walker(Passenger.Stage.TO_GATE, east_path, 4)
+	fast.late = true
+	_views.snap()
+	var outer_off := _views.corridor_offset(fast.id)
+	print("wide passing offset: %s" % [outer_off])
+	assert_float(outer_off.z).is_greater(0.35)
+	assert_float(outer_off.z).is_less_equal(CorridorLane.PASS_RIGHT_OFFSET_M + 0.005)
+	slow.stage = Passenger.Stage.MADE
+	fast.stage = Passenger.Stage.MADE
+
+	# 2. Narrow corridor (walled south along y = 3, open north y = 2): inner sub-lane when clear,
+	#    stays in base lane when an opposite-direction walker is within lookahead.
+	var grid := PassengerTestWorld.floored(Vector2i(14, 7))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(0, 3), 3)
+	for x in range(1, 13):
+		grid.apply(BuildEdit.place_wall(Vector2i(x, 3), BuildGrid.Side.SOUTH))
+	var nw := PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(60000, 80000))
+	var n_slow := nw.passenger(nw.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	n_slow.stage = Passenger.Stage.TO_GATE
+	n_slow.at = east_path[5]
+	n_slow.set_path(east_path)
+	n_slow.path_index = 5
+	var n_fast := nw.passenger(nw.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	n_fast.stage = Passenger.Stage.TO_GATE
+	n_fast.late = true
+	n_fast.at = east_path[4]
+	n_fast.set_path(east_path)
+	n_fast.path_index = 4
+
+	var inner_off := CorridorLane.target_offset(nw.sim, n_fast)
+	print("narrow inner passing offset (clear): %s" % [inner_off])
+	assert_float(inner_off.z).is_less(-0.01)
+	assert_float(inner_off.z).is_greater_equal(CorridorLane.PASS_INNER_OFFSET_M - 0.005)
+
+	var oncoming := nw.passenger(nw.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	oncoming.stage = Passenger.Stage.TO_AIRSIDE_EXIT
+	oncoming.at = west_path[5]
+	oncoming.set_path(west_path)
+	oncoming.path_index = 5
+	var held_off := CorridorLane.target_offset(nw.sim, n_fast)
+	print("narrow passing offset (oncoming present): %s" % [held_off])
+	assert_vector(held_off).is_equal(Vector3.ZERO)
+	nw.free_all()
+
+
+func test_left_and_right_ninety_degree_turns_stay_within_walk_step() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(14, 14))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(0, 6), 3)
+	var w := PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(60000, 80000))
+	var views := PassengerTestWorld.views()
+	views.clock = w.clock
+	views.sim = w.sim
+	add_child(views)
+
+	# 1. Solo left 90-degree turn (east along y=7 -> north along x=7).
+	var left_turn: Array[Vector2i] = [
+		Vector2i(2, 7),
+		Vector2i(3, 7),
+		Vector2i(4, 7),
+		Vector2i(5, 7),
+		Vector2i(6, 7),
+		Vector2i(7, 7),
+		Vector2i(7, 6),
+		Vector2i(7, 5),
+		Vector2i(7, 4),
+		Vector2i(7, 3),
+		Vector2i(7, 2),
+	]
+	var lt := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	lt.stage = Passenger.Stage.TO_GATE
+	lt.at = left_turn[0]
+	lt.set_path(left_turn)
+	views.snap()
+	var prev_lt := views.tick_position(lt.id, true)
+	var max_step_lt := 0.0
+	var min_corner_lt := INF
+	while lt.is_moving():
+		lt.walk(PassengerSim.WALK_MM)
+		views.sync()
+		var now := views.tick_position(lt.id, true)
+		max_step_lt = maxf(max_step_lt, now.distance_to(prev_lt))
+		prev_lt = now
+		if lt.grid_position().distance_to(Vector2(7.5, 7.5)) < 1.0:
+			min_corner_lt = minf(min_corner_lt, views.corridor_offset(lt.id).length())
+	print("solo left turn: min_corner=%.4f m max_step=%.4f m" % [min_corner_lt, max_step_lt])
+	assert_float(min_corner_lt).is_greater(0.02)
+	assert_float(max_step_lt).is_less_equal(PassengerSim.WALK_MM / 1000.0 + 0.002)
+
+	# 2. Passing runner around left and right 90-degree turns stays bounded by RUN_MM.
+	lt.stage = Passenger.Stage.MADE
+	var slow := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	slow.stage = Passenger.Stage.TO_GATE
+	slow.at = left_turn[4]
+	slow.set_path(left_turn)
+	slow.path_index = 4
+	var fast := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	fast.stage = Passenger.Stage.TO_GATE
+	fast.late = true
+	fast.at = left_turn[2]
+	fast.set_path(left_turn)
+	fast.path_index = 2
+	w.sim.mark_changed()
+	views.snap()
+	var prev_fast := views.tick_position(fast.id, true)
+	var max_step_fast := 0.0
+	while fast.is_moving():
+		if slow.is_moving():
+			slow.walk(PassengerSim.WALK_MM)
+		fast.walk(PassengerSim.RUN_MM)
+		w.sim.mark_changed()
+		views.sync()
+		var now := views.tick_position(fast.id, true)
+		max_step_fast = maxf(max_step_fast, now.distance_to(prev_fast))
+		prev_fast = now
+	print("passing left turn: max_step=%.4f m" % [max_step_fast])
+	assert_float(max_step_fast).is_less_equal(PassengerSim.RUN_MM / 1000.0 + 0.005)
+	views.free()
+	w.free_all()
+
+
+func test_passing_obstacle_taper_and_oncoming_transition_have_no_lateral_jump() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(18, 7))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(0, 3), 3)
+	PassengerTestWorld.place(grid, &"tray_table", Vector2i(9, 4), 0)
+	var w := PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(60000, 80000))
+	var views := PassengerTestWorld.views()
+	views.clock = w.clock
+	views.sim = w.sim
+	add_child(views)
+
+	var east_path: Array[Vector2i] = []
+	var west_path: Array[Vector2i] = []
+	for x in range(1, 17):
+		east_path.append(Vector2i(x, 3))
+		west_path.append(Vector2i(17 - x, 3))
+
+	var slow := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	slow.stage = Passenger.Stage.TO_GATE
+	slow.at = east_path[2]
+	slow.set_path(east_path)
+	slow.path_index = 2
+
+	var fast := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	fast.stage = Passenger.Stage.TO_GATE
+	fast.late = true
+	fast.at = east_path[1]
+	fast.set_path(east_path)
+	fast.path_index = 1
+
+	var oncoming := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	oncoming.stage = Passenger.Stage.TO_AIRSIDE_EXIT
+	oncoming.at = west_path[0]
+	oncoming.set_path(west_path)
+	w.sim.mark_changed()
+	views.snap()
+
+	var prev := views.tick_position(fast.id, true)
+	var max_step := 0.0
+	while fast.is_moving():
+		if slow.is_moving():
+			slow.walk(PassengerSim.WALK_MM)
+		if oncoming.is_moving():
+			oncoming.walk(PassengerSim.WALK_MM)
+		fast.walk(PassengerSim.RUN_MM)
+		w.sim.mark_changed()
+		views.sync()
+		var now := views.tick_position(fast.id, true)
+		max_step = maxf(max_step, now.distance_to(prev))
+		prev = now
+	print("passing obstacle+oncoming transition: max_step=%.4f m" % [max_step])
+	assert_float(max_step).is_less_equal(PassengerSim.RUN_MM / 1000.0 + 0.005)
+	views.free()
+	w.free_all()
+
+
+func test_120_active_walkers_corridor_lane_under_5ms_per_tick() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(28, 12))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(0, 5), 3)
+	var w := PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(60000, 80000))
+	var path: Array[Vector2i] = []
+	for x in range(2, 26):
+		path.append(Vector2i(x, 5))
+	var walkers: Array[Passenger] = []
+	for i in 120:
+		var p := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+		p.stage = Passenger.Stage.TO_GATE if i % 2 == 0 else Passenger.Stage.TO_AIRSIDE_EXIT
+		@warning_ignore("integer_division")
+		var row := 2 + (i % 8)
+		var rpath: Array[Vector2i] = []
+		for x in range(2, 26):
+			rpath.append(Vector2i(x, row))
+		if i % 2 == 1:
+			rpath.reverse()
+		var idx := 2 + (i % 18)
+		p.at = rpath[idx]
+		p.set_path(rpath)
+		p.path_index = idx
+		p.late = (i % 4 == 0)
+		walkers.append(p)
+	w.sim.mark_changed()
+	# Warm grid obs cache once (persistent between edits), then measure a fresh sim tick.
+	for p: Passenger in walkers:
+		CorridorLane.target_offset(w.sim, p)
+	w.sim.tick += 1
+	var t0 := Time.get_ticks_usec()
+	for p: Passenger in walkers:
+		CorridorLane.target_offset(w.sim, p)
+	var elapsed_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	print("120 walkers CorridorLane tick: %.2f ms" % [elapsed_ms])
+	assert_float(elapsed_ms).is_less(5.0)
+	w.free_all()
