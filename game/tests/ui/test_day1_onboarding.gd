@@ -166,7 +166,10 @@ func test_staff_panel_role_tooltips_and_shop_role_hidden_until_tier2() -> void:
 	await await_idle_frame()
 	for role in StaffPanel.ROLES:
 		assert_str(_panel.hire_button(role).tooltip_text).is_not_empty()
-		assert_str(_panel.role_tooltip(role)).is_equal(_panel.hire_button(role).tooltip_text)
+		assert_str(_panel.hire_button(role).tooltip_text).is_equal(_panel.hire_tooltip(role))
+		assert_str(_panel.role_tooltip(role)).is_not_empty()
+		assert_str(_panel.role_tab_button(role).tooltip_text).contains(_panel.role_tooltip(role))
+		assert_str(_panel.role_column(role).tooltip_text).contains(_panel.role_tooltip(role))
 	# At Tier 1 with unlocks required and no cafe/shop built, SHOP and RAMP are hidden.
 	assert_int(_unlocks.tier()).is_equal(BuildUnlocks.START_TIER)
 	assert_bool(_panel.is_role_visible(SHOP)).is_false()
