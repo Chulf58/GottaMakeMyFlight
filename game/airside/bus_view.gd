@@ -59,6 +59,7 @@ func _ensure_node(gate: String) -> Node3D:
 		return _nodes[gate]
 	var node := BUS_SCENE.instantiate() as Node3D
 	node.name = "ShuttleBus_%s" % gate
+	PlaneView._apply_tinted_glass(node)
 	add_child(node)
 	_nodes[gate] = node
 	return node

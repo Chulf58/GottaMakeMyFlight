@@ -492,6 +492,7 @@ func _build_static_maintenance_bay() -> void:
 	_tug_node.name = "MaintenanceTug"
 	_tug_node.position = tspec["pos"]
 	_tug_node.rotation.y = deg_to_rad(float(tspec["yaw_deg"]))
+	PlaneView._apply_tinted_glass(_tug_node)
 	add_child(_tug_node)
 
 
@@ -567,6 +568,7 @@ func _build_vehicles() -> void:
 		)
 		var mesh_node := scene.instantiate() as Node3D
 		mesh_node.position = Vector3(0.0, 0.0, float(spec["pivot_z"]))
+		PlaneView._apply_tinted_glass(mesh_node)
 		pivot.add_child(mesh_node)
 		_vehicles_root.add_child(pivot)
 		_vehicles.append({"node": pivot, "track": build_patrol_track(spec), "spec": spec})

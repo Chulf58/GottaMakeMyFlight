@@ -325,6 +325,7 @@ func _take(v: LandsideVehicle) -> Node3D:
 			node.add_child(body)
 		else:
 			node = scene.instantiate()
+		PlaneView._apply_tinted_glass(node)
 		node.set_meta(&"scene", scene)
 		node.set_meta(&"box", _local_box(node))
 		node.set_meta(&"axles", axles_of(node))
