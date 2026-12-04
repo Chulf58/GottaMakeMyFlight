@@ -1112,3 +1112,34 @@ func _max_bone_diff(a: Dictionary, b: Dictionary) -> float:
 
 func _w_staff_check(world: PassengerTestWorld) -> StaffSim:
 	return world.staff
+
+
+func test_ramp_pushback_guide_keeps_tug_side_arm_tucked() -> void:
+	var ramp := auto_free(StaffCharacters.CHARACTERS[StaffMember.Role.RAMP].instantiate()) as Node3D
+	add_child(ramp)
+	var sk := _skeleton_of(ramp)
+	var player := ramp.get_node("AnimationPlayer") as AnimationPlayer
+	player.play("walk")
+	player.seek(0.0, true)
+	player.speed_scale = 0.0
+
+	StaffStationPose.pose(ramp, StaffStationPose.Mode.NONE, 0.0, 10.0, Vector2.ZERO, 1)
+	await _skeleton_tick(sk)
+	var hand_l_rest := sk.get_bone_global_pose(sk.find_bone("Hand.L")).origin
+
+	(
+		StaffStationPose
+		. pose(
+			ramp,
+			StaffStationPose.Mode.RAMP_PUSHBACK,
+			1.0,
+			10.0,
+			Vector2.ZERO,
+			1,
+			StaffStationPose.SubMode.RAMP_GUIDE,
+		)
+	)
+	await _skeleton_tick(sk)
+	var hand_l_guide := sk.get_bone_global_pose(sk.find_bone("Hand.L")).origin
+	# Tug sits on +X (character left); Arm.L must stay tucked rather than reaching past rest + 0.08 m.
+	assert_float(hand_l_guide.x - hand_l_rest.x).is_less(0.08)

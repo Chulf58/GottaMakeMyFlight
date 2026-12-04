@@ -1223,7 +1223,7 @@ func _compute_pose(node: Node3D, p: Passenger) -> Array:
 	var mm := PassengerSim.RUN_MM if p.late else PassengerSim.WALK_MM
 	var activity := ActivityPoses.kind(sim, p)
 	var showering := activity == ActivityPoses.Kind.SHOWER
-	var drawn_step := _at_security(p) or _stepping_in_stall(p) or showering
+	var drawn_step := _at_security(p) or StallCarry.in_doorway(p) or showering
 	if drawn_step or _up_with_roller(p, activity):
 		mm = roundi((_cur[p.id] - _prev[p.id]).length() * 1000.0)
 		moving = mm > 0
@@ -1234,6 +1234,12 @@ func _compute_pose(node: Node3D, p: Passenger) -> Array:
 	var seat_pose := StageKinds.pose(p.stage)
 	if activity != ActivityPoses.Kind.NONE:
 		seat_pose = ActivityPoses.pose(sim, p)
+	var at_cafe_stop := p.stage == Passenger.Stage.CAFE_TO_SEAT and not p.is_moving()
+	if not moving and seat_pose == StageKinds.Pose.UPRIGHT and not _snapping and not at_cafe_stop:
+		var drawn_mm := roundi((_cur[p.id] - _prev[p.id]).length() * 1000.0)
+		if drawn_mm >= 15 and activity == ActivityPoses.Kind.NONE:
+			mm = drawn_mm
+			moving = true
 	match seat_pose:
 		StageKinds.Pose.SITTING_DOWN:
 			held = SitHold.held_ticks(_props, sim, p)
@@ -1544,7 +1550,8 @@ func _chase_seat(p: Passenger) -> void:
 
 
 func _chase_lane(p: Passenger) -> void:
-	var now := CorridorLane.target_offset(sim, p)
+	var at_stall := StallCarry.at_or_entering(sim, p)
+	var now := Vector3.ZERO if at_stall else CorridorLane.target_offset(sim, p)
 	if now == Vector3.ZERO:
 		_lanes.erase(p.id)
 	else:
@@ -1553,12 +1560,6 @@ func _chase_lane(p: Passenger) -> void:
 
 func _at_security(p: Passenger) -> bool:
 	return p.stage == Passenger.Stage.SECURITY or p.stage == Passenger.Stage.SECURITY_QUEUE
-
-
-## Stepping between a toilet stall's approach cell and its turn spot, off the
-## grid path.
-func _stepping_in_stall(p: Passenger) -> bool:
-	return p.stage == Passenger.Stage.TOILET_ENTER or p.stage == Passenger.Stage.TOILET_EXIT
 
 
 ## Up from its seat with a roller, past its stand-up clip: a sofa or nap pod
