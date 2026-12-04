@@ -207,8 +207,10 @@ func test_side_land_is_paved_at_the_ground_height() -> void:
 	assert_float(PlaneView.ground_height_at(Vector3(0.0, 0.0, -150.0))).is_equal(height)
 	assert_float(PlaneView.ground_height_at(half_out)).is_equal_approx(height / 2.0, 1e-6)
 	assert_float(PlaneView.ground_height_at(off)).is_equal(0.0)
-	assert_float(TaxiPavingSite.lift_at(west_side)).is_less(height)
-	assert_float(TaxiPavingSite.lift_at(west_side)).is_greater(0.0)
+	assert_float(TaxiPavingSite.lift_at(west_side)).is_greater(height)
+	assert_float(TaxiPavingSite.lift_at(west_side)).is_equal_approx(
+		height + TaxiPavingSite.SITE_LIFT_M, 0.0001
+	)
 
 
 ## A saved east stand whose sill lies on the grid's east edge (x 128, an exit on

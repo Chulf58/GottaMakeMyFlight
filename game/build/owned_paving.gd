@@ -23,6 +23,8 @@ extends Node
 const PREFIX := "Lot_"
 ## A kerb name's last part, by side, in LandPlots.EDGE_STEPS order.
 const SIDES := ["N", "E", "S", "W"]
+## Seamless world-space concrete slab toon material for owned plot tops.
+const APRON_CONCRETE_MATERIAL := preload("res://assets/airside/materials/apron_concrete_toon.tres")
 
 ## The site asset's root, as main.tscn places it.
 @export var site: Node3D
@@ -53,6 +55,10 @@ func bind(site_root: Node, plots: LandPlots) -> void:
 		land.changed.disconnect(refresh)
 	_meshes = plot_meshes(site_root)
 	_kerbs = kerb_meshes(site_root)
+	for mi: MeshInstance3D in _meshes.values():
+		mi.material_override = APRON_CONCRETE_MATERIAL
+	for kerb: MeshInstance3D in _kerbs.values():
+		kerb.material_override = APRON_CONCRETE_MATERIAL
 	# A refused land (LandPlots.error, already pushed) has no plots: every
 	# plot's paving hides.
 	if plots.error == "" and _meshes.size() != plots.plots.x * plots.plots.y:

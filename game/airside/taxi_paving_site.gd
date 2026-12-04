@@ -1,18 +1,18 @@
 class_name TaxiPavingSite
 extends RefCounted
-## Lays TaxiPaving's mesh on the terminal site (decision site-paving-covers-
-## only-the-owned-land-plots-and-grows-as-ea). The site's own paving covers
-## only the land plots the player owns (OwnedPaving), so on the rest of the
-## site a parked or taxiing plane rolls on the taxi paving: on_site() lays it
-## SITE_DROP_M under the plane's ground height (PlaneView.ground_height_at(),
-## y 0.2 over the whole site grid, ramping to 0 over PAVING_RAMP_M outside
-## it), so the site's paving still hides it on owned land and a plane over
-## land not yet owned neither floats nor sinks. Where it stands over the
-## grass its edges get skirts down into the grass in the band's edge shade.
+## Lays TaxiPaving's mesh on the terminal site (decision
+## airfield-surface-zoning-and-curved-taxiway-fillets-expose-as). OwnedPaving
+## shows the concrete slabs (y 0.2) on owned plots, while on_site() lays
+## taxiway asphalt SITE_LIFT_M above PlaneView.ground_height_at() (y 0.2 over
+## the site grid, ramping to 0 over PAVING_RAMP_M outside it), so dark asphalt
+## taxiways stay cleanly exposed above owned concrete and a plane over unowned
+## land still rolls on asphalt without floating or sinking. Where it stands over
+## the grass its edges get outline-free skirts down into the grass.
 
-## How far under the plane's ground height the strips lie on the site: under
-## the site's own paving (y 0.2) with their centre lines (LINE_LIFT_M higher).
-const SITE_DROP_M := 0.015
+## How far above the site's concrete paving the taxiway asphalt lies on the
+## site: above OwnedPaving (y 0.2) with its centre lines (LINE_LIFT_M higher),
+## keeping dark asphalt taxiways exposed across owned concrete plots.
+const SITE_LIFT_M := 0.007
 ## The terminal site whose ground PlaneView.ground_height_at() reads (PlaneView.SITE;
 ## PlaneView's own constants cannot be read here while it loads this script).
 const SITE := preload("res://build/terminal_site.tres")
@@ -24,14 +24,14 @@ const SKIRT_FOOT_M := 0.02
 static var _skirt_material: Material = null
 
 
-## How far on_site() lifts the paving at `at` (world): SITE_DROP_M under the
-## plane's ground height (PlaneView.ground_height_at()) on the site, going down
-## with it along the ramp outside the site, and 0 off the site.
+## How far on_site() lifts the paving at `at` (world): SITE_LIFT_M above the
+## site's concrete paving (PlaneView.ground_height_at()) on the site, going down
+## smoothly along the ramp outside the site, and 0 off the site.
 static func lift_at(at: Vector3) -> float:
 	var ground := PlaneView.ground_height_at(at)
 	if ground <= 0.0:
 		return 0.0
-	return ground * (1.0 - SITE_DROP_M / SITE.ground_height)
+	return ground * (1.0 + SITE_LIFT_M / SITE.ground_height)
 
 
 ## `flat` (as mesh_of() builds it) laid on the site: each triangle cut along
@@ -61,7 +61,12 @@ static func on_site(flat: ArrayMesh) -> ArrayMesh:
 	for t in range(0, index.size(), 3):
 		var tri := PackedVector3Array([verts[index[t]], verts[index[t + 1]], verts[index[t + 2]]])
 		var tri_uvs := PackedVector2Array([uvs[index[t]], uvs[index[t + 1]], uvs[index[t + 2]]])
-		var asphalt := is_equal_approx(tri_uvs[0].x, TaxiPaving.ASPHALT_U)
+		if _is_degenerate_xz(tri[0], tri[1], tri[2]):
+			continue
+		var asphalt := (
+			is_equal_approx(tri_uvs[0].x, TaxiPaving.ASPHALT_U)
+			or is_equal_approx(tri_uvs[0].x, TaxiPaving.SHOULDER_U)
+		)
 		if not _crossed(tri, lines):
 			out_index.append_array(PackedInt32Array([index[t], index[t + 1], index[t + 2]]))
 			if asphalt:
@@ -71,6 +76,8 @@ static func on_site(flat: ArrayMesh) -> ArrayMesh:
 			var pts: PackedVector3Array = piece[0]
 			var piece_uvs: PackedVector2Array = piece[1]
 			for k in range(1, pts.size() - 1):
+				if _is_degenerate_xz(pts[0], pts[k], pts[k + 1]):
+					continue
 				var base := out_verts.size()
 				for j in [0, k, k + 1]:
 					out_verts.append(pts[j] + Vector3.UP * lift_at(pts[j]))
@@ -93,16 +100,24 @@ static func on_site(flat: ArrayMesh) -> ArrayMesh:
 		var top_b := b + Vector3.UP * lift_at(b)
 		_add_skirt(top_a, top_b, edge[3], skirt_verts, skirt_normals, skirt_uvs, skirt_index)
 	var out := ArrayMesh.new()
-	_add_surface(out, out_verts, out_normals, out_uvs, out_index, TaxiPaving.MATERIAL)
+	var top_mat := flat.surface_get_material(0)
+	_add_surface(
+		out,
+		out_verts,
+		out_normals,
+		out_uvs,
+		out_index,
+		top_mat if top_mat != null else TaxiPaving.MATERIAL
+	)
 	if not skirt_index.is_empty():
 		_add_surface(out, skirt_verts, skirt_normals, skirt_uvs, skirt_index, skirt_material())
 	return out
 
 
 ## Cuts an overlay `flat` mesh (TaxiMarkings) along `_ramp_lines()` and lifts
-## every vertex onto `PlaneView.ground_height_at()` so painted markings ride
-## cleanly above both owned concrete slabs (y 0.2) and unowned asphalt ramps
-## without creating skirts or Z-fighting.
+## every vertex onto `lift_at()` so painted markings ride cleanly above both
+## exposed taxiway asphalt (y 0.205) and owned concrete slabs (y 0.200) without
+## creating skirts or Z-fighting.
 static func lift_overlay(flat: ArrayMesh) -> ArrayMesh:
 	if flat.get_surface_count() == 0:
 		return flat
@@ -114,13 +129,15 @@ static func lift_overlay(flat: ArrayMesh) -> ArrayMesh:
 	var lines := _ramp_lines()
 	var out_verts := PackedVector3Array()
 	for v in verts:
-		out_verts.append(v + Vector3.UP * PlaneView.ground_height_at(v))
+		out_verts.append(v + Vector3.UP * lift_at(v))
 	var out_normals := normals.duplicate()
 	var out_uvs := uvs.duplicate()
 	var out_index := PackedInt32Array()
 	for t in range(0, index.size(), 3):
 		var tri := PackedVector3Array([verts[index[t]], verts[index[t + 1]], verts[index[t + 2]]])
 		var tri_uvs := PackedVector2Array([uvs[index[t]], uvs[index[t + 1]], uvs[index[t + 2]]])
+		if _is_degenerate_xz(tri[0], tri[1], tri[2]):
+			continue
 		if not _crossed(tri, lines):
 			out_index.append_array(PackedInt32Array([index[t], index[t + 1], index[t + 2]]))
 			continue
@@ -128,15 +145,23 @@ static func lift_overlay(flat: ArrayMesh) -> ArrayMesh:
 			var pts: PackedVector3Array = piece[0]
 			var piece_uvs: PackedVector2Array = piece[1]
 			for k in range(1, pts.size() - 1):
+				if _is_degenerate_xz(pts[0], pts[k], pts[k + 1]):
+					continue
 				var base := out_verts.size()
 				for j in [0, k, k + 1]:
-					out_verts.append(pts[j] + Vector3.UP * PlaneView.ground_height_at(pts[j]))
+					out_verts.append(pts[j] + Vector3.UP * lift_at(pts[j]))
 					out_normals.append(Vector3.UP)
 					out_uvs.append(piece_uvs[j])
 				out_index.append_array(PackedInt32Array([base, base + 1, base + 2]))
 	var out := ArrayMesh.new()
 	_add_surface(out, out_verts, out_normals, out_uvs, out_index, flat.surface_get_material(0))
 	return out
+
+
+static func _is_degenerate_xz(a: Vector3, b: Vector3, c: Vector3) -> bool:
+	var e1 := b - a
+	var e2 := c - a
+	return absf(e1.z * e2.x - e1.x * e2.z) < 1e-6
 
 
 ## The skirts' material: the paving's toon material without its outline pass.

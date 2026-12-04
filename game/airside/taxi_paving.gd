@@ -10,8 +10,8 @@ extends MeshInstance3D
 ## The taxi lane is one strip from the westmost to the eastmost route point on
 ## it; every other route leg (runway to lane, lane to stand) is a strip of its
 ## own that stops at the lane's edge, so no two strips overlap and none fights
-## another for depth. A leg's runway end lies under the runway, whose asphalt
-## is HEIGHT_M above this, and a stand's end under the site's paving.
+## another for depth. A leg's runway end lies at y 0.0 under the runway (y 0.1),
+## while a stand's end rises via TaxiPavingSite.on_site() over the site's paving.
 ##
 ## The look is the runway's: the same toon material and the same atlas column,
 ## which runs dark at the edges and light down the middle across one 30 m band
@@ -68,9 +68,8 @@ extends MeshInstance3D
 ## Pads lie PAD_DROP_M under the strips in one flat shade, the asphalt band's
 ## edge, so a strip's band runs over a pad as a lead-in, and two neighbours'
 ## pads overlap in the same colour without a visible seam. A link's band runs on
-## over its pad to the pad's south edge, the wall line (run_on_to_walls()), so
-## it ends under the site's paving: a band ending on the pad's flat edge shade
-## steps from light to dark wherever the stand point lies north of the site
+## over its pad to the pad's south edge, the wall line (run_on_to_walls()),
+## instead of cutting off at the stand point on the pad's flat edge shade
 ## (user ruling "Run the band on", board 72617e4b). Its centre line still stops
 ## at the stand point.
 ##
@@ -81,20 +80,17 @@ extends MeshInstance3D
 ## lie 2 m inside the runway's 64 m wide asphalt, which would hide a bar there,
 ## so their bars sit just south of it (hold_bars()).
 ##
-## On the terminal site the paving lies just under the plane's ground height
-## (TaxiPavingSite.on_site()): SITE_DROP_M under PlaneView.ground_height_at(), which is the
-## site's paving height (y 0.2) over the whole site grid and ramps down to 0
-## over PAVING_RAMP_M outside it. The site's own paving covers only the land
-## plots the player owns (decision site-paving-covers-only-the-owned-land-plots-
-## and-grows-as-ea, OwnedPaving), so over owned land it hides this paving as
-## before, and over land not yet owned a parked or taxiing plane rolls on this
-## asphalt, never on the grass, and neither floats nor sinks. Where it stands
-## over the grass its edges get skirts down into the grass in the band's edge
-## shade, so it reads as a kerbed slab, not a floating one.
+## On the terminal site the paving lies SITE_LIFT_M above the site's concrete
+## height (TaxiPavingSite.on_site()): above PlaneView.ground_height_at(), which
+## is the site's concrete height (y 0.2) over the whole site grid and ramps down
+## to 0 over PAVING_RAMP_M outside it (decision e4282328). Over owned land the
+## dark asphalt strips and stand pads read cleanly above the concrete apron, and
+## over land not yet owned a parked or taxiing plane rolls on asphalt with
+## outline-free skirts down into the grass.
 
 const WIDTH_M := 30.0
-## Height of the paving's top. The runway's asphalt lies at y 0.1 and the
-## site's paving at y 0.2, so both cover the strips' ends; the grass is y -0.1.
+## Height of the off-site paving's top. The runway's asphalt lies at y 0.1
+## (covering off-site stub ends); on site, strips rise SITE_LIFT_M above y 0.2.
 const HEIGHT_M := 0.0
 const MATERIAL := preload("res://assets/airside/materials/taxi_paving_toon.tres")
 ## The runway's asphalt in the atlas: one column, the v range across one band.
@@ -105,12 +101,20 @@ const ASPHALT_V_TO := 0.0614
 ## markings sit 0.007 m over its asphalt), and the atlas point of the runway's
 ## line marking colour (the pale yellow of its edge lines and chevrons).
 const LINE_WIDTH_M := 0.5
-const LINE_LIFT_M := 0.01
+const LINE_LIFT_M := 0.011
 const MARKING_UV := Vector2(0.6083, 0.0067)
+## Paved asphalt shoulders flanking taxiways and curved corner/runway-throat fillets.
+const SHOULDER_WIDTH_M := 2.5
+const SHOULDER_DROP_M := 0.002
+const SHOULDER_U := 0.5147
+const SHOULDER_UV := Vector2(SHOULDER_U, ASPHALT_V_FROM)
+const FILLET_RADIUS_M := 10.0
+const RUNWAY_THROAT_RADIUS_M := 8.0
+const FILLET_SEGMENTS := 8
 ## How far apart two values may be and still count as the same, in metres.
 const SAME_M := 0.01
-## How far the stand pads lie under the strips, still over the grass (y -0.1).
-const PAD_DROP_M := 0.02
+## How far the stand pads lie under the strips, still cleanly above owned concrete.
+const PAD_DROP_M := 0.004
 ## A hold bar's two lines: each line's depth along the leg and the gap between,
 ## inset inside the double-yellow shoulder lines and clear of perpendicular lane shoulders.
 const HOLD_LINE_M := 0.5
@@ -128,12 +132,17 @@ var pads: Array[Rect2] = []
 ## The hold bar lines last built (hold_bars()).
 var bars: Array[Rect2] = []
 var _markings := MeshInstance3D.new()
+var _shoulders := MeshInstance3D.new()
 
 
 func _init() -> void:
 	name = "TaxiPaving"
 	top_level = true
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shoulders.name = "Shoulders"
+	_shoulders.top_level = true
+	_shoulders.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_shoulders)
 	_markings.name = "Markings"
 	_markings.top_level = true
 	_markings.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -159,6 +168,9 @@ func show_routes(
 	var marks := lines.duplicate()
 	marks.append_array(bars)
 	mesh = TaxiPavingSite.on_site(mesh_of(shown, marks, pads))
+	_shoulders.mesh = TaxiPavingSite.on_site(
+		TaxiMarkings.shoulders_mesh_of(shown, pads, runway_south_z)
+	)
 	_markings.mesh = TaxiPavingSite.lift_overlay(
 		TaxiMarkings.mesh_of(shown, pads, holds, stand_pts, runway_south_z)
 	)
