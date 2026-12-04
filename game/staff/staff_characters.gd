@@ -71,8 +71,9 @@ const UNIFORM_TINTS := {
 	StaffMember.Role.GATE: [GATE_SUIT_HUE, GATE_SUIT_SAT, GATE_SUIT_VALUE_MIN, true],
 	StaffMember.Role.RAMP: [RAMP_VEST_HUE, RAMP_VEST_SAT, RAMP_VEST_VALUE_MIN, false],
 }
+const CROSSFADE_SECONDS := PassengerViews.CROSSFADE_SECONDS
 const SHUTTLE_OFFSET := BaggageShuttle.SHUTTLE_OFFSET
-const PUSHBACK_TUG_OFFSET := Vector3(-2.15, 0.0, 2.6)
+const PUSHBACK_TUG_OFFSET := Vector3(-2.60, 0.0, 2.6)
 const MARSHAL_SIDE_M := 1.8
 const MARSHAL_WALL_GAP_M := 1.2
 const BELT_LIFT_M := BaggageViews.BELT_TOP
@@ -80,8 +81,11 @@ const PICK_RADIUS_PX := 40.0
 const BODY_RADIUS_M := 0.35
 const BODY_HEIGHT_M := 1.7
 const BODY_PICK_RANGE_M := 1000.0
-const SCANNER_SIDESTEP_OPEN_M := 0.60
-const SCANNER_SIDESTEP_TIGHT_M := 0.42
+const SCANNER_IDLE_OPEN_M := 0.48
+const SCANNER_IDLE_TIGHT_M := 0.0
+const SCANNER_SIDESTEP_OPEN_M := 0.80
+const SCANNER_SIDESTEP_TIGHT_M := 0.15
+const SCANNER_EXIT_BACK_M := 0.18
 const SCANNER_SIDESTEP_OUT_MPS := 1.4
 const SCANNER_SIDESTEP_IN_MPS := 1.0
 const SCANNER_TURN_DEG_PER_TICK := 24.0
@@ -395,27 +399,39 @@ func _step_basic_scanner_post(m: StaffMember, snap: bool, fresh: bool) -> Dictio
 		):
 			scan_exit_pax = q
 
-	var target_off := Vector3.ZERO
+	var exit_dir := (base_pos - grid.cell_to_world(beside)).normalized()
+	var back_off := exit_dir * SCANNER_EXIT_BACK_M
+	var target_off := back_off
 	var target_yaw := idle_yaw
 	var chosen_sign := 0
 	var watch_pax: Passenger = null
+	var prev_sign := int(prev_st.get("side_sign", 0))
 	if check_pax != null:
 		watch_pax = check_pax
 	else:
 		var passing := _passing_scanner_passenger(grid, spot, beside, scan_exit_pax, base_pos)
+		var exit_step := Vector2i.ZERO
 		if passing != null:
 			watch_pax = passing
-			var prev_sign := int(prev_st.get("side_sign", 0))
-			var exit_step := _scanner_passing_step(passing, spot)
-			var side_info := _choose_scanner_sidestep(grid, m, spot, facing, prev_sign, exit_step)
-			var side_step: Vector2i = side_info["step"]
-			target_off = Vector3(side_step.x, 0.0, side_step.y) * float(side_info["dist"])
-			chosen_sign = int(side_info["sign"])
+			exit_step = _scanner_passing_step(passing, spot)
+		var side_info := _choose_scanner_sidestep(grid, m, spot, facing, prev_sign, exit_step)
+		var side_step: Vector2i = side_info["step"]
+		var side_dist := (
+			float(side_info["dist"])
+			if passing != null
+			else (SCANNER_IDLE_OPEN_M if int(side_info["tier"]) >= 2 else SCANNER_IDLE_TIGHT_M)
+		)
+		target_off = back_off + Vector3(side_step.x, 0.0, side_step.y) * side_dist
+		chosen_sign = int(side_info["sign"])
+		if watch_pax == null:
+			var aim := grid.cell_to_world(beside) - (base_pos + target_off)
+			if aim.x * aim.x + aim.z * aim.z > 0.0001:
+				target_yaw = atan2(aim.x, aim.z)
 
-	var prev_off := Vector3.ZERO if settled else (prev_st.get("offset", Vector3.ZERO) as Vector3)
+	var prev_off := back_off if settled else (prev_st.get("offset", back_off) as Vector3)
 	var step_mps := (
 		SCANNER_SIDESTEP_OUT_MPS
-		if target_off.length_squared() > prev_off.length_squared()
+		if check_pax != null or target_off.length_squared() > prev_off.length_squared()
 		else SCANNER_SIDESTEP_IN_MPS
 	)
 	var cur_off := (
@@ -451,6 +467,7 @@ func _step_basic_scanner_post(m: StaffMember, snap: bool, fresh: bool) -> Dictio
 		"pos": cur_pos,
 		"yaw": cur_yaw,
 		"offset": cur_off,
+		"sidestepped": watch_pax != null and check_pax == null,
 		"moving": step_len > 0.002,
 		"step_len": step_len,
 	}
@@ -611,6 +628,12 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 	var ramp_snap := (snap and snap_ramp) or back_in_time
 	_last_sync_tick = tick_now
 	if snap or back_in_time:
+		for nid in _nodes:
+			var n: Node3D = _nodes[nid]
+			n.set_meta(&"clip", "")
+			var fade := n.get_meta(&"crossfade", null) as ClipCrossfade
+			if fade != null:
+				fade.stop()
 		_break_views.clear()
 		_chat_state.clear()
 		_cheer_until.clear()
@@ -787,9 +810,7 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 			StaffHandProps.hide_all(node)
 			StaffChatBubbles.hide(node)
 		var scanner_moving := bool(scanner_pose.get("moving", false))
-		var scanner_sidestepped := (
-			(scanner_pose.get("offset", Vector3.ZERO) as Vector3).length_squared() > 0.0001
-		)
+		var scanner_sidestepped := bool(scanner_pose.get("sidestepped", false))
 		var inside := StaffArchTuck.in_arch_passage(staff.sim.grid, m)
 		StaffArchTuck.update(_tucks.get_or_add(id, {}), inside, tick_now)
 		var look_yaw := float(_cur_yaw.get(id, node.rotation.y))
@@ -937,6 +958,12 @@ func draw() -> void:
 		)
 		var tuck_w := StaffArchTuck.weight(_tucks.get(id, {}), now)
 		StaffArchTuck.pose(node, tuck_w)
+		var fade := node.get_meta(&"crossfade", null) as ClipCrossfade
+		if fade != null:
+			if fade.get_index() != 0:
+				fade.get_parent().move_child(fade, 0)
+			fade.ease_to(now, CROSSFADE_SECONDS)
+			fade.drawn = true
 		var walking := m != null and (m.is_moving() or String(node.get_meta(&"clip", "")) == "walk")
 		var is_cleaner := m != null and m.role == StaffMember.Role.CLEANER
 		var cleaner_working := is_cleaner and m.state == StaffMember.State.ON_DUTY
@@ -980,7 +1007,7 @@ func draw() -> void:
 		)
 		var player := node.get_node("AnimationPlayer") as AnimationPlayer
 		if String(node.get_meta(&"clip", "")) == BREAK_SIT_DOWN_CLIP and not player.is_playing():
-			_play_clip(node, BREAK_SIT_IDLE_CLIP, 1.0)
+			_play_clip(node, BREAK_SIT_IDLE_CLIP, 1.0, now)
 		var base: float = node.get_meta(&"base_speed", 1.0)
 		player.speed_scale = 0.0 if paused else base * clock.speed
 		_layout_chat_bubble(node, id, m, cam, unit)
@@ -1103,6 +1130,16 @@ func _take(role: StaffMember.Role) -> Node3D:
 			_apply_role_uniform(node, role)
 		node.set_meta(&"role", role)
 		NeedIcons.find_head(node)
+		var fade := ClipCrossfade.new()
+		fade.name = "ClipCrossfade"
+		var skeletons := node.find_children("*", "Skeleton3D", true, false)
+		if not skeletons.is_empty():
+			var skeleton := skeletons[0] as Skeleton3D
+			skeleton.add_child(fade)
+			skeleton.move_child(fade, 0)
+			node.set_meta(&"crossfade", fade)
+		else:
+			fade.free()
 		add_child(node)
 	node.rotation.y = 0.0
 	return node
@@ -1208,6 +1245,10 @@ func _release(id: int) -> void:
 	var node: Node3D = _nodes[id]
 	node.visible = false
 	(node.get_node("AnimationPlayer") as AnimationPlayer).stop()
+	var fade := node.get_meta(&"crossfade", null) as ClipCrossfade
+	if fade != null:
+		fade.stop()
+		fade.drawn = false
 	node.set_meta(&"clip", "")
 	StaffStationPose.pose(node, StaffStationPose.Mode.NONE, 0.0, 0.0, Vector2.ZERO, 0)
 	StaffArchTuck.pose(node, 0.0)
@@ -1293,9 +1334,18 @@ func _pose(node: Node3D, m: StaffMember, moved: Vector3, flush_visuals: bool = t
 		_pending_clips[m.id] = {"kind": "clip", "clip": clip, "base": base}
 
 
-func _play_clip(node: Node3D, clip: String, base: float) -> void:
+func _play_clip(node: Node3D, clip: String, base: float, begin_at := NAN) -> void:
 	node.set_meta(&"base_speed", base)
-	if node.get_meta(&"clip", "") != clip:
+	var was := String(node.get_meta(&"clip", ""))
+	if was != clip:
+		var fade := node.get_meta(&"crossfade", null) as ClipCrossfade
+		if fade != null:
+			if fade.get_index() != 0:
+				fade.get_parent().move_child(fade, 0)
+			if was != "":
+				fade.begin(_tick() if is_nan(begin_at) else begin_at)
+			else:
+				fade.stop()
 		node.set_meta(&"clip", clip)
 		(node.get_node("AnimationPlayer") as AnimationPlayer).play(clip)
 

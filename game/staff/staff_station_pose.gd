@@ -1301,11 +1301,12 @@ func _pose_ramp_pushback(skeleton: Skeleton3D, p_sub_mode: SubMode, w: float) ->
 		_rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (-44.0 + 12.0 * check) * w)
 		return
 	var guide := sin(t * 2.2)
-	_rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -44.0 * w)
-	_rotate_char(skeleton, "Arm.L", Vector3.UP, -20.0 * w)
-	_rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -82.0 * w)
-	_rotate_char(skeleton, "Arm.R", Vector3.RIGHT, (-18.0 + 8.0 * guide) * w)
-	_rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (-24.0 + 8.0 * guide) * w)
+	_rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -12.0 * w)
+	_rotate_char(skeleton, "Arm.L", Vector3.BACK, -4.0 * w)
+	_rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -22.0 * w)
+	_rotate_char(skeleton, "Arm.R", Vector3.RIGHT, (-38.0 + 6.0 * guide) * w)
+	_rotate_char(skeleton, "Arm.R", Vector3.UP, 16.0 * w)
+	_rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (-68.0 + 8.0 * guide) * w)
 
 
 func _pose_cleaner(skeleton: Skeleton3D, p_sub_mode: SubMode, w: float) -> void:

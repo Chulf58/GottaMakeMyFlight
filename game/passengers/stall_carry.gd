@@ -70,6 +70,16 @@ static func in_stall(p: Passenger) -> bool:
 	return p.stage in IN_STALL
 
 
+## Whether `p` is stepping through a toilet stall's doorway.
+static func in_doorway(p: Passenger) -> bool:
+	return p.stage == Passenger.Stage.TOILET_ENTER or p.stage == Passenger.Stage.TOILET_EXIT
+
+
+## Whether `p` is in a toilet stall or within hand-carry reach of entering one.
+static func at_or_entering(sim: PassengerSim, p: Passenger) -> bool:
+	return in_stall(p) or (p.stage == Passenger.Stage.TOILET_WALK and held_by_hand(sim, p))
+
+
 ## Whether `p` holds its bags in hand, in front, for a stall: inside one,
 ## on the last STALL_NEAR_M (plus `lead`) of the walk to one, or leaving one
 ## (leaving()).

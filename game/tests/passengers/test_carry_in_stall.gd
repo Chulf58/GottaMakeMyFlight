@@ -624,3 +624,65 @@ func test_a_roller_keeps_its_grip_bar_in_the_hand_through_the_swaps() -> void:
 	assert_int(loose).is_equal(0)
 	assert_int(high).is_equal(0)
 	assert_int(turning).is_equal(0)
+
+
+func test_toilet_enter_tucks_free_arm_and_centers_doorway() -> void:
+	# Both a 0-bag visitor and a SHOULDER-bag visitor tuck through TOILET_ENTER,
+	# untuck while seated in TOILET_USE, tuck again through TOILET_EXIT, and keep
+	# corridor_offset at Vector3.ZERO across TOILET_ENTER.
+	_use_world(true)
+	var bare := _world.passenger(_world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	bare.carry_on = 0
+	ToiletTestLayout.calm(bare)
+	bare.stage = Passenger.Stage.TO_SECURITY
+	bare.at = Vector2i(20, 14)
+	bare.clear_path()
+	assert_bool(_world.sim.toilets.try_visit(bare)).is_true()
+
+	var props := _views.carry_on_props()
+	var enter_tuck_max := 0.0
+	var use_tuck_min := 1.0
+	var exit_tuck_max := 0.0
+	var saw_enter := false
+	var saw_use := false
+	var saw_exit := false
+	for _t in 400:
+		_world.step()
+		_views.draw()
+		if bare.stage == Passenger.Stage.TOILET_ENTER:
+			saw_enter = true
+			assert_vector(_views.corridor_offset(bare.id)).is_equal(Vector3.ZERO)
+			enter_tuck_max = maxf(enter_tuck_max, props.tuck_of(bare.id))
+		elif bare.stage == Passenger.Stage.TOILET_USE:
+			saw_use = true
+			use_tuck_min = minf(use_tuck_min, props.tuck_of(bare.id))
+		elif bare.stage == Passenger.Stage.TOILET_EXIT:
+			saw_exit = true
+			exit_tuck_max = maxf(exit_tuck_max, props.tuck_of(bare.id))
+		elif saw_exit and not Passenger.in_toilet(bare.stage):
+			break
+	assert_bool(saw_enter and saw_use and saw_exit).is_true()
+	assert_float(enter_tuck_max).is_equal_approx(1.0, 0.001)
+	assert_float(use_tuck_min).is_equal_approx(0.0, 0.001)
+	assert_float(exit_tuck_max).is_equal_approx(1.0, 0.001)
+
+	var shoulder := _visitor(SecurityLooks.Kind.SHOULDER, 1, true)
+	var bag_enter_tuck := 0.0
+	var bag_use_tuck := 1.0
+	var bag_saw_enter := false
+	var bag_saw_use := false
+	for _t in 400:
+		_world.step()
+		_views.draw()
+		if shoulder.stage == Passenger.Stage.TOILET_ENTER:
+			bag_saw_enter = true
+			assert_vector(_views.corridor_offset(shoulder.id)).is_equal(Vector3.ZERO)
+			bag_enter_tuck = maxf(bag_enter_tuck, props.tuck_of(shoulder.id))
+		elif shoulder.stage == Passenger.Stage.TOILET_USE:
+			bag_saw_use = true
+			bag_use_tuck = minf(bag_use_tuck, props.tuck_of(shoulder.id))
+		elif bag_saw_use and shoulder.stage == Passenger.Stage.TOILET_EXIT:
+			break
+	assert_bool(bag_saw_enter and bag_saw_use).is_true()
+	assert_float(bag_enter_tuck).is_equal_approx(1.0, 0.001)
+	assert_float(bag_use_tuck).is_equal_approx(0.0, 0.001)

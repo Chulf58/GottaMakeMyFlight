@@ -180,3 +180,46 @@ func test_a_member_fired_mid_service_stays_on_its_spot_until_it_walks_out() -> v
 	# It left inside the tick (staff_changed from _reconcile): that tick's sync
 	# already showed it, so nothing is left to snap on the next frame.
 	assert_bool(_views._dirty).is_false()
+
+
+func test_pushback_ramp_agent_clears_tug_side_body() -> void:
+	# TUG_HALF_W is 1.40 m; PUSHBACK_TUG_OFFSET must keep torso and arms clear.
+	assert_float(absf(StaffCharacters.PUSHBACK_TUG_OFFSET.x)).is_greater_equal(2.50)
+	assert_float(absf(StaffCharacters.PUSHBACK_TUG_OFFSET.x) - 1.40).is_greater_equal(1.10)
+
+
+func test_staff_clip_transitions_crossfade_smoothly_and_snap_clears() -> void:
+	var id := _w.staff.hire(CHECKIN)
+	_w.step()
+	_views.draw()
+	var node := _views.node_for(id)
+	var fade := node.get_meta(&"crossfade") as ClipCrossfade
+	assert_object(fade).is_not_null()
+	assert_int(fade.get_index()).is_equal(0)
+	assert_bool(fade.drawn).is_true()
+	assert_str(String(node.get_meta(&"clip", ""))).is_equal("walk")
+
+	var m := _w.staff.get_member(id)
+	var ticks := 0
+	while m.state != StaffMember.State.ON_DUTY and ticks < LIMIT_TICKS:
+		_w.step()
+		if String(node.get_meta(&"clip", "")) == "idle":
+			break
+		_views.draw()
+		ticks += 1
+	assert_str(String(node.get_meta(&"clip", ""))).is_equal("idle")
+	assert_bool(fade.blending()).is_true()
+	assert_float(fade.weight).is_equal_approx(0.0, 0.001)
+
+	# Halfway through CROSSFADE_SECONDS (0.18 s), weight is between 0 and 1.
+	_w.clock.advance(StaffCharacters.CROSSFADE_SECONDS * 0.5)
+	_views.draw()
+	assert_bool(fade.blending()).is_true()
+	assert_float(fade.weight).is_greater(0.1)
+	assert_float(fade.weight).is_less(0.9)
+
+	# sync(true) stops any active blend immediately without lingering pose.
+	_views.sync(true)
+	_views.draw()
+	assert_bool(fade.blending()).is_false()
+	assert_float(fade.weight).is_equal(1.0)

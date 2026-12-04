@@ -217,8 +217,8 @@ func sync() -> void:
 		var booth := SecurityLooks.in_booth_passage(sim, p)
 		# Bags go to the front (a roller into the hand first) before the booth.
 		var booth_bags := booth or BoothCarry.approaching(sim, p)
-		# A lane's arch tucks the arms too, its bags in the tray.
-		var tuck_in := booth or SecurityLooks.in_arch_passage(sim, p)
+		# A lane's arch and a toilet stall's doorway tuck the arms too.
+		var tuck_in := booth or SecurityLooks.in_arch_passage(sim, p) or StallCarry.in_doorway(p)
 		var tucked := tuck_in or BoothCarry.tuck_weight(_held.get(id, {}), _tick()) > 0.0
 		if homes.is_empty() and not tucked and not has_checked:
 			CarryArmPose.arms_off(self, node)

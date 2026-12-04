@@ -184,3 +184,35 @@ func test_the_body_ends_facing_its_heading_and_its_seat() -> void:
 			checked += 1
 	print("walking frames checked on their heading: %d" % checked)
 	assert_int(checked).is_greater(30)
+
+
+func test_upright_drawn_displacement_plays_walk_instead_of_idle_sliding() -> void:
+	var p := _world.passenger(_world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	p.carry_on = 0
+	p.stage = Passenger.Stage.TO_GATE
+	p.clear_path()
+	_views.sync(true)
+	_views.draw()
+	var node := _views.node_for(p.id)
+	var player := node.get_node("AnimationPlayer") as AnimationPlayer
+	assert_str(player.current_animation).is_equal("idle")
+
+	# Sub-threshold upright shift (< 15 mm) stays idle.
+	_views._prev[p.id] = _views._cur[p.id]
+	_views._cur[p.id] = (_views._prev[p.id] as Vector3) + Vector3(0.01, 0.0, 0.0)
+	assert_str(String(_views._compute_pose(node, p)[1])).is_equal("idle")
+
+	# End-to-end sync()/draw() with an upright offset chase (>= 15 mm) switches to walk.
+	_views._offsets[p.id] = Vector3(0.20, 0.0, 0.0)
+	_views.sync(true)
+	_views.draw()
+	assert_str(player.current_animation).is_equal("walk")
+
+	# Arrival at CAFE_TO_SEAT without a path does not override the pre-sit idle transition.
+	p.stage = Passenger.Stage.CAFE_TO_SEAT
+	p.clear_path()
+	_views._offsets.erase(p.id)
+	_views.sync(true)
+	_views._prev[p.id] = _views._cur[p.id]
+	_views._cur[p.id] = (_views._prev[p.id] as Vector3) + Vector3(0.05, 0.0, 0.0)
+	assert_str(String(_views._compute_pose(node, p)[1])).is_equal("idle")
