@@ -389,3 +389,308 @@ func test_title_backdrop_animates_planes_vehicles_and_camera_over_time() -> void
 		prev_yaw = sweep_plane.rotation.y
 	_port.remove_child(sweep)
 	sweep.free()
+
+	var diorama := TitleBackdrop.new()
+	_port.add_child(diorama)
+	_assert_rotors_and_hero_climb(diorama)
+	_port.remove_child(diorama)
+	diorama.free()
+
+	var layout := TitleBackdrop.new()
+	_port.add_child(layout)
+	_assert_no_backdrop_overlaps(layout)
+	_port.remove_child(layout)
+	layout.free()
+
+
+func _assert_rotors_and_hero_climb(backdrop: TitleBackdrop) -> void:
+	var root := backdrop.diorama_root()
+	var west_plane := root.get_node("AirportLandmarks/WestParkedPlane") as Node3D
+	var rotor_l := west_plane.find_child("TP_Plane_04A_Rotor_L", true, false) as Node3D
+	var rotor_r := west_plane.find_child("TP_Plane_04A_Rotor_R", true, false) as Node3D
+	assert_object(rotor_l).is_not_null()
+	assert_object(rotor_r).is_not_null()
+
+	var init_lx := rotor_l.global_transform.basis.x.normalized()
+	var init_rx := rotor_r.global_transform.basis.x.normalized()
+	var moved_l := false
+	var moved_r := false
+	for _i in 6:
+		backdrop.advance(0.07)
+		for rotor: Node3D in [rotor_l, rotor_r]:
+			var z_axis := rotor.global_transform.basis.z.normalized()
+			var x_axis := rotor.global_transform.basis.x.normalized()
+			assert_bool(absf(z_axis.dot(Vector3.UP)) > 0.99).is_true()
+			assert_bool(absf(x_axis.y) < 0.05).is_true()
+		if rotor_l.global_transform.basis.x.normalized().distance_to(init_lx) > 0.1:
+			moved_l = true
+		if rotor_r.global_transform.basis.x.normalized().distance_to(init_rx) > 0.1:
+			moved_r = true
+	assert_bool(moved_l).is_true()
+	assert_bool(moved_r).is_true()
+
+	var hero := root.get_node("AnimatedActors/HeroRunwayPlane") as Node3D
+	var sky_plane := root.get_node("AnimatedActors/SkyPropPlane") as Node3D
+	var sky_prop := sky_plane.find_child("TP_Plane_03A_Propeller", true, false) as Node3D
+	var hero_fans: Array[Node3D] = []
+	for fname: String in ["TP_Plane_06A_Fan_L", "TP_Plane_06A_Fan_M", "TP_Plane_06A_Fan_R"]:
+		var fan := hero.find_child(fname, true, false) as Node3D
+		assert_object(fan).is_not_null()
+		hero_fans.append(fan)
+	assert_object(sky_prop).is_not_null()
+	var prop_init_x := sky_prop.basis.x.normalized()
+	var fan_init_x: Array[Vector3] = []
+	for fan in hero_fans:
+		fan_init_x.append(fan.basis.x.normalized())
+	var prop_moved := false
+	var fans_moved := [false, false, false]
+	for _i in 6:
+		backdrop.advance(0.013)
+		assert_bool(absf(sky_prop.basis.y.normalized().dot(Vector3.BACK)) > 0.99).is_true()
+		if sky_prop.basis.x.normalized().distance_to(prop_init_x) > 0.1:
+			prop_moved = true
+		for fi in hero_fans.size():
+			var fan := hero_fans[fi]
+			assert_bool(absf(fan.basis.y.normalized().dot(Vector3.BACK)) > 0.99).is_true()
+			if fan.basis.x.normalized().distance_to(fan_init_x[fi]) > 0.1:
+				fans_moved[fi] = true
+	assert_bool(prop_moved).is_true()
+	for moved: bool in fans_moved:
+		assert_bool(moved).is_true()
+
+	var prev_pos := hero.position
+	var prev_yaw := hero.rotation.y
+	var saw_climb := false
+	for _i in 265:
+		backdrop.advance(0.1)
+		var cycle_t := fposmod(
+			backdrop.elapsed_time() + TitleBackdrop.HERO_START_OFFSET_S, TitleBackdrop.HERO_CYCLE_S
+		)
+		if cycle_t >= 11.5 and cycle_t < 18.0:
+			saw_climb = true
+			assert_float(hero.rotation.z).is_equal_approx(0.0, 0.001)
+			assert_float(hero.rotation.y).is_equal_approx(PI * 0.5, 0.001)
+			assert_float(hero.position.z).is_equal_approx(TitleBackdrop.RUNWAY_Z, 0.01)
+		assert_bool(hero.position.distance_to(prev_pos) < 10.0).is_true()
+		assert_bool(absf(angle_difference(prev_yaw, hero.rotation.y)) < 0.35).is_true()
+		prev_pos = hero.position
+		prev_yaw = hero.rotation.y
+	assert_bool(saw_climb).is_true()
+
+
+func _assert_no_backdrop_overlaps(backdrop: TitleBackdrop) -> void:
+	var root := backdrop.diorama_root()
+	var landmarks := root.get_node("AirportLandmarks") as Node3D
+	var actors := root.get_node("AnimatedActors") as Node3D
+	var landside := root.get_node("LandsideBoulevard") as Node3D
+
+	var west_plane := landmarks.get_node("WestParkedPlane") as Node3D
+	var east_plane := landmarks.get_node("EastParkedPlane") as Node3D
+	var west_tug := west_plane.get_node("WestPushbackTug") as Node3D
+	var west_cart := west_plane.get_node("WestBaggageCart") as Node3D
+	var east_fuel := east_plane.get_node("EastFuelTruck") as Node3D
+	var east_cart := east_plane.get_node("EastBaggageCart") as Node3D
+
+	var west_plane_m := _meshes(west_plane, ["WestPushbackTug", "WestBaggageCart"])
+	var east_plane_m := _meshes(east_plane, ["EastAirstairs", "EastFuelTruck", "EastBaggageCart"])
+	var west_tug_m := _meshes(west_tug)
+	var west_cart_m := _meshes(west_cart)
+	var east_fuel_m := _meshes(east_fuel)
+	var east_cart_m := _meshes(east_cart)
+
+	assert_bool(_groups_overlap(west_tug_m, west_plane_m)).is_false()
+	assert_bool(_groups_overlap(west_cart_m, west_plane_m)).is_false()
+	assert_bool(_groups_overlap(west_tug_m, west_cart_m)).is_false()
+	assert_bool(_groups_overlap(east_fuel_m, east_plane_m)).is_false()
+	assert_bool(_groups_overlap(east_cart_m, east_plane_m)).is_false()
+	assert_bool(_groups_overlap(east_cart_m, east_fuel_m)).is_false()
+	var fuel_box := _union_aabb(east_fuel_m).grow(1.5)
+	assert_bool(_box_hits_meshes(fuel_box, east_plane_m)).is_false()
+
+	var terminal := landmarks.get_node("TerminalBuilding") as Node3D
+	var tower := landmarks.get_node("ControlTower") as Node3D
+	var radar := landmarks.get_node("RadarMast") as Node3D
+	var windsock := landmarks.get_node("Windsock") as Node3D
+	var west_hangar := landmarks.get_node("WestHangar") as Node3D
+	var east_hangar := landmarks.get_node("EastHangar") as Node3D
+
+	var landmark_groups: Array[Array] = [
+		_meshes(terminal),
+		_meshes(tower),
+		_meshes(radar),
+		_meshes(windsock),
+		west_plane_m,
+		east_plane_m,
+	]
+	for i in landmark_groups.size():
+		for j in range(i + 1, landmark_groups.size()):
+			assert_bool(_groups_overlap(landmark_groups[i], landmark_groups[j])).is_false()
+
+	var west_hangar_m := _meshes(west_hangar)
+	var east_hangar_m := _meshes(east_hangar)
+	for child in landmarks.get_children():
+		if child == west_hangar or child == east_hangar:
+			continue
+		var child_m := _meshes(child as Node3D)
+		assert_bool(_groups_overlap(west_hangar_m, child_m)).is_false()
+		assert_bool(_groups_overlap(east_hangar_m, child_m)).is_false()
+
+	var rotor_l := west_plane.find_child("TP_Plane_04A_Rotor_L", true, false) as Node3D
+	var rotor_r := west_plane.find_child("TP_Plane_04A_Rotor_R", true, false) as Node3D
+	for _i in 8:
+		backdrop.advance(0.05)
+		for rotor: Node3D in [rotor_l, rotor_r]:
+			for rm: Dictionary in _meshes(rotor):
+				var grown := (rm["aabb"] as AABB).grow(1.5)
+				assert_bool(_box_hits_meshes(grown, west_hangar_m)).is_false()
+
+	var static_obstacles: Array = []
+	for child in landmarks.get_children():
+		static_obstacles.append_array(_meshes(child as Node3D))
+	var runway_m := _meshes(root.get_node("RunwayMedium") as Node3D)
+	var runway_lights_m := _meshes(root.get_node("RunwayLights") as Node3D)
+	assert_bool(_groups_overlap(static_obstacles, runway_m)).is_false()
+	assert_bool(_groups_overlap(static_obstacles, runway_lights_m)).is_false()
+	for child in landside.get_children():
+		var cname := String(child.name)
+		if cname.begins_with("Boulevard") or cname.contains("Curb") or cname.contains("Crosswalk"):
+			continue
+		static_obstacles.append_array(_meshes(child as Node3D))
+
+	var west_pickup := actors.get_node("WestApronPickup") as Node3D
+	var east_truck := actors.get_node("EastServiceTruck") as Node3D
+	var west_apron := Rect2(-74.0, -112.0, 40.0, 48.0)
+	var east_apron := Rect2(34.0, -112.0, 40.0, 48.0)
+	for _i in 65:
+		backdrop.advance(0.3)
+		var wp_m := _meshes(west_pickup)
+		var et_m := _meshes(east_truck)
+		var wp_box := _union_aabb(wp_m)
+		var et_box := _union_aabb(et_m)
+		var wp_xz := Rect2(wp_box.position.x, wp_box.position.z, wp_box.size.x, wp_box.size.z)
+		var et_xz := Rect2(et_box.position.x, et_box.position.z, et_box.size.x, et_box.size.z)
+		assert_bool(_groups_overlap(wp_m, static_obstacles)).is_false()
+		assert_bool(_groups_overlap(et_m, static_obstacles)).is_false()
+		assert_bool(west_apron.encloses(wp_xz)).is_true()
+		assert_bool(east_apron.encloses(et_xz)).is_true()
+
+	var cars: Array[Node3D] = []
+	for i in 5:
+		cars.append(actors.get_node("RoadVehicle_%d" % i) as Node3D)
+	for _i in 120:
+		backdrop.advance(0.5)
+		for i in cars.size():
+			var a_m := _meshes(cars[i])
+			for j in range(i + 1, cars.size()):
+				assert_bool(_groups_overlap(a_m, _meshes(cars[j]))).is_false()
+
+
+static func _meshes(root: Node3D, exclude_names: Array[String] = []) -> Array:
+	var out: Array = []
+	if root == null or String(root.name) in exclude_names:
+		return out
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur != root and String(cur.name) in exclude_names:
+			continue
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if mi.mesh != null:
+				(
+					out
+					. append(
+						{
+							"aabb": _world_aabb(mi.global_transform, mi.mesh.get_aabb()),
+							"local_aabb": mi.mesh.get_aabb(),
+							"xf": mi.global_transform,
+							"faces": mi.mesh.get_faces(),
+							"tri": mi.mesh.generate_triangle_mesh(),
+						}
+					)
+				)
+		for child in cur.get_children():
+			stack.append(child)
+	return out
+
+
+static func _world_aabb(xf: Transform3D, local: AABB) -> AABB:
+	var min_v := Vector3(INF, INF, INF)
+	var max_v := Vector3(-INF, -INF, -INF)
+	for ix in 2:
+		for iy in 2:
+			for iz in 2:
+				var off := Vector3(
+					local.size.x * float(ix), local.size.y * float(iy), local.size.z * float(iz)
+				)
+				var w := xf * (local.position + off)
+				min_v = min_v.min(w)
+				max_v = max_v.max(w)
+	return AABB(min_v, max_v - min_v)
+
+
+static func _groups_overlap(a_list: Array, b_list: Array) -> bool:
+	for ma: Dictionary in a_list:
+		for mb: Dictionary in b_list:
+			if not (ma["aabb"] as AABB).intersects(mb["aabb"] as AABB):
+				continue
+			if _meshes_intersect(ma, mb):
+				return true
+	return false
+
+
+static func _meshes_intersect(ma: Dictionary, mb: Dictionary) -> bool:
+	var xfa: Transform3D = ma["xf"]
+	var xfb: Transform3D = mb["xf"]
+	var a_to_b := xfb.affine_inverse() * xfa
+	var b_to_a := xfa.affine_inverse() * xfb
+	return (
+		_edges_hit_trimesh(ma["faces"], a_to_b, mb["tri"], mb["local_aabb"])
+		or _edges_hit_trimesh(mb["faces"], b_to_a, ma["tri"], ma["local_aabb"])
+	)
+
+
+static func _edges_hit_trimesh(
+	faces: PackedVector3Array, xform: Transform3D, tri: TriangleMesh, box: AABB
+) -> bool:
+	var n := faces.size()
+	var i := 0
+	while i + 2 < n:
+		var p0 := xform * faces[i]
+		var p1 := xform * faces[i + 1]
+		var p2 := xform * faces[i + 2]
+		var tri_box := AABB(p0, Vector3.ZERO).expand(p1).expand(p2)
+		if tri_box.intersects(box):
+			if (
+				not tri.intersect_segment(p0, p1).is_empty()
+				or not tri.intersect_segment(p1, p2).is_empty()
+				or not tri.intersect_segment(p2, p0).is_empty()
+			):
+				return true
+		i += 3
+	return false
+
+
+static func _union_aabb(mesh_list: Array) -> AABB:
+	var u: AABB = mesh_list[0]["aabb"]
+	for i in range(1, mesh_list.size()):
+		u = u.merge(mesh_list[i]["aabb"] as AABB)
+	return u
+
+
+static func _box_hits_meshes(world_box: AABB, mesh_list: Array) -> bool:
+	for m: Dictionary in mesh_list:
+		if not world_box.intersects(m["aabb"] as AABB):
+			continue
+		var xf: Transform3D = m["xf"]
+		var faces: PackedVector3Array = m["faces"]
+		var i := 0
+		while i + 2 < faces.size():
+			var p0 := xf * faces[i]
+			var p1 := xf * faces[i + 1]
+			var p2 := xf * faces[i + 2]
+			var tri_box := AABB(p0, Vector3.ZERO).expand(p1).expand(p2)
+			if tri_box.intersects(world_box):
+				return true
+			i += 3
+	return false
