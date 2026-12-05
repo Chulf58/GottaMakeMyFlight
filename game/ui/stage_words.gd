@@ -168,6 +168,10 @@ class Words:
 				text = tr("Walking to curb pickup", "passenger activity")
 			Passenger.Stage.WAIT_CURB_PICKUP:
 				text = tr("Waiting for pickup taxi", "passenger activity")
+			Passenger.Stage.TO_BUS_PICKUP:
+				text = tr("Walking to bus stop", "passenger activity")
+			Passenger.Stage.WAIT_BUS_PICKUP:
+				text = tr("Waiting for bus", "passenger activity")
 			Passenger.Stage.TO_CLAIM:
 				text = tr("Walking to baggage claim", "passenger activity")
 			Passenger.Stage.AT_CLAIM:

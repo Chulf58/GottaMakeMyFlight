@@ -42,7 +42,7 @@ signal stage_changed(id: int, stage: Passenger.Stage)
 signal checked_in(id: int, desk: int)
 
 ## The history of SAVE_VERSION is in PassengerSimSave.
-const SAVE_VERSION := 45
+const SAVE_VERSION := 46
 ## 1.96 m/s; the Toon walk clips cover 1.92-1.95 m/s.
 const WALK_MM := 98
 ## 3.5 m/s, a jog (user-ruled); the Toon run clips cover 4.17-5.30 m/s,
@@ -61,6 +61,7 @@ const FOLLOW_WALK_STAGES := [
 	Passenger.Stage.TO_GATE,
 	Passenger.Stage.TO_PARKED_CAR,
 	Passenger.Stage.TO_CURB_PICKUP,
+	Passenger.Stage.TO_BUS_PICKUP,
 	Passenger.Stage.TO_CLAIM,
 	Passenger.Stage.CAFE_WALK,
 	Passenger.Stage.TOILET_WALK,
@@ -860,6 +861,8 @@ func _advance(p: Passenger) -> void:
 		Passenger.Stage.DEPLANING, Passenger.Stage.TO_AIRSIDE_EXIT, Passenger.Stage.TO_ROAD_EXIT:
 			PassengerArrivals.advance(self, p)
 		Passenger.Stage.TO_PARKED_CAR, Passenger.Stage.TO_CURB_PICKUP, Passenger.Stage.WAIT_CURB_PICKUP:
+			PassengerArrivals.advance(self, p)
+		Passenger.Stage.TO_BUS_PICKUP, Passenger.Stage.WAIT_BUS_PICKUP:
 			PassengerArrivals.advance(self, p)
 		Passenger.Stage.TO_CLAIM, Passenger.Stage.AT_CLAIM:
 			PassengerArrivals.advance(self, p)

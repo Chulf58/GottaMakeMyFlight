@@ -12,7 +12,7 @@ extends GdUnitTestSuite
 ## LandsideSim on the starter road with both car parks and curb spot 0 built,
 ## stepped by hand; the views sync after each step. Built once for the file.
 
-const STEPS := 1200
+const STEPS := 2200
 ## Cars handed in on these ticks: [kind, intent].
 const ARRIVALS := {
 	1: [LandsideVehicle.Kind.TAXI, LandsideVehicle.Intent.DROP],
@@ -22,13 +22,13 @@ const ARRIVALS := {
 	32: [LandsideVehicle.Kind.TAXI, LandsideVehicle.Intent.DROP],
 	33: [LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP],
 	34: [LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP],
-	410: [LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.PARK],
+	710: [LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.PARK],
 }
 ## Shortest-walk routing sends initial parking cars (2 and 31) to the closer
 ## multi-storey (spot 1). Closing spot 1 on tick 400, after both turned in
 ## (~tick 328 and ~357), sends the later parking car (410) to the surface lot
 ## (spot 0) so both lots' access, slot paths, slots, and exits are covered.
-const CLOSE_MULTI_STOREY_TICK := 400
+const CLOSE_MULTI_STOREY_TICK := 700
 ## The way a parked car faces, by lot spot and slot row x, written out from
 ## starter_landside.tres (not from LandsidePlaces): into the stall, away from
 ## the aisle. The surface lot's aisle runs along x 31.7, the multi-storey's

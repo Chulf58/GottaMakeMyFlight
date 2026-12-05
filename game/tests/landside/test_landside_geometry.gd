@@ -12,15 +12,13 @@ const STARTER := preload("res://landside/starter_landside.tres")
 const BAY_SCENE := preload("res://assets/landside/tp_curb_bay_01a.glb")
 const LOT_SCENE := preload("res://assets/landside/tp_parking_01a.glb")
 const MULTI_SCENE := preload("res://assets/landside/tc_parking_2a.glb")
-const ROAD_EAST := 156.0
-const ROAD_WEST := -156.0
+const ROAD_EAST := 608.0
+const ROAD_WEST := -608.0
 const FORECOURT_EAST := 43.0
 const FORECOURT_WEST := -43.0
-## Where the lanes start and end: a car's origin, 4.4 m inside each tunnel
-## portal mouth at x ±136.0 (> HALF_LENGTH 2.6 m) so vehicles spawn and despawn
-## hidden inside solid tunnel portals on the extended asphalt.
-const LANE_EAST := 140.4
-const LANE_WEST := -140.4
+## Where the lanes start and end: +/-560.0 m on the extended highway.
+const LANE_EAST := 560.0
+const LANE_WEST := -560.0
 ## The near kerb line in the main scene (measured on tp_airport_shell.glb, the
 ## shell at z -80): the curb bay asset's origin stands on it, +z into the road.
 const KERB_Z := -58.7
@@ -119,6 +117,18 @@ func test_every_curb_is_a_whole_number_of_bays_with_berths_on_the_asset_markers(
 	for i in STARTER.curb.berths.size():
 		assert_float(STARTER.curb.get_out[i].z).is_less(STARTER.curb.berths[i].z)
 		assert_float(STARTER.curb.get_out[i].x).is_equal(STARTER.curb.berths[i].x)
+	assert_object(STARTER.bus_stop).is_not_null()
+	assert_str(STARTER.problem()).is_equal("")
+	assert_vector(STARTER.bus_stop.centre).is_equal_approx(
+		Vector3(-27.0, 0.1, -56.9), Vector3(0.01, 0.01, 0.01)
+	)
+	assert_vector(STARTER.bus_stop.footprint).is_equal_approx(
+		Vector2(15.0, 3.2), Vector2(0.01, 0.01)
+	)
+	assert_array(STARTER.bus_stop.berths).is_equal(PackedVector3Array([Vector3(-27.0, 0.1, -55.6)]))
+	assert_array(STARTER.bus_stop.get_out).is_equal(
+		PackedVector3Array([Vector3(-27.0, 0.2, -59.25)])
+	)
 
 
 func test_the_surface_lot_matches_the_assets_slab_barriers_and_stalls() -> void:

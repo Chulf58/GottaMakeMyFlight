@@ -36,7 +36,8 @@ const MULTI_SLOT_DX := -6.6
 const MULTI_GROUND_ZS := [-20.0, -16.0, -12.0, -8.0, -4.0, 0.0, 4.0, 8.0, 12.0]
 const MULTI_UPPER_ZS := [-28.0, -24.0, -20.0, -16.0, -12.0, -8.0, -4.0, 0.0, 4.0, 8.0, 12.0]
 const FORECOURT_HALF_X := 35.0
-const ROAD_END_EAST_X := 140.4
+const WEST_CROSSING_X := -35.5
+const ROAD_END_EAST_X := 560.0
 const ROAD_THROUGH_WEST_Z := -48.25
 const ROAD_THROUGH_EAST_Z := -43.6
 const ROAD_FORECOURT_Z := -55.0
@@ -233,6 +234,8 @@ static func _access_lane(
 static func _crossing_lane(
 	cx: float, start_x: float, cross_x: float, start_z: float
 ) -> PackedVector3Array:
+	if absf(cx) <= FORECOURT_HALF_X and cx < -15.0:
+		cross_x = WEST_CROSSING_X
 	var pts := PackedVector3Array(
 		[
 			Vector3(start_x, 0.1, start_z),
@@ -249,7 +252,7 @@ static func _crossing_lane(
 		pts.append(Vector3(cross_x, 0.2, -58.82))
 		pts.append(Vector3(cross_x, 0.2, -60.5))
 	else:
-		var edge_x := FORECOURT_HALF_X if cx > 0.0 else -FORECOURT_HALF_X
+		var edge_x := FORECOURT_HALF_X if cx > 0.0 else WEST_CROSSING_X
 		pts.append(Vector3(cross_x, 0.1, -50.5))
 		pts.append(Vector3(cross_x, 0.2, -50.8))
 		pts.append(Vector3(cross_x, 0.2, -51.6))

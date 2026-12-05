@@ -17,7 +17,7 @@ const SITE_SCENE := preload("res://assets/buildings/tp_airport_site.glb")
 const ROAD_EXT_SCENE := preload("res://assets/landside/landside_road_ext.glb")
 ## main.tscn's Airside/Terminal.
 const SITE_AT := Vector3(0.0, 0.0, -80.0)
-const AREA := Rect2(-160.0, -62.0, 320.0, 24.0)
+const AREA := Rect2(-608.0, -62.0, 1216.0, 24.0)
 ## A car's footprint about its origin: half its width and half its length.
 ## The landside models' boxes (LandsideViews' "box" meta) are 2.12 to 2.47 m
 ## wide with the mirrors and 4.99 to 5.20 m long; the body without mirrors
@@ -27,7 +27,7 @@ const HALF_LENGTH := 2.6
 ## Asphalt is under this; the sidewalk tops are at 0.2.
 const ROAD_TOP := 0.15
 ## The extended road ends here at the tunnel backstops.
-const ROAD_END_X := 155.95
+const ROAD_END_X := 607.95
 ## Lot lanes are on the road while every corner is nearer the terminal than
 ## the far sidewalk's kerb (z -41.26).
 const LOT_LANE_MAX_Z := -43.5
@@ -44,8 +44,12 @@ var _map: LandsideSurfaceMap
 func before() -> void:
 	_map = LandsideSurfaceMap.new(AREA)
 	_map.add_scene(SITE_SCENE, Transform3D(Basis(), SITE_AT))
-	_map.add_scene(ROAD_EXT_SCENE, Transform3D(Basis(), Vector3(43.0, 0.0, -46.0)))
-	_map.add_scene(ROAD_EXT_SCENE, Transform3D(Basis(Vector3.UP, PI), Vector3(-43.0, 0.0, -46.0)))
+	for k in 5:
+		var offset := float(k) * 113.0
+		_map.add_scene(ROAD_EXT_SCENE, Transform3D(Basis(), Vector3(43.0 + offset, 0.0, -46.0)))
+		_map.add_scene(
+			ROAD_EXT_SCENE, Transform3D(Basis(Vector3.UP, PI), Vector3(-43.0 - offset, 0.0, -46.0))
+		)
 
 
 func test_every_car_on_a_road_lane_has_its_corners_on_the_asphalt() -> void:
@@ -232,9 +236,10 @@ func test_leaving_bus_on_bay_path_never_overlaps_road_out_car() -> void:
 	var overlaps: Array[String] = []
 	var checked := 0
 
-	# Sweep bay 0 (starter) and bay 1 (bay_0) leaving BUS behind CAR entering road_out at 0..16000 mm.
-	for bay in [0, 1]:
-		for start_car_mm in [0, 2000, 6000, 10000, 14000]:
+	# Sweep bay 0 (starter), bay 1 (bay_0), and BUS_STOP leaving BUS vs CAR on road_out.
+	var starts: Array[int] = [0, 2000, 6000, 10000, 14000]
+	for bay in [0, 1, -1]:
+		for start_car_mm in starts:
 			sim.use_definition(STARTER)
 			sim.build_curb(0)
 			sim.build_curb(1)
@@ -245,13 +250,17 @@ func test_leaving_bus_on_bay_path_never_overlaps_road_out_car() -> void:
 			car.lane = LandsideVehicle.Lane.ROAD_OUT
 			car.pos_mm = start_car_mm
 			var bus_id := sim.add_vehicle(
-				LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int]
+				LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int], bay < 0
 			)
 			var bus := sim.get_vehicle(bus_id)
-			bus.lane = LandsideVehicle.Lane.BERTH
-			bus.stop = bay * 2
+			if bay < 0:
+				bus.lane = LandsideVehicle.Lane.BUS_STOP
+				bus.pos_mm = sim.paths.bus_stop_stand
+			else:
+				bus.lane = LandsideVehicle.Lane.BERTH
+				bus.stop = bay * 2
+				bus.pos_mm = sim.paths.bay_stand[bay]
 			bus.stage = LandsideVehicle.Stage.LEAVE
-			bus.pos_mm = sim.paths.bay_stand[bay]
 			sim._rederive()
 
 			for t in 180:
@@ -276,7 +285,113 @@ func test_leaving_bus_on_bay_path_never_overlaps_road_out_car() -> void:
 					)
 
 	assert_array(overlaps).is_empty()
-	assert_int(checked).is_greater(500)
+	assert_int(checked).is_greater(1000)
+
+
+func test_bus_stop_path_keeps_all_four_corners_on_asphalt_and_clears_berths() -> void:
+	var paths := LandsidePaths.new(STARTER)
+	assert_bool(paths.bus_stop_path.is_empty()).is_false()
+	var off: Array[String] = []
+	var checked := _check_bus_polyline("bus_stop_path", paths.bus_stop_path, off)
+	print(
+		(
+			"bus_stop_path corners checked %d, off asphalt %d, first: %s"
+			% [checked, off.size(), off.slice(0, 8)]
+		)
+	)
+	assert_array(off).is_empty()
+	assert_int(checked).is_greater(2000)
+	var overlaps: Array[String] = []
+	for mm in range(0, paths.bus_stop_end + 1, STEP_MM):
+		var bus_poly := _bus_footprint(paths.bus_stop_path, mm)
+		for j in STARTER.berth_count():
+			var at := STARTER.berth_position(j)
+			var suv_poly: Array[Vector2] = [
+				Vector2(at.x - 2.6, at.z - 1.202),
+				Vector2(at.x + 2.6, at.z - 1.202),
+				Vector2(at.x + 2.6, at.z + 1.202),
+				Vector2(at.x - 2.6, at.z + 1.202),
+			]
+			if _polys_overlap(bus_poly, suv_poly):
+				overlaps.append("bus_stop %d mm overlaps berth %d SUV" % [mm, j])
+	assert_array(overlaps).is_empty()
+
+
+func test_road_out_passing_lane_clears_bus_stopped_at_bus_stop() -> void:
+	var paths := LandsidePaths.new(STARTER)
+	var bus_poly := _bus_footprint(paths.bus_stop_path, paths.bus_stop_stand)
+	var out_len := LandsideDefinition.length_mm(STARTER.road_out)
+	var road_overlaps: Array[String] = []
+	for mm in range(0, out_len + 1, 250):
+		var at := LandsideDefinition.point_at(STARTER.road_out, mm)
+		if at.x < -50.0:
+			break
+		var car_poly := _suv_footprint(STARTER.road_out, mm)
+		if _polys_overlap(car_poly, bus_poly):
+			road_overlaps.append("road_out x=%.2f z=%.2f mm=%d" % [at.x, at.z, mm])
+	assert_array(road_overlaps).is_empty()
+
+	var berth0_overlaps: Array[String] = []
+	for mm in range(paths.berth_stand[0], paths.berth_end[0] + 1, 250):
+		var car_poly := _suv_footprint(paths.berth_path[0], mm)
+		if _polys_overlap(car_poly, bus_poly):
+			berth0_overlaps.append("berth0 mm=%d" % mm)
+	assert_array(berth0_overlaps).is_empty()
+
+	# CurbBay0 berth 1 physically crosses x in [-22.0, -18.5] where north kerb prevents
+	# pulling south earlier; _merge_clear() gates berth 1 while BUS_STOP holds a bus,
+	# leaving berth 0 unblocked and runtime overlaps at 0.
+	var sim: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(sim.use_definition(STARTER)).is_true()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42
+	var bus_id := sim.add_vehicle(
+		LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int], true
+	)
+	var bus := sim.get_vehicle(bus_id)
+	bus.lane = LandsideVehicle.Lane.BUS_STOP
+	bus.pos_mm = sim.paths.bus_stop_stand
+	bus.stage = LandsideVehicle.Stage.DWELL
+	bus.stage_tick = 0
+	var c0_id := sim.add_vehicle(
+		LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP, [] as Array[int]
+	)
+	var c0 := sim.get_vehicle(c0_id)
+	c0.lane = LandsideVehicle.Lane.BERTH
+	c0.stop = 0
+	c0.pos_mm = sim.paths.berth_stand[0]
+	c0.stage = LandsideVehicle.Stage.DWELL
+	c0.stage_tick = -LandsideSim.DWELL_TICKS
+	var c1_id := sim.add_vehicle(
+		LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP, [] as Array[int]
+	)
+	var c1 := sim.get_vehicle(c1_id)
+	c1.lane = LandsideVehicle.Lane.BERTH
+	c1.stop = 1
+	c1.pos_mm = sim.paths.berth_stand[1]
+	c1.stage = LandsideVehicle.Stage.DWELL
+	c1.stage_tick = -LandsideSim.DWELL_TICKS
+	sim._rederive()
+
+	sim.step(1, true, rng)
+	assert_int(c0.stage).is_equal(LandsideVehicle.Stage.LEAVE)
+	assert_int(c1.stage).is_equal(LandsideVehicle.Stage.DWELL)
+	var runtime_overlaps: Array[String] = []
+	for t in range(2, 800):
+		sim.step(t, true, rng)
+		var b_now := sim.get_vehicle(bus_id)
+		var c1_now := sim.get_vehicle(c1_id)
+		if b_now == null or c1_now == null:
+			continue
+		if _polys_overlap(
+			_bus_footprint(sim.paths.path(b_now.lane, b_now.lot, b_now.stop, true), b_now.pos_mm),
+			_suv_footprint(
+				sim.paths.path(c1_now.lane, c1_now.lot, c1_now.stop, false), c1_now.pos_mm
+			)
+		):
+			runtime_overlaps.append("t=%d" % t)
+	assert_array(runtime_overlaps).is_empty()
+	assert_object(sim.get_vehicle(c1_id)).is_null()
 
 
 func _check_bus_polyline(label: String, points: PackedVector3Array, off: Array[String]) -> int:

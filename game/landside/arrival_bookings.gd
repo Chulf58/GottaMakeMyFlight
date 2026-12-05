@@ -53,6 +53,12 @@ const SMALL_FLIGHT_MAX_PARTY := 2
 const INTER_VEHICLE_GAP_TICKS := 80
 ## Minimum uncovered curb waiters before an Airport Bus (8-12 pax) is dispatched.
 const BUS_CROWD_THRESHOLD := 5
+## Minimum flight passengers before a deterministic DROP Airport Bus is included.
+const BUS_DROP_MIN_FLIGHT_PAX := 6
+const BUS_DROP_SMALL_MIN := 3
+const BUS_DROP_SMALL_MAX := 4
+const BUS_DROP_LARGE_SHARE := 30
+const BUS_DROP_LARGE_MIN := 4
 
 ## Transport misses by flight id, pruned with PassengerSim's flight results.
 var missed_by_flight := {}
@@ -84,7 +90,26 @@ func schedule(
 	var rng := _sim.clock.rng
 	var parties: Array[Dictionary] = []
 	var type_counts := {}
-	var left := count
+	var has_bus_stop := (
+		_sim.landside != null
+		and _sim.landside.definition != null
+		and _sim.landside.definition.bus_stop != null
+	)
+	var bus_total := 0
+	if has_bus_stop and count >= BUS_DROP_MIN_FLIGHT_PAX:
+		if count <= SMALL_FLIGHT_MAX_PAX:
+			var max_small := mini(BUS_DROP_SMALL_MAX, count - (1 if first_at_once else 0))
+			if max_small >= BUS_DROP_SMALL_MIN:
+				bus_total = rng.randi_range(BUS_DROP_SMALL_MIN, max_small)
+		else:
+			var max_large := count - (1 if first_at_once else 0)
+			if max_large >= BUS_DROP_LARGE_MIN:
+				bus_total = clampi(
+					roundi(float(count) * float(BUS_DROP_LARGE_SHARE) / 100.0),
+					BUS_DROP_LARGE_MIN,
+					max_large
+				)
+	var left := count - bus_total
 	while left > 0:
 		var kind := LandsideVehicle.Kind.CAR
 		if rng.randi_range(0, 99) < TAXI_SHARE:
@@ -100,7 +125,7 @@ func schedule(
 		var variants: Array[int] = []
 		for i in size:
 			variants.append(rng.randi_range(0, 1))
-		var pinned := first_at_once and left == count
+		var pinned := first_at_once and parties.is_empty()
 		var slot_idx := 0
 		if not pinned:
 			slot_idx = int(type_counts.get(arrival, 0))
@@ -120,12 +145,39 @@ func schedule(
 			)
 		)
 		left -= size
+	var bus_left := bus_total
+	while bus_left > 0:
+		var bus_cap: int = LandsideVehicle.MAX_PARTY[LandsideVehicle.Kind.BUS]
+		var size := bus_left
+		if bus_left > bus_cap:
+			size = mini(bus_cap, bus_left - BUS_DROP_LARGE_MIN)
+		var arrival := ArrivalTypes.draw(rng, shares)
+		var variants: Array[int] = []
+		for i in size:
+			variants.append(rng.randi_range(0, 1))
+		var slot_idx := int(type_counts.get(arrival, 0))
+		type_counts[arrival] = slot_idx + 1
+		(
+			parties
+			. append(
+				{
+					"kind": LandsideVehicle.Kind.BUS,
+					"size": size,
+					"intent": LandsideVehicle.Intent.DROP,
+					"arrival": arrival,
+					"variants": variants,
+					"pinned": false,
+					"slot": slot_idx,
+				}
+			)
+		)
+		bus_left -= size
 	for p_info in parties:
 		var kind: LandsideVehicle.Kind = p_info["kind"]
 		var size: int = p_info["size"]
 		var intent: LandsideVehicle.Intent = p_info["intent"]
 		var arrival: ArrivalTypes.Type = p_info["arrival"]
-		var lead := _sim.landside.lead_ticks(intent)
+		var lead := _sim.landside.lead_ticks_for(kind, intent)
 		var earliest := _sim.clock.tick + lead if first_at_once else _sim.clock.tick
 		var span := ArrivalTypes.window(arrival, _sim.flights, flight_id, earliest)
 		var slot_span := (
@@ -197,8 +249,9 @@ func step() -> void:
 		if b.state == ArrivalBooking.State.IN_VEHICLE and _sim.entrance.held_now.has(b.id):
 			kept[b.vehicle] = true
 	var curb_waiters := PassengerArrivals.curb_pickup_waiters(_sim)
+	var bus_waiters := PassengerArrivals.bus_pickup_waiters(_sim)
 	var events := landside.step(
-		_sim.tick, can_release, _sim.clock.rng, closes, budget, kept, curb_waiters
+		_sim.tick, can_release, _sim.clock.rng, closes, budget, kept, curb_waiters, bus_waiters
 	)
 	for pickup in landside.picked_up:
 		for pid: int in pickup["passengers"]:
@@ -295,8 +348,9 @@ func _settle_closed(landside: LandsideSim) -> void:
 ## Hands the parties now due to new vehicles, earliest unload tick first.
 func _board(landside: LandsideSim) -> void:
 	var lead := {}
-	for intent in LandsideVehicle.Intent.values():
-		lead[intent] = landside.lead_ticks(intent)
+	for kind in LandsideVehicle.Kind.values():
+		for intent in LandsideVehicle.Intent.values():
+			lead[[kind, intent]] = landside.lead_ticks_for(kind, intent)
 	var due := {}
 	var order := []
 	var early := {}
@@ -306,7 +360,7 @@ func _board(landside: LandsideSim) -> void:
 		# A party boards one vehicle once its first member is due; the others
 		# follow, each with its own later expected tick.
 		if not due.has(b.party):
-			if _sim.tick < b.unload_tick - lead[b.intent]:
+			if _sim.tick < b.unload_tick - int(lead[[b.kind, b.intent]]):
 				early[b.party] = true
 				continue
 			var members: Array[int] = []
@@ -325,6 +379,11 @@ func _board(landside: LandsideSim) -> void:
 
 
 func _spawn_pickup_vehicles(landside: LandsideSim) -> void:
+	_spawn_curb_pickup(landside)
+	_spawn_bus_pickup(landside)
+
+
+func _spawn_curb_pickup(landside: LandsideSim) -> void:
 	var waiters := PassengerArrivals.curb_pickup_waiters(_sim)
 	if waiters.is_empty():
 		return
@@ -344,6 +403,17 @@ func _spawn_pickup_vehicles(landside: LandsideSim) -> void:
 		)
 		var kind := LandsideVehicle.Kind.TAXI if use_taxi else LandsideVehicle.Kind.CAR
 		landside.add_vehicle(kind, LandsideVehicle.Intent.PICKUP, [] as Array[int])
+
+
+func _spawn_bus_pickup(landside: LandsideSim) -> void:
+	var waiters := PassengerArrivals.bus_pickup_waiters(_sim)
+	if waiters.is_empty():
+		return
+	var uncovered := waiters.size() - landside.inbound_bus_pickup_capacity()
+	if uncovered > 0 and landside.can_spawn_bus_pickup():
+		landside.add_vehicle(
+			LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int], true
+		)
 
 
 func _drop(b: ArrivalBooking) -> void:

@@ -178,14 +178,14 @@ func test_a_built_bay_moves_the_queue_stop_upstream_of_its_first_berth() -> void
 	# Bay 0's first berth is at x 7.25 (136181 mm in), bay 1's at x 23.25 (120181
 	# mm). road_in starts inside the east tunnel portal (+100 m lead) and moves over
 	# into the forecourt (100400 + 9031 mm to x 34), then runs on along z -55.
-	assert_int(STARTER.berth_mm(3)).is_equal(136181)
-	assert_int(STARTER.berth_mm(5)).is_equal(120181)
+	assert_int(STARTER.berth_mm(3)).is_equal(555781)
+	assert_int(STARTER.berth_mm(5)).is_equal(539781)
 	assert_bool(_sim.build_curb(0, 300)).is_true()
-	assert_int(_sim.curb_stop_mm()).is_equal(136181 - LandsideSim.BERTH_APPROACH_MM)
+	assert_int(_sim.curb_stop_mm()).is_equal(555781 - LandsideSim.BERTH_APPROACH_MM)
 	assert_bool(_sim.build_curb(1, 300)).is_true()
-	assert_int(_sim.curb_stop_mm()).is_equal(120181 - LandsideSim.BERTH_APPROACH_MM)
+	assert_int(_sim.curb_stop_mm()).is_equal(539781 - LandsideSim.BERTH_APPROACH_MM)
 	assert_bool(_sim.remove_curb(1)).is_true()
-	assert_int(_sim.curb_stop_mm()).is_equal(136181 - LandsideSim.BERTH_APPROACH_MM)
+	assert_int(_sim.curb_stop_mm()).is_equal(555781 - LandsideSim.BERTH_APPROACH_MM)
 	# The starter curb's stop is the same distance before its first berth.
 	assert_int(STARTER.berth_mm(0) - LandsideSim.BERTH_APPROACH_MM).is_equal(STARTER.curb.stop_mm)
 
@@ -270,7 +270,7 @@ func test_lead_ticks_follow_the_lot_a_new_car_will_take() -> void:
 	# The drive includes pulling in along slot 0's path, from the gate to the
 	# stall: the passengers get out once the car stands there.
 	var surface_lead := (
-		ceili(float(surface.branch_mm) / LandsideSim.SPEED_MM)
+		_sim._road_in_ticks(surface.branch_mm)
 		+ ceili(float(access_mm) / LandsideSim.SPEED_MM)
 		+ ceili(float(_sim.paths.slot_stand[SURFACE][0] - access_mm) / LandsideSim.SPEED_MM)
 	)

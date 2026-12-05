@@ -90,6 +90,7 @@ func test_small_flight_vehicles_are_capped_and_spread_across_arrival_window() ->
 		var count := 8
 		land.schedule(count)
 		var parties := {}
+		var party_kind := {}
 		var by_type := {}
 		var typical_vehicles: Array[int] = []
 		var all_vehicles: Array[int] = []
@@ -97,6 +98,7 @@ func test_small_flight_vehicles_are_capped_and_spread_across_arrival_window() ->
 			var b := land.sim.arrivals.get_booking(id)
 			if not parties.has(b.party):
 				parties[b.party] = []
+				party_kind[b.party] = b.kind
 				all_vehicles.append(b.unload_tick)
 				if not by_type.has(b.arrival):
 					by_type[b.arrival] = []
@@ -104,9 +106,14 @@ func test_small_flight_vehicles_are_capped_and_spread_across_arrival_window() ->
 				if b.arrival == ArrivalTypes.Type.TYPICAL:
 					typical_vehicles.append(b.unload_tick)
 			(parties[b.party] as Array).append(b.unload_tick)
-		var max_party_size := 0
+		var max_car_party_size := 0
+		var max_bus_party_size := 0
 		for party in parties:
-			max_party_size = maxi(max_party_size, (parties[party] as Array).size())
+			var size := (parties[party] as Array).size()
+			if int(party_kind[party]) == LandsideVehicle.Kind.BUS:
+				max_bus_party_size = maxi(max_bus_party_size, size)
+			else:
+				max_car_party_size = maxi(max_car_party_size, size)
 		all_vehicles.sort()
 		typical_vehicles.sort()
 		var span_all := all_vehicles[-1] - all_vehicles[0]
@@ -130,11 +137,20 @@ func test_small_flight_vehicles_are_capped_and_spread_across_arrival_window() ->
 					)
 		print(
 			(
-				"seed %d: vehicles=%d max_party=%d all_span=%d typ_span=%d typ=%s"
-				% [seed, parties.size(), max_party_size, span_all, span_typ, typical_vehicles]
+				"seed %d: vehicles=%d max_car=%d max_bus=%d all_span=%d typ_span=%d typ=%s"
+				% [
+					seed,
+					parties.size(),
+					max_car_party_size,
+					max_bus_party_size,
+					span_all,
+					span_typ,
+					typical_vehicles,
+				]
 			)
 		)
-		assert_int(max_party_size).is_less_equal(2)
+		assert_int(max_car_party_size).is_less_equal(2)
+		assert_int(max_bus_party_size).is_less_equal(ArrivalBookings.BUS_DROP_SMALL_MAX)
 		assert_int(parties.size()).is_greater_equal(4)
 		assert_int(span_all).is_greater_equal(800)
 		if typical_vehicles.size() >= 3:
@@ -203,7 +219,8 @@ func test_charter_arrival_window_stays_wide_and_boards_cleanly() -> void:
 func test_arrival_type_ordering_and_full_make_rate_on_healthy_terminal() -> void:
 	var grid := BuildGrid.new(LandsideTestWorld.SITE.grid_size, LandsideTestWorld.SITE.grid_origin)
 	assert_bool(ReferenceTerminal.build(grid, LandsideTestWorld.SITE.starter_offset)).is_true()
-	var land := LandsideTestWorld.make(null, FlightSim.schedule_starts(FIRST), 5, grid)
+	# Seed 7 draws all three ArrivalTypes alongside BUS_DROP consolidation at 24 pax.
+	var land := LandsideTestWorld.make(null, FlightSim.schedule_starts(FIRST), 7, grid)
 	assert_int(ArrivalTypes.ARRIVAL_OPENS_BEFORE_DEPARTURE_TICKS).is_greater_equal(2600)
 	assert_int(PassengerSim.LAST_SPAWN_LEAD_TICKS).is_between(1300, 1500)
 	var count := 24
@@ -230,15 +247,15 @@ func test_arrival_type_ordering_and_full_make_rate_on_healthy_terminal() -> void
 		assert_int(count_by_type[t]).is_greater(0)
 	@warning_ignore("integer_division")
 	var mean_relaxed: int = (
-		sum_by_type[ArrivalTypes.Type.RELAXED] / count_by_type[ArrivalTypes.Type.RELAXED]
+		sum_by_type[ArrivalTypes.Type.RELAXED] / maxi(count_by_type[ArrivalTypes.Type.RELAXED], 1)
 	)
 	@warning_ignore("integer_division")
 	var mean_typical: int = (
-		sum_by_type[ArrivalTypes.Type.TYPICAL] / count_by_type[ArrivalTypes.Type.TYPICAL]
+		sum_by_type[ArrivalTypes.Type.TYPICAL] / maxi(count_by_type[ArrivalTypes.Type.TYPICAL], 1)
 	)
 	@warning_ignore("integer_division")
 	var mean_rushed: int = (
-		sum_by_type[ArrivalTypes.Type.RUSHED] / count_by_type[ArrivalTypes.Type.RUSHED]
+		sum_by_type[ArrivalTypes.Type.RUSHED] / maxi(count_by_type[ArrivalTypes.Type.RUSHED], 1)
 	)
 	print(
 		(

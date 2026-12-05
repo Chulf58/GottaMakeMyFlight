@@ -1336,7 +1336,7 @@ func _pose_face(
 		dir = Vector2(sim.cafes.counter_facing(p))
 	elif not moving and EntranceLooks.face(sim, p) != Vector2.ZERO:
 		dir = Vector2(EntranceLooks.face(sim, p))
-	elif not moving and p.stage == Passenger.Stage.WAIT_CURB_PICKUP:
+	elif not moving and StageKinds.is_pickup_wait(p.stage):
 		return 0.0
 	elif not moving and p.stage == Passenger.Stage.AT_CLAIM and p.claim_carousel > 0:
 		var rec := sim.grid.get_object(p.claim_carousel)

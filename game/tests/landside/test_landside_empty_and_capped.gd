@@ -159,7 +159,7 @@ func _park_one(wallet: Wallet) -> Array:
 	var id := sim.add_vehicle(LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.PARK, aboard)
 	var rng := RandomNumberGenerator.new()
 	var got_out := false
-	for t in range(1, 400):
+	for t in range(1, 900):
 		got_out = got_out or not sim.step(t, true, rng).is_empty()
 	return [parked, credits, sim.get_vehicle(id).stage, got_out]
 

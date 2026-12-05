@@ -45,6 +45,7 @@ func _spawn_curb_waiter(land: LandsideTestWorld, berth := 0) -> Passenger:
 	p.clear_path()
 	p.arrival_stop_cap = 0
 	p.wants_parked_car = false
+	p.wants_bus_pickup = false
 	p.pickup_berth = berth
 	var pt := land.landside.definition.berth_get_out(berth)
 	p.apron = [pt] as Array[Vector3]
@@ -137,8 +138,19 @@ func test_airport_bus_reserves_sibling_berths_holds_passing_traffic_and_uses_pai
 	var saw_both_berths := false
 	var saw_boarded_12 := false
 	var min_bus_car_dx := INF
-	for _i in 650:
+	var min_upstream_dx := INF
+	for _i in 900:
 		land.step()
+		if (
+			bus.lane == LandsideVehicle.Lane.ROAD_IN
+			and car.lane == LandsideVehicle.Lane.ROAD_IN
+			and car.pos_mm >= 0
+			and land.landside.world_position(bus).x > LandsidePaths.BUS_FORECOURT_SPLIT_X
+		):
+			min_upstream_dx = minf(
+				min_upstream_dx,
+				absf(land.landside.world_position(car).x - land.landside.world_position(bus).x)
+			)
 		if bus.lane == LandsideVehicle.Lane.BERTH and bus.stage == LandsideVehicle.Stage.DWELL:
 			assert_int(land.landside._berths[0]).is_equal(bus_id)
 			assert_int(land.landside._berths[1]).is_equal(bus_id)
@@ -155,6 +167,7 @@ func test_airport_bus_reserves_sibling_berths_holds_passing_traffic_and_uses_pai
 
 	assert_bool(saw_both_berths).is_true()
 	assert_bool(saw_boarded_12).is_true()
+	assert_float(min_upstream_dx).is_greater_equal(11.20)
 	assert_float(min_bus_car_dx).is_greater_equal(11.20)
 	assert_int(land.landside._berths[0]).is_equal(0)
 	assert_int(land.landside._berths[1]).is_equal(0)
@@ -193,7 +206,7 @@ func test_crowd_dispatches_bus_and_pipelines_cars_taxis_without_starving_drop() 
 			func(bid: int, _pid: int) -> void: drop_released.append(bid)
 		)
 
-		for _i in 1200:
+		for _i in 2400:
 			land.step()
 			for vid in land.landside.vehicle_ids():
 				var v := land.landside.get_vehicle(vid)
@@ -370,8 +383,8 @@ func test_bus_counts_as_two_reserved_berths_and_leave_snapshot_continues_identic
 
 
 func test_save_game_v56_round_trip_with_bus_and_suv_pickup() -> void:
-	assert_int(SaveGame.SAVE_VERSION).is_equal(56)
-	assert_int(LandsideSnapshot.SAVE_VERSION).is_equal(14)
+	assert_int(SaveGame.SAVE_VERSION).is_equal(57)
+	assert_int(LandsideSnapshot.SAVE_VERSION).is_equal(15)
 
 	_main = SaveTestKit.boot(self, 44456)
 	SaveTestKit.start_airport(_main)
@@ -434,8 +447,8 @@ func test_save_game_v56_round_trip_with_bus_and_suv_pickup() -> void:
 	)
 
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_save_path))
-	raw["save_version"] = 55
+	raw["save_version"] = 56
 	FileAccess.open(_save_path, FileAccess.WRITE).store_string(JSON.stringify(raw))
-	var reject_v55 := SaveTestKit.boot(self, 66655)
-	assert_bool(SaveTestKit.save_game(reject_v55).load_from_file(_save_path)).is_false()
-	reject_v55.free()
+	var reject_v56 := SaveTestKit.boot(self, 66655)
+	assert_bool(SaveTestKit.save_game(reject_v56).load_from_file(_save_path)).is_false()
+	reject_v56.free()

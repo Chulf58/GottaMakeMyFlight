@@ -122,7 +122,7 @@ func test_a_save_on_the_tick_a_parked_car_is_let_go_loads_and_drives_on_alike() 
 	other.wallet = Wallet.new()
 	assert_bool(other.from_snapshot(_save(sim, t - 1), ArrivalBookings.new())).is_true()
 	var ticks := 0
-	while sim.get_vehicle(id) != null and ticks < 400:
+	while sim.get_vehicle(id) != null and ticks < 700:
 		sim.step(t + ticks, true, _rng)
 		other.step(t + ticks, true, _rng)
 		var a := sim.get_vehicle(id)

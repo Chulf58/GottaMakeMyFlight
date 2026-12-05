@@ -1,4 +1,5 @@
 # gdlint:disable = max-public-methods
+# gdlint:disable = max-file-lines
 # LandsideSim is the one owner of the road, the curb and the car parks; the
 # build tools' calls (build_*, remove_*, set_lot_closed and their counts) took
 # it past the 20-method cap.
@@ -48,8 +49,10 @@ signal diverted(vehicle_id: int)
 ## A parked car's active arriving-passenger claims were invalidated before boarding.
 signal pickup_claim_lost(vehicle_id: int, claimant_ids: Array[int])
 
-## 10 m/s along a lane.
+## 10 m/s along a lane inside the precinct; 25 m/s on the outer highway.
 const SPEED_MM := 500
+const OUTER_ROAD_SPEED_MM := 1250
+const OUTER_ROAD_X := 140.0
 ## Front to front: a 5 m car and 2 m between cars.
 const GAP_MM := 7000
 const CAR_GAP_MM := 7000
@@ -57,6 +60,8 @@ const BUS_CAR_GAP_MM := 11250
 const BUS_BUS_GAP_MM := 15310
 ## Minimum headway down road_in before pipelining another PICKUP vehicle.
 const PIPELINE_HEADWAY_MM := 40000
+const MERGE_LEAD_MARGIN_MM := 2000
+const BUS_STOP_APPROACH_GATE_MM := 8000
 ## How long a car stands in a curb berth once its passengers got out.
 const DWELL_TICKS := 60
 ## Ticks between two passengers of one party stepping out. At the walking pace
@@ -124,6 +129,8 @@ var picked_up: Array[Dictionary] = []
 
 var _stats_day := -1
 var _curb_waiters: Array[int] = []
+var _bus_waiters: Array[int] = []
+var _bus_stop_holder := 0
 
 var _vehicles: Array[LandsideVehicle] = []
 ## The doors-close tick of each booking aboard's flight, as step() was given.
@@ -323,19 +330,34 @@ func resolve_intent(intent: LandsideVehicle.Intent) -> LandsideVehicle.Intent:
 ## changes lane there. A car handed over that long before its unload tick gets
 ## out no earlier than it.
 func lead_ticks(intent: LandsideVehicle.Intent) -> int:
+	return lead_ticks_for(LandsideVehicle.Kind.CAR, intent)
+
+
+## Free-road lead ticks from road_in entry to unload/stop for `kind` and `intent`.
+func lead_ticks_for(kind: LandsideVehicle.Kind, intent: LandsideVehicle.Intent) -> int:
+	if (
+		kind == LandsideVehicle.Kind.BUS
+		and definition != null
+		and definition.bus_stop != null
+		and not paths.bus_stop_path.is_empty()
+	):
+		return (
+			_road_in_ticks(paths.bus_stop_split, true)
+			+ _ticks(paths.bus_stop_stand - paths.bus_stop_split)
+		)
 	var spot := _lot_for(0)
 	if resolve_intent(intent) == LandsideVehicle.Intent.PARK:
 		var slot := maxi((_slots[spot] as Array).find(0), 0)
 		return (
-			_ticks(lot_spot(spot).branch_mm)
+			_road_in_ticks(lot_spot(spot).branch_mm)
 			+ _ticks(_access_mm[spot])
 			+ _ticks(paths.slot_stand[spot][slot] - _access_mm[spot])
 		)
 	var stop := curb_stop_mm()
 	var berth := _nearest_berth(stop)
 	if berth < 0:
-		return _ticks(stop)
-	return _ticks(stop) + _ticks(paths.berth_stand[berth] - stop)
+		return _road_in_ticks(stop)
+	return _road_in_ticks(stop) + _ticks(paths.berth_stand[berth] - stop)
 
 
 ## Where the curb's queue head waits, in mm along road_in: the starter curb's
@@ -369,13 +391,25 @@ func bus_stop_mm() -> int:
 ## A new vehicle carrying `bookings` enters road_in behind the last car
 ## there (off the map while the queue reaches the start). Returns its id.
 func add_vehicle(
-	kind: LandsideVehicle.Kind, intent: LandsideVehicle.Intent, bookings: Array[int]
+	kind: LandsideVehicle.Kind,
+	intent: LandsideVehicle.Intent,
+	bookings: Array[int],
+	to_bus_stop := false
 ) -> int:
 	var v := LandsideVehicle.new()
 	v.id = _next_id
 	_next_id += 1
 	v.kind = kind
 	v.intent = resolve_intent(intent)
+	v.to_bus_stop = (
+		to_bus_stop
+		or (
+			kind == LandsideVehicle.Kind.BUS
+			and v.intent != LandsideVehicle.Intent.PICKUP
+			and definition != null
+			and definition.bus_stop != null
+		)
+	)
 	v.bookings = bookings.duplicate()
 	v.lane = LandsideVehicle.Lane.ROAD_IN
 	v.pos_mm = 0
@@ -418,11 +452,11 @@ func is_berth_built(berth: int) -> bool:
 	return berth >= 0 and berth < _berths.size() and _berth_built(berth)
 
 
-## Active PICKUP vehicles currently on road_in or in a curb berth (excluding leaving).
+## Active curb PICKUP vehicles currently on road_in or in a curb berth (excluding leaving).
 func active_pickup_vehicles() -> int:
 	var count := 0
 	for v in _vehicles:
-		if v.intent != LandsideVehicle.Intent.PICKUP:
+		if v.intent != LandsideVehicle.Intent.PICKUP or v.to_bus_stop:
 			continue
 		if v.lane == LandsideVehicle.Lane.ROAD_IN:
 			count += 1
@@ -436,11 +470,11 @@ func active_pickup_taxis() -> int:
 	return active_pickup_vehicles()
 
 
-## Remaining passenger capacity across inbound PICKUP vehicles not yet dwelling at the curb.
+## Remaining passenger capacity across inbound curb PICKUP vehicles not yet dwelling at the curb.
 func inbound_pickup_capacity() -> int:
 	var cap := 0
 	for v in _vehicles:
-		if v.intent != LandsideVehicle.Intent.PICKUP:
+		if v.intent != LandsideVehicle.Intent.PICKUP or v.to_bus_stop:
 			continue
 		var inbound := (
 			v.lane == LandsideVehicle.Lane.ROAD_IN
@@ -449,6 +483,41 @@ func inbound_pickup_capacity() -> int:
 		if inbound:
 			cap += maxi(int(LandsideVehicle.MAX_PARTY[v.kind]) - v.pickup_boarded, 0)
 	return cap
+
+
+## Remaining passenger capacity across inbound Starter Bus Stop PICKUP buses not yet dwelling.
+func inbound_bus_pickup_capacity() -> int:
+	var cap := 0
+	for v in _vehicles:
+		if v.intent != LandsideVehicle.Intent.PICKUP or not v.to_bus_stop:
+			continue
+		var inbound := (
+			v.lane == LandsideVehicle.Lane.ROAD_IN
+			or (v.lane == LandsideVehicle.Lane.BUS_STOP and v.stage == LandsideVehicle.Stage.DRIVE)
+		)
+		if inbound:
+			cap += maxi(int(LandsideVehicle.MAX_PARTY[v.kind]) - v.pickup_boarded, 0)
+	return cap
+
+
+## Whether spawning a Starter Bus Stop PICKUP bus is currently allowed (independent of car berths).
+func can_spawn_bus_pickup() -> bool:
+	if definition == null or definition.bus_stop == null:
+		return false
+	var active := 0
+	for v in _vehicles:
+		if v.intent != LandsideVehicle.Intent.PICKUP or not v.to_bus_stop:
+			continue
+		if (
+			v.lane == LandsideVehicle.Lane.ROAD_IN
+			or (v.lane == LandsideVehicle.Lane.BUS_STOP and v.stage != LandsideVehicle.Stage.LEAVE)
+		):
+			active += 1
+	if active == 0:
+		return true
+	if active >= 2:
+		return false
+	return _min_road_in_pickup_mm(true) >= PIPELINE_HEADWAY_MM
 
 
 ## Whether spawning another curb PICKUP car/taxi preserves DROP priority while pipelining.
@@ -507,7 +576,11 @@ func _has_built_bay() -> bool:
 func _active_pickup_buses() -> int:
 	var count := 0
 	for v in _vehicles:
-		if v.intent != LandsideVehicle.Intent.PICKUP or v.kind != LandsideVehicle.Kind.BUS:
+		if (
+			v.intent != LandsideVehicle.Intent.PICKUP
+			or v.kind != LandsideVehicle.Kind.BUS
+			or v.to_bus_stop
+		):
 			continue
 		if v.lane == LandsideVehicle.Lane.ROAD_IN:
 			count += 1
@@ -519,7 +592,7 @@ func _active_pickup_buses() -> int:
 func _active_pickup_berths_reserved() -> int:
 	var reserved := 0
 	for v in _vehicles:
-		if v.intent != LandsideVehicle.Intent.PICKUP:
+		if v.intent != LandsideVehicle.Intent.PICKUP or v.to_bus_stop:
 			continue
 		if (
 			v.lane == LandsideVehicle.Lane.ROAD_IN
@@ -532,7 +605,7 @@ func _active_pickup_berths_reserved() -> int:
 func _active_drop_curb_count() -> int:
 	var count := 0
 	for v in _vehicles:
-		if v.intent == LandsideVehicle.Intent.PICKUP:
+		if v.intent == LandsideVehicle.Intent.PICKUP or v.to_bus_stop:
 			continue
 		if v.lane == LandsideVehicle.Lane.ROAD_IN and v.intent == LandsideVehicle.Intent.DROP:
 			count += 1
@@ -541,10 +614,14 @@ func _active_drop_curb_count() -> int:
 	return count
 
 
-func _min_road_in_pickup_mm() -> int:
+func _min_road_in_pickup_mm(for_bus_stop := false) -> int:
 	var min_mm := FAR_MM
 	for v in _vehicles:
-		if v.intent == LandsideVehicle.Intent.PICKUP and v.lane == LandsideVehicle.Lane.ROAD_IN:
+		if (
+			v.intent == LandsideVehicle.Intent.PICKUP
+			and v.to_bus_stop == for_bus_stop
+			and v.lane == LandsideVehicle.Lane.ROAD_IN
+		):
 			min_mm = mini(min_mm, v.pos_mm)
 	return min_mm
 
@@ -643,13 +720,15 @@ func step(
 	closes := {},
 	budget := -1,
 	kept := {},
-	curb_waiters: Array[int] = []
+	curb_waiters: Array[int] = [],
+	bus_waiters: Array[int] = []
 ) -> Array[Dictionary]:
 	tick = now
 	_sync_stats_day(now)
 	_closes = closes
 	_budget = budget
 	_curb_waiters = curb_waiters.duplicate()
+	_bus_waiters = bus_waiters.duplicate()
 	denied.clear()
 	line_held.clear()
 	picked_up.clear()
@@ -663,6 +742,7 @@ func step(
 	_step_leaving()
 	for spot in definition.lots.size():
 		_step_lot(spot, can_release, released, rng)
+	_step_bus_stop(can_release, released)
 	_step_curb(can_release, released)
 	return released
 
@@ -724,6 +804,16 @@ func from_snapshot(data: Dictionary, bookings: ArrivalBookings) -> bool:
 
 
 func _step_leaving() -> void:
+	var merging_buses: Array[Array] = []
+	for v in _vehicles:
+		if v.stage != LandsideVehicle.Stage.LEAVE:
+			continue
+		if v.lane == LandsideVehicle.Lane.BUS_STOP:
+			merging_buses.append([_leave_out_axis(v), v.kind, paths.bus_stop_end - v.pos_mm])
+		elif v.lane == LandsideVehicle.Lane.BERTH and v.kind == LandsideVehicle.Kind.BUS:
+			@warning_ignore("integer_division")
+			var rem := paths.bay_end[v.stop / 2] - v.pos_mm
+			merging_buses.append([_leave_out_axis(v), v.kind, rem])
 	var lanes := [[LandsideVehicle.Lane.ROAD_OUT, -1, _road_out_mm]]
 	for spot in definition.lots.size():
 		lanes.append([LandsideVehicle.Lane.LOT_EXIT, spot, _exit_mm[spot]])
@@ -747,7 +837,19 @@ func _step_leaving() -> void:
 				if is_road_out and leader < FAR_MM
 				else leader - gap
 			)
-			v.pos_mm = maxi(v.pos_mm, mini(v.pos_mm + SPEED_MM, cap_mm))
+			if is_road_out:
+				var v_axis := paths.road_out_axis(v.pos_mm, is_bus)
+				for mb in merging_buses:
+					var b_axis: int = mb[0]
+					var b_kind: LandsideVehicle.Kind = mb[1]
+					var b_rem: int = mb[2]
+					var margin := 0 if b_rem <= SPEED_MM else MERGE_LEAD_MARGIN_MM
+					if b_axis > v_axis + margin:
+						cap_mm = mini(
+							cap_mm,
+							paths.axis_to_road_out(b_axis - gap_between(b_kind, v.kind), is_bus)
+						)
+			v.pos_mm = maxi(v.pos_mm, mini(v.pos_mm + _step_speed(v), cap_mm))
 			var end_mm: int = _bus_road_out_mm if is_road_out and is_bus else entry[2]
 			if v.pos_mm >= end_mm:
 				_remove(v)
@@ -890,12 +992,65 @@ func _step_curb(can_release: bool, released: Array[Dictionary]) -> void:
 	_drive_road(waiting, can_release, released)
 
 
-## Road_in and every car pulling into or out of a berth, front first along the
-## road line: each is held a gap behind the car ahead on that line, whichever
-## lane it is on (a car tapering into its berth has left the line; one tapering
-## out counts at the road point its way out is level with; a BUS in a berth
-## keeps passing road_in traffic queued behind its bay).
+func _step_bus_stop(can_release: bool, released: Array[Dictionary]) -> void:
+	if definition == null or definition.bus_stop == null or paths.bus_stop_path.is_empty():
+		return
+	for v in _members(LandsideVehicle.Lane.BUS_STOP, -1):
+		if v.stage == LandsideVehicle.Stage.DRIVE:
+			v.pos_mm = mini(v.pos_mm + SPEED_MM, paths.bus_stop_stand)
+			if v.pos_mm < paths.bus_stop_stand:
+				continue
+			_set_stage(v, LandsideVehicle.Stage.DWELL)
+			if v.intent == LandsideVehicle.Intent.PICKUP:
+				if _board_bus_pickup(v) == 0:
+					v.stage_tick = tick - DWELL_TICKS
+			elif v.bookings.is_empty():
+				v.stage_tick = tick - DWELL_TICKS
+			elif can_release:
+				_release(v, definition.bus_stop.get_out, released)
+			continue
+		if v.stage == LandsideVehicle.Stage.DWELL:
+			if v.intent == LandsideVehicle.Intent.PICKUP:
+				if (
+					v.pickup_boarded > 0
+					and tick - v.stage_tick < DWELL_TICKS
+					and not _bus_waiters.is_empty()
+				):
+					_board_bus_pickup(v)
+			elif not v.bookings.is_empty():
+				if can_release and v.release_wait == 0:
+					_release(v, definition.bus_stop.get_out, released)
+					v.stage_tick = tick
+				continue
+			if tick - v.stage_tick < DWELL_TICKS:
+				continue
+			_set_stage(v, LandsideVehicle.Stage.LEAVE)
+		if v.stage == LandsideVehicle.Stage.LEAVE:
+			var end := paths.bus_stop_end
+			var out_cap := end
+			var enter_axis := paths.road_out_axis(0, true)
+			var v_axis := _leave_out_axis(v)
+			for o in _members(LandsideVehicle.Lane.ROAD_OUT, -1):
+				var o_axis := paths.road_out_axis(o.pos_mm, o.kind == LandsideVehicle.Kind.BUS)
+				if o_axis < v_axis - MERGE_LEAD_MARGIN_MM:
+					continue
+				var deficit := maxi(0, enter_axis + gap_between(o.kind, v.kind) - o_axis)
+				out_cap = mini(out_cap, end - deficit)
+			for o in _members(LandsideVehicle.Lane.BERTH, -1):
+				if o.kind == LandsideVehicle.Kind.BUS and o.stage == LandsideVehicle.Stage.LEAVE:
+					@warning_ignore("integer_division")
+					var o_rem := paths.bay_end[o.stop / 2] - o.pos_mm
+					if o_rem < end - v.pos_mm:
+						out_cap = mini(out_cap, end - o_rem - BUS_BUS_GAP_MM)
+			v.pos_mm = maxi(v.pos_mm, mini(v.pos_mm + SPEED_MM, out_cap))
+			if v.pos_mm >= end and _lane_clear(LandsideVehicle.Lane.ROAD_OUT, -1, v.kind):
+				_bus_stop_holder = 0
+				_enter(v, LandsideVehicle.Lane.ROAD_OUT, LandsideVehicle.Stage.LEAVE)
+
+
 func _drive_road(waiting: int, can_release: bool, released: Array[Dictionary]) -> void:
+	var parallel := paths.has_parallel_forecourt()
+	var pass_mm := paths.forecourt_pass_axis_mm()
 	var road: Array[LandsideVehicle] = []
 	for v in _vehicles:
 		if v.lane == LandsideVehicle.Lane.ROAD_IN:
@@ -910,11 +1065,50 @@ func _drive_road(waiting: int, can_release: bool, released: Array[Dictionary]) -
 			var by_axis := _axis(a) - _axis(b)
 			return a.id < b.id if by_axis == 0 else by_axis > 0
 	)
-	var leader := FAR_MM
-	var leader_kind := LandsideVehicle.Kind.CAR
+	var car_leader := FAR_MM
+	var car_leader_kind := LandsideVehicle.Kind.CAR
+	var car_leader_held := false
+	var bus_leader := FAR_MM
+	var bus_leader_kind := LandsideVehicle.Kind.BUS
+	var bus_leader_held := false
+	var shared_leader := FAR_MM
+	var shared_leader_kind := LandsideVehicle.Kind.CAR
 	# Whether the car the next one keeps its gap behind is kept for the line.
-	var leader_held := false
+	var shared_leader_held := false
 	for v in road:
+		var is_bus := v.kind == LandsideVehicle.Kind.BUS
+		var is_parallel_bus := is_bus and v.lane == LandsideVehicle.Lane.ROAD_IN
+		var leader := shared_leader
+		var leader_kind := shared_leader_kind
+		var leader_held := shared_leader_held
+		if parallel:
+			if is_parallel_bus:
+				leader = bus_leader
+				leader_kind = bus_leader_kind
+				leader_held = bus_leader_held
+				if (_axis(v) < pass_mm or shared_leader < pass_mm) and shared_leader < leader:
+					leader = shared_leader
+					leader_kind = shared_leader_kind
+					leader_held = shared_leader_held
+			else:
+				leader = car_leader
+				leader_kind = car_leader_kind
+				leader_held = car_leader_held
+				if _axis(v) < pass_mm and shared_leader < pass_mm and shared_leader < leader:
+					leader = shared_leader
+					leader_kind = shared_leader_kind
+					leader_held = shared_leader_held
+				if (
+					is_bus
+					and v.lane == LandsideVehicle.Lane.BERTH
+					and v.stage == LandsideVehicle.Stage.DRIVE
+					and bus_leader < leader
+				):
+					@warning_ignore("integer_division")
+					if v.pos_mm <= paths.bay_split[v.stop / 2]:
+						leader = bus_leader
+						leader_kind = bus_leader_kind
+						leader_held = bus_leader_held
 		var next := leader
 		if v.lane == LandsideVehicle.Lane.ROAD_IN:
 			next = _drive_road_in(v, leader, leader_kind, waiting, leader_held)
@@ -925,9 +1119,29 @@ func _drive_road(waiting: int, can_release: bool, released: Array[Dictionary]) -
 		else:
 			next = _pull_out(v, leader, leader_kind)
 		if next != leader:
-			leader_kind = v.kind
-			leader_held = line_held.has(v.id)
-		leader = next
+			var held_now := line_held.has(v.id)
+			if is_parallel_bus:
+				bus_leader = next
+				bus_leader_kind = v.kind
+				bus_leader_held = held_now
+			else:
+				car_leader = next
+				car_leader_kind = v.kind
+				car_leader_held = held_now
+				if (
+					is_bus
+					and v.lane == LandsideVehicle.Lane.BERTH
+					and v.stage == LandsideVehicle.Stage.DRIVE
+				):
+					@warning_ignore("integer_division")
+					if v.pos_mm <= paths.bay_split[v.stop / 2] + 4000:
+						bus_leader = next
+						bus_leader_kind = v.kind
+						bus_leader_held = held_now
+			if not parallel or next < pass_mm:
+				shared_leader = next
+				shared_leader_kind = v.kind
+				shared_leader_held = held_now
 
 
 ## One car on road_in: to its stop, then into its lot's access lane, or into
@@ -946,8 +1160,16 @@ func _drive_road_in(
 	if v.bookings.is_empty() and v.intent != LandsideVehicle.Intent.PICKUP:
 		v.intent = LandsideVehicle.Intent.DROP
 	var is_bus := v.kind == LandsideVehicle.Kind.BUS
-	var spot := _lot_ahead(v)
-	var stop := bus_stop_mm() if is_bus else curb_stop_mm()
+	var spot := -1 if v.to_bus_stop else _lot_ahead(v)
+	var stop := curb_stop_mm()
+	if v.to_bus_stop and not paths.bus_stop_path.is_empty():
+		stop = paths.bus_stop_split
+		if _berth1_leaving():
+			var gate := paths.bus_stop_split - BUS_STOP_APPROACH_GATE_MM
+			if v.pos_mm <= gate:
+				stop = gate
+	elif is_bus:
+		stop = bus_stop_mm()
 	if spot >= 0:
 		stop = lot_spot(spot).branch_mm
 	var local_leader := paths.axis_to_bus_in(leader) if is_bus and leader < FAR_MM else leader
@@ -968,6 +1190,20 @@ func _drive_road_in(
 
 
 func _pull_into_curb(v: LandsideVehicle, waiting: int) -> void:
+	if v.to_bus_stop:
+		if (
+			_bus_stop_holder != 0
+			or paths.bus_stop_path.is_empty()
+			or _berth1_leaving()
+			or v.pos_mm < paths.bus_stop_split
+		):
+			_set_moving(v, true)
+			return
+		_bus_stop_holder = v.id
+		v.lane = LandsideVehicle.Lane.BUS_STOP
+		v.stop = -1
+		_set_stage(v, LandsideVehicle.Stage.DRIVE)
+		return
 	if v.kind == LandsideVehicle.Kind.BUS:
 		var bay := _free_bus_bay(v.pos_mm, waiting)
 		if bay < 0:
@@ -1029,12 +1265,20 @@ func _pull_in(
 
 
 func _board_curb_pickup(v: LandsideVehicle) -> int:
+	return _board_pickup_from(v, _curb_waiters)
+
+
+func _board_bus_pickup(v: LandsideVehicle) -> int:
+	return _board_pickup_from(v, _bus_waiters)
+
+
+func _board_pickup_from(v: LandsideVehicle, waiters: Array[int]) -> int:
 	var cap: int = int(LandsideVehicle.MAX_PARTY[v.kind]) - v.pickup_boarded
-	if cap <= 0 or _curb_waiters.is_empty():
+	if cap <= 0 or waiters.is_empty():
 		return 0
 	var boarded: Array[int] = []
-	while boarded.size() < cap and not _curb_waiters.is_empty():
-		boarded.append(_curb_waiters.pop_front())
+	while boarded.size() < cap and not waiters.is_empty():
+		boarded.append(waiters.pop_front())
 	v.pickup_boarded += boarded.size()
 	picked_up.append({"vehicle": v.id, "passengers": boarded})
 	return boarded.size()
@@ -1054,10 +1298,19 @@ func _pull_out(v: LandsideVehicle, leader: int, leader_kind: LandsideVehicle.Kin
 	var room := join + leader - gap - join_axis
 	var out_cap := end
 	var enter_axis := paths.road_out_axis(0, is_bus)
+	var v_axis := _leave_out_axis(v)
 	for o in _members(LandsideVehicle.Lane.ROAD_OUT, -1):
 		var o_axis := paths.road_out_axis(o.pos_mm, o.kind == LandsideVehicle.Kind.BUS)
+		if is_bus and o_axis < v_axis - MERGE_LEAD_MARGIN_MM:
+			continue
 		var deficit := maxi(0, enter_axis + gap_between(o.kind, v.kind) - o_axis)
 		out_cap = mini(out_cap, end - deficit)
+	if is_bus and _bus_stop_holder != 0:
+		var bs := get_vehicle(_bus_stop_holder)
+		if bs != null and bs.stage == LandsideVehicle.Stage.LEAVE:
+			var o_rem := paths.bus_stop_end - bs.pos_mm
+			if o_rem < end - v.pos_mm:
+				out_cap = mini(out_cap, end - o_rem - BUS_BUS_GAP_MM)
 	v.pos_mm = maxi(v.pos_mm, mini(mini(v.pos_mm + SPEED_MM, out_cap), room))
 	if v.pos_mm >= join:
 		_release_berths(v)
@@ -1096,6 +1349,18 @@ func _axis(v: LandsideVehicle) -> int:
 		if v.pos_mm <= paths.bay_split[bay]:
 			return paths.bus_in_to_axis(v.pos_mm)
 		if v.pos_mm > paths.bay_stand[bay]:
+			if v.pos_mm <= paths.bay_join[bay]:
+				var span := maxi(paths.bay_join[bay] - paths.bay_stand[bay], 1)
+				return (
+					paths.bay_mm[bay]
+					+ roundi(
+						(
+							float(paths.bay_join_axis[bay] - paths.bay_mm[bay])
+							* float(v.pos_mm - paths.bay_stand[bay])
+							/ float(span)
+						)
+					)
+				)
 			return paths.bay_join_axis[bay] + v.pos_mm - paths.bay_join[bay]
 		return paths.bay_mm[bay] - (paths.bay_stand[bay] - v.pos_mm)
 	var i := v.stop
@@ -1134,6 +1399,10 @@ func _berth_mm_of(v: LandsideVehicle) -> int:
 ## gap once it moves.
 func _merge_clear(v: LandsideVehicle) -> bool:
 	var is_bus := v.kind == LandsideVehicle.Kind.BUS
+	if not is_bus and v.stop == 1 and _bus_stop_blocked_for_berth1():
+		return false
+	var parallel := paths.has_parallel_forecourt()
+	var pass_mm := paths.forecourt_pass_axis_mm()
 	@warning_ignore("integer_division")
 	var bay := v.stop / 2
 	var b := paths.bay_mm[bay] if is_bus else _berth_mm[v.stop]
@@ -1149,9 +1418,16 @@ func _merge_clear(v: LandsideVehicle) -> bool:
 		):
 			continue
 		var axis := _axis(o)
+		var o_parallel := (
+			o.kind == LandsideVehicle.Kind.BUS and o.lane == LandsideVehicle.Lane.ROAD_IN
+		)
+		if parallel and not is_bus and o_parallel and axis >= pass_mm:
+			continue
 		var ahead_to := join_mm + gap_between(o.kind, v.kind)
 		if axis >= b and axis <= ahead_to:
 			return false
+		if is_bus:
+			continue
 		var behind_from := b - gap_between(v.kind, o.kind) - slack - SPEED_MM
 		if (
 			axis < behind_from
@@ -1196,9 +1472,37 @@ func _drive(
 	v: LandsideVehicle, leader: int, stop: int, leader_kind := LandsideVehicle.Kind.CAR
 ) -> bool:
 	var gap := gap_between(leader_kind, v.kind)
-	var reach := mini(v.pos_mm + SPEED_MM, stop)
+	var reach := mini(v.pos_mm + _step_speed(v), stop)
 	v.pos_mm = maxi(v.pos_mm, mini(reach, leader - gap))
 	return leader - gap < reach
+
+
+func _step_speed(v: LandsideVehicle) -> int:
+	if (
+		v.lane == LandsideVehicle.Lane.ROAD_IN
+		or v.lane == LandsideVehicle.Lane.ROAD_OUT
+		or v.lane == LandsideVehicle.Lane.LOT_EXIT
+	):
+		if absf(world_position(v).x) > OUTER_ROAD_X:
+			return OUTER_ROAD_SPEED_MM
+	return SPEED_MM
+
+
+func _road_in_ticks(to_mm: int, is_bus := false) -> int:
+	if definition == null:
+		return _ticks(to_mm)
+	var road := paths.bus_road_in if is_bus else definition.road_in
+	if road.size() < 2 or absf(road[0].x) <= OUTER_ROAD_X:
+		return _ticks(to_mm)
+	var outer_mm := 0
+	var p0 := road[0]
+	var p1 := road[1]
+	if absf(p0.x) > OUTER_ROAD_X and absf(p1.x) <= OUTER_ROAD_X and not is_equal_approx(p0.x, p1.x):
+		var frac := (absf(p0.x) - OUTER_ROAD_X) / absf(p0.x - p1.x)
+		outer_mm = mini(to_mm, ceili(p0.distance_to(p1) * 1000.0 * frac))
+	var t_out := ceili(float(outer_mm) / OUTER_ROAD_SPEED_MM)
+	var pos_after_out := mini(t_out * OUTER_ROAD_SPEED_MM, to_mm)
+	return t_out + _ticks(maxi(to_mm - pos_after_out, 0))
 
 
 static func gap_between(a_kind: LandsideVehicle.Kind, b_kind: LandsideVehicle.Kind) -> int:
@@ -1510,9 +1814,56 @@ func _lane_clear(
 			if lane == LandsideVehicle.Lane.ROAD_OUT
 			else v.pos_mm
 		)
+		if (
+			lane == LandsideVehicle.Lane.ROAD_OUT
+			and follower_kind == LandsideVehicle.Kind.BUS
+			and pos < enter_axis - gap_between(follower_kind, v.kind)
+		):
+			continue
 		if pos < enter_axis + gap_between(v.kind, follower_kind):
 			return false
 	return true
+
+
+func _leave_out_axis(v: LandsideVehicle) -> int:
+	if v.lane == LandsideVehicle.Lane.BUS_STOP:
+		return paths.road_out_axis(0, true) - (paths.bus_stop_end - v.pos_mm)
+	if v.lane == LandsideVehicle.Lane.BERTH:
+		if v.kind == LandsideVehicle.Kind.BUS:
+			@warning_ignore("integer_division")
+			return paths.road_out_axis(0, true) - (paths.bay_end[v.stop / 2] - v.pos_mm)
+		return -(paths.berth_end[v.stop] - v.pos_mm)
+	return paths.road_out_axis(v.pos_mm, v.kind == LandsideVehicle.Kind.BUS)
+
+
+func _berth1_leaving() -> bool:
+	for o in _vehicles:
+		if (
+			o.lane == LandsideVehicle.Lane.BERTH
+			and o.kind != LandsideVehicle.Kind.BUS
+			and o.stop == 1
+			and o.stage == LandsideVehicle.Stage.LEAVE
+			and o.pos_mm < paths.berth_end[1]
+		):
+			return true
+	return false
+
+
+func _bus_stop_blocked_for_berth1() -> bool:
+	if _bus_stop_holder != 0:
+		var bs := get_vehicle(_bus_stop_holder)
+		if bs != null and bs.pos_mm < paths.bus_stop_stand + 7000:
+			return true
+	if paths.bus_stop_path.is_empty():
+		return false
+	for o in _vehicles:
+		if (
+			o.lane == LandsideVehicle.Lane.ROAD_IN
+			and o.to_bus_stop
+			and o.pos_mm >= paths.bus_stop_split - BUS_STOP_APPROACH_GATE_MM
+		):
+			return true
+	return false
 
 
 func _apply_lot_kind(spot: int, kind: LandsideLotSpot.Kind) -> void:
@@ -1537,6 +1888,7 @@ static func _default_lot_kinds(with_definition: LandsideDefinition) -> Array[int
 ## a berth is held until its car is back on the road line, a slot until its car
 ## starts to pull out.
 func _rederive() -> void:
+	_bus_stop_holder = 0
 	_berths.resize(definition.berth_count())
 	_berths.fill(0)
 	_berth_mm.clear()
@@ -1560,5 +1912,7 @@ func _rederive() -> void:
 				_berths[v.stop] = v.id
 				if v.kind == LandsideVehicle.Kind.BUS and v.stop + 1 < _berths.size():
 					_berths[v.stop + 1] = v.id
+		elif v.lane == LandsideVehicle.Lane.BUS_STOP:
+			_bus_stop_holder = v.id
 		elif LandsideSnapshot.holds_slot(v):
 			_slots[v.lot][v.stop] = v.id

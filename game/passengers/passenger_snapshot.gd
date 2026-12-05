@@ -94,6 +94,7 @@ const BOOL_FIELDS := [
 	"bus_nudged",
 	"arrival_done",
 	"wants_parked_car",
+	"wants_bus_pickup",
 	"has_claimed_bag",
 ]
 
@@ -452,7 +453,12 @@ static func _passenger(entry: Variant, grid: BuildGrid, next_id: int) -> Passeng
 		and pickup_links_ok
 		and (
 			p.direction == Passenger.Direction.ARRIVING
-			or (not p.wants_parked_car and p.pickup_vehicle == 0 and p.pickup_berth == -1)
+			or (
+				not p.wants_parked_car
+				and not p.wants_bus_pickup
+				and p.pickup_vehicle == 0
+				and p.pickup_berth == -1
+			)
 		)
 	)
 	var claim_ok := (

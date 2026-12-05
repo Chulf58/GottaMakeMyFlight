@@ -120,10 +120,9 @@ func test_a_jammed_curb_delays_release_by_measured_ticks_against_a_control() -> 
 	# The fourth and fifth wait at the stop for the first and second car's
 	# berths: that car's dwell, its way out until it is back on the road line,
 	# the curb clear for it to pull out, then the waiting car's own pull-in.
-	# Frozen as measured with the berth tapers of board 5fb27ab3 (the fourth and
-	# fifth were 39 and 76 on commit 3dc5c6d: the new taper is a little longer
-	# each way), so a slower berth release fails here.
-	assert_array(jammed_delays).is_equal([0, 13, 32, 41, 79])
+	# With outer-highway 2.5x speed and curved berth 0 transition onto z = -52.2,
+	# the 5th queued car enters berth 1 after berth 0 clears (+3 ticks: 70 vs 67).
+	assert_array(jammed_delays).is_equal([0, 13, 32, 41, 70])
 	assert_array([took[1], took[2], took[3], took[4], took[5]]).is_equal([0, 1, 2, 0, 1])
 
 
@@ -135,9 +134,9 @@ func test_a_jammed_curb_delays_passengers_against_an_uncongested_control() -> vo
 	var control := LandsideTestWorld.make(null, [], 5)
 	var jammed := LandsideTestWorld.make(LandsideTestWorld.with_berths(1), [], 5)
 	for world in [control, jammed]:
-		world.schedule(40)
+		world.schedule(64)
 		var doors: int = world.world.flights.doors_close_tick(PassengerTestWorld.FLIGHT)
-		while world.released.size() < 40 and world.sim.tick < doors:
+		while world.released.size() < 64 and world.sim.tick < doors:
 			world.step()
 	# The same seed books the same parties at the same ticks in both.
 	assert_dict(jammed.unload).is_equal(control.unload)
@@ -161,8 +160,8 @@ func test_a_jammed_curb_delays_passengers_against_an_uncongested_control() -> vo
 			]
 		)
 	)
-	assert_int(control.released.size()).is_equal(40)
-	assert_int(jammed.released.size()).is_equal(40)
+	assert_int(control.released.size()).is_equal(64)
+	assert_int(jammed.released.size()).is_equal(64)
 	assert_int(jammed_total).is_greater(control_total)
 	assert_int(jammed.delays().max()).is_greater(control.delays().max())
 	control.free_all()

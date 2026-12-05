@@ -14,7 +14,7 @@ enum Intent { DROP, PARK, PICKUP }
 ## could not move a full step); DWELL is in a curb berth; PARKED in a slot;
 ## LEAVE on road_out or a lot's exit lane.
 enum Stage { DRIVE, QUEUE, DWELL, LEAVE, PARKED }
-enum Lane { ROAD_IN, ACCESS, ROAD_OUT, LOT_EXIT, BERTH, SLOT }
+enum Lane { ROAD_IN, ACCESS, ROAD_OUT, LOT_EXIT, BERTH, SLOT, BUS_STOP }
 
 const MAX_PARTY := {Kind.TAXI: 2, Kind.CAR: 4, Kind.BUS: 12}
 
@@ -43,5 +43,7 @@ var release_wait := 0
 var claimants: Array[int] = []
 ## True once a claimant boarded this parked car and it is ready to pull out.
 var pickup_ready := false
-## Count of arriving passengers that boarded this PICKUP taxi at the curb.
+## Count of arriving passengers that boarded this PICKUP vehicle.
 var pickup_boarded := 0
+## True when a Kind.BUS targets the dedicated Starter Bus Stop (Lane.BUS_STOP).
+var to_bus_stop := false

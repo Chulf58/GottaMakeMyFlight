@@ -62,7 +62,7 @@ func test_bookings_still_on_the_road_at_doors_close_are_missed_once_with_the_new
 	assert_int(_land.sim.pending_spawns()).is_equal(0)
 	# The cars drive on empty: nobody gets out and nothing is counted again.
 	# With SMALL_FLIGHT_MAX_PARTY = 2, 6 bookings form 5 cars draining through 2 curb berths.
-	_land.run_to(DOORS + 900)
+	_land.run_to(DOORS + 1600)
 	assert_int(_land.sim.passenger_ids().size()).is_equal(0)
 	assert_int(_land.released.size()).is_equal(0)
 	assert_int(_land.sim.missed_count()).is_equal(BOOKED)

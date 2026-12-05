@@ -299,7 +299,7 @@ func test_immediate_release_on_no_route_clear_path_and_stage_exit() -> void:
 
 
 func test_save_load_parity_without_save_version_bump() -> void:
-	assert_int(PassengerSim.SAVE_VERSION).is_equal(45)
+	assert_int(PassengerSim.SAVE_VERSION).is_equal(46)
 	_world = _site_world(59)
 	var sim := _world.sim
 	var exit_id := sim.layout.exits[0]
@@ -599,7 +599,7 @@ func test_to_road_exit_immediate_release_and_mid_tick_invalidation() -> void:
 
 
 func test_to_road_exit_save_load_parity_without_save_version_bump() -> void:
-	assert_int(PassengerSim.SAVE_VERSION).is_equal(45)
+	assert_int(PassengerSim.SAVE_VERSION).is_equal(46)
 	_world = _site_world(89)
 	var sim := _world.sim
 	var ent_id := sim.layout.passenger_entrances[0]

@@ -285,6 +285,7 @@ static func _build_cache_entry(
 			and q.apron_mm < q.apron_total_mm()
 			and q.stuck != Passenger.Stuck.NO_ROUTE
 			and q.stage != Passenger.Stage.WAIT_CURB_PICKUP
+			and q.stage != Passenger.Stage.WAIT_BUS_PICKUP
 		)
 		return LocalAvoidance.build_outdoor_entry(sim, q, Vector2(pos3.x, pos3.z), pos3.y, moving)
 	return _build_indoor_entry(sim, q, origin2, obs_cache, doors)

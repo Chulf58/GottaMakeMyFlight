@@ -6,7 +6,7 @@ extends GdUnitTestSuite
 ## tick through doors close. Parked cars keep their absolute leave ticks, so
 ## a loaded lot empties on the same ticks as the control's.
 
-const BOOKED := 40
+const BOOKED := 60
 const SEED := 8
 
 var _a: LandsideTestWorld
