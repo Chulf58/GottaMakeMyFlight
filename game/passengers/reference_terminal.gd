@@ -55,7 +55,14 @@ static func _edits() -> Array[BuildEdit]:
 			out.append(BuildEdit.paint_floor(Vector2i(x, y), BuildGrid.FLOOR_TILE, 1))
 	for x in range(FLOOR_MIN.x, FLOOR_MAX.x + 1):
 		if x != EXIT_CELL.x:
-			out.append(BuildEdit.place_wall(Vector2i(x, FLOOR_MIN.y), BuildGrid.Side.NORTH))
+			var north_kind := (
+				BuildGrid.WallKind.PLAIN
+				if x == FLOOR_MIN.x or x == FLOOR_MAX.x
+				else BuildGrid.WallKind.GLASS
+			)
+			out.append(
+				BuildEdit.place_wall(Vector2i(x, FLOOR_MIN.y), BuildGrid.Side.NORTH, north_kind)
+			)
 		if x != ENTRANCE_CELL.x:
 			out.append(BuildEdit.place_wall(Vector2i(x, FLOOR_MAX.y), BuildGrid.Side.SOUTH))
 		if not SCANNER_XS.has(x):

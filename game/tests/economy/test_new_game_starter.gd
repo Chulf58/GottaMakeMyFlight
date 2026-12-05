@@ -66,6 +66,15 @@ static func _read(main: Node) -> Dictionary:
 	for x in range(ReferenceTerminal.FLOOR_MIN.x, ReferenceTerminal.FLOOR_MAX.x + 1):
 		if grid.has_wall(Vector2i(x, ReferenceTerminal.DIVIDER_Y) + shift, BuildGrid.Side.NORTH):
 			divider += 1
+	var north_glass := 0
+	for x in range(ReferenceTerminal.FLOOR_MIN.x, ReferenceTerminal.FLOOR_MAX.x + 1):
+		if x == ReferenceTerminal.EXIT_CELL.x:
+			continue
+		if (
+			grid.wall_kind(Vector2i(x, ReferenceTerminal.FLOOR_MIN.y) + shift, BuildGrid.Side.NORTH)
+			== BuildGrid.WallKind.GLASS
+		):
+			north_glass += 1
 	return {
 		"floors": floors,
 		"desks": (kinds["desks"] as Array).size(),
@@ -74,6 +83,7 @@ static func _read(main: Node) -> Dictionary:
 		"entrances": (kinds["entrances"] as Array).size(),
 		"exits": (kinds["exits"] as Array).size(),
 		"divider": divider,
+		"north_glass": north_glass,
 		"snapshot": JSON.stringify(grid.to_snapshot()),
 	}
 
@@ -126,6 +136,7 @@ func test_a_new_game_starts_with_the_shell_once() -> void:
 	assert_int(_boot["floors"]).is_equal(16 * 16)
 	assert_int(_boot["entrances"]).is_equal(1)
 	assert_int(_boot["exits"]).is_equal(1)
+	assert_int(_boot["north_glass"]).is_equal(13)
 
 
 func test_the_shell_has_no_desks_scanners_seats_or_divider() -> void:

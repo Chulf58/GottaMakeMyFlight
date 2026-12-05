@@ -71,15 +71,24 @@ func test_the_shell_floors_the_reference_footprint_and_walls_it_in() -> void:
 	assert_int(grid.floor_at(low)).is_not_equal(BuildGrid.FLOOR_NONE)
 	assert_int(grid.floor_at(high)).is_not_equal(BuildGrid.FLOOR_NONE)
 	for x in range(low.x, high.x + 1):
-		assert_bool(grid.has_wall(Vector2i(x, low.y), BuildGrid.Side.NORTH)).is_equal(
+		var north_cell := Vector2i(x, low.y)
+		assert_bool(grid.has_wall(north_cell, BuildGrid.Side.NORTH)).is_equal(
 			x != ReferenceTerminal.EXIT_CELL.x
 		)
+		if x != ReferenceTerminal.EXIT_CELL.x:
+			var expected_kind := (
+				BuildGrid.WallKind.PLAIN if x == low.x or x == high.x else BuildGrid.WallKind.GLASS
+			)
+			assert_int(grid.wall_kind(north_cell, BuildGrid.Side.NORTH)).is_equal(expected_kind)
 		assert_bool(grid.has_wall(Vector2i(x, high.y), BuildGrid.Side.SOUTH)).is_equal(
 			x != ReferenceTerminal.ENTRANCE_CELL.x
 		)
 	for y in range(low.y, high.y + 1):
 		assert_bool(grid.has_wall(Vector2i(low.x, y), BuildGrid.Side.WEST)).is_true()
 		assert_bool(grid.has_wall(Vector2i(high.x, y), BuildGrid.Side.EAST)).is_true()
+	for y in range(low.y, high.y + 1):
+		for x in range(low.x, high.x + 1):
+			assert_bool(grid.is_indoor(Vector2i(x, y))).is_true()
 
 
 func test_the_shell_has_one_entrance_one_exit_and_no_desks() -> void:
@@ -119,10 +128,12 @@ func test_every_shell_piece_is_saved_at_its_price() -> void:
 
 
 func test_the_shell_costs_floor_walls_and_two_doors() -> void:
-	var walls := 2 * 16 - 2 + 2 * 16
+	var glass_walls := 13
+	var plain_walls := 2 * 16 - 2 + 2 * 16 - glass_walls
 	var expected := (
 		FLOOR_CELLS * PriceTable.price_of_floor()
-		+ walls * PriceTable.price_of_wall(BuildGrid.WallKind.PLAIN)
+		+ plain_walls * PriceTable.price_of_wall(BuildGrid.WallKind.PLAIN)
+		+ glass_walls * PriceTable.price_of_wall(BuildGrid.WallKind.GLASS)
 		+ PriceTable.price_of_object(&"entrance_door")
 		+ PriceTable.price_of_object(&"exit_door")
 	)
@@ -132,14 +143,21 @@ func test_the_shell_costs_floor_walls_and_two_doors() -> void:
 func test_demolishing_a_starter_wall_refunds_half_its_price() -> void:
 	var grid := _shell_grid()
 	var wallet := Wallet.new()
-	var cell := Vector2i(ReferenceTerminal.FLOOR_MIN.x + 1, ReferenceTerminal.FLOOR_MIN.y)
-	var price := PriceTable.price_of_wall(BuildGrid.WallKind.PLAIN)
-	assert_int(grid.wall_paid(cell, BuildGrid.Side.NORTH)).is_equal(price)
-	var plan: Array[BuildEdit] = [BuildEdit.remove_wall(cell, BuildGrid.Side.NORTH)]
+	var glass_cell := Vector2i(ReferenceTerminal.FLOOR_MIN.x + 1, ReferenceTerminal.FLOOR_MIN.y)
+	var glass_price := PriceTable.price_of_wall(BuildGrid.WallKind.GLASS)
+	assert_int(grid.wall_paid(glass_cell, BuildGrid.Side.NORTH)).is_equal(glass_price)
+	var plain_cell := Vector2i(ReferenceTerminal.FLOOR_MIN.x, ReferenceTerminal.FLOOR_MIN.y)
+	var plain_price := PriceTable.price_of_wall(BuildGrid.WallKind.PLAIN)
+	assert_int(grid.wall_paid(plain_cell, BuildGrid.Side.NORTH)).is_equal(plain_price)
+	var plan: Array[BuildEdit] = [
+		BuildEdit.remove_wall(glass_cell, BuildGrid.Side.NORTH),
+		BuildEdit.remove_wall(plain_cell, BuildGrid.Side.NORTH),
+	]
 	var result := BuildTransaction.commit_plan(grid, plan, wallet)
 	assert_bool(result.ok).is_true()
-	assert_int(wallet.balance).is_equal(PriceTable.refund_of(price))
-	assert_int(wallet.balance).is_equal(price / 2)
+	var expected_refund := PriceTable.refund_of(glass_price) + PriceTable.refund_of(plain_price)
+	assert_int(wallet.balance).is_equal(expected_refund)
+	assert_int(wallet.balance).is_equal(glass_price / 2 + plain_price / 2)
 
 
 func test_demolishing_the_starter_entrance_refunds_half_its_price() -> void:

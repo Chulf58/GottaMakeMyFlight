@@ -309,3 +309,59 @@ func test_break_room_kit_is_spacious_indoor_lounge_and_room_type_accepts_seating
 	var spots := StaffBreakRooms.spots_in(_mode.grid, room_id)
 	assert_int(spots.size()).is_greater_equal(8)
 	assert_bool(_mode.undo().ok).is_true()
+
+
+func test_roomy_kits_include_greenery_without_blocking_cells_or_raising_tier() -> void:
+	var expected_tiers := {&"cafe": 2, &"bar": 3, &"restaurant": 3, &"lounge": 3}
+	var plant_defs := [&"plant_pot_1a", &"plant_pot_2a"]
+	var centre := Vector2i(12, 12)
+	for kit_id: StringName in expected_tiers:
+		assert_int(StarterRoomKits.max_tier(kit_id)).is_equal(expected_tiers[kit_id])
+		var kit := StarterRoomKits.get_kit(kit_id)
+		var has_plant := false
+		for piece: Dictionary in kit["pieces"]:
+			if plant_defs.has(piece["def"]):
+				has_plant = true
+				break
+		assert_bool(has_plant).override_failure_message("%s missing greenery" % kit_id).is_true()
+
+		for turns in 4:
+			var tag := "%s turn=%d" % [kit_id, turns]
+			var room_id := _place_kit(kit_id, centre, turns)
+			var grid := _mode.grid
+			var area: Rect2i = grid.get_room(room_id)["rect"]
+			var door := StarterRoomKits.door_edge(kit_id, centre, turns)
+			var door_cell: Vector2i = door["cell"]
+			var plant_cells := {}
+			var reserved_cells := {door_cell: true}
+			for oid in grid.object_ids():
+				var rec := grid.get_object(oid)
+				var def_id := StringName(rec["def"])
+				if def_id == &"entrance_door":
+					continue
+				var def := BuildCatalog.get_def(def_id)
+				var anchor: Vector2i = rec["anchor"]
+				var facing: int = rec["facing"]
+				if plant_defs.has(def_id):
+					for cell in def.footprint(anchor, facing):
+						assert_bool(area.has_point(cell)).override_failure_message(tag).is_true()
+						assert_bool(plant_cells.has(cell)).is_false()
+						plant_cells[cell] = true
+				else:
+					for cell in def.footprint(anchor, facing):
+						reserved_cells[cell] = true
+					var inter := def.interaction_cell(anchor, facing)
+					if inter != BuildObjectDef.NO_CELL:
+						reserved_cells[inter] = true
+					for seat in def.seat_descriptors(anchor, facing):
+						reserved_cells[seat["approach"]] = true
+					if ShopCounters.is_counter(grid, oid):
+						reserved_cells[ShopCounters.spot(grid, oid)] = true
+			for pcell: Vector2i in plant_cells:
+				(
+					assert_bool(reserved_cells.has(pcell))
+					. override_failure_message("%s plant overlaps %s" % [tag, pcell])
+					. is_false()
+				)
+			assert_bool(RoomRules.status(grid, room_id).ok).override_failure_message(tag).is_true()
+			assert_bool(_mode.undo().ok).override_failure_message(tag).is_true()
