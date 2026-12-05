@@ -127,16 +127,45 @@ const ON_HIPS_M: Array[Vector4] = [
 	Vector4(0.085, 0.03, 0.174, 1.0),
 ]
 
+## Per body (PassengerLooks.BODIES): worn shoulder-strap bar offsets (outward m,
+## upward m from Arm joint) so Strap_Pad rests directly on each character's
+## shoulder surface with zero body-mesh hits across idle, walk, 1-bag and 2-bag.
+const SHOULDER_ON_JOINT_M: Array[Vector2] = [
+	Vector2(0.016, 0.020),
+	Vector2(0.022, 0.034),
+	Vector2(0.016, 0.020),
+	Vector2(0.016, 0.020),
+	Vector2(0.016, 0.020),
+	Vector2(0.016, 0.020),
+	Vector2(0.016, 0.020),
+	Vector2(0.016, 0.020),
+	Vector2(0.016, 0.020),
+	Vector2(0.014, 0.022),
+	Vector2(0.014, 0.022),
+	Vector2(0.014, 0.022),
+	Vector2(0.014, 0.022),
+	Vector2(0.018, 0.028),
+	Vector2(0.014, 0.022),
+	Vector2(0.014, 0.022),
+	Vector2(0.014, 0.022),
+	Vector2(0.014, 0.022),
+	Vector2(0.014, 0.022),
+]
+## Extra bar lift/outward per unit (1.0 - scale_by) when a smaller two-bag strap
+## scales Strap_Reach's arch down over a full-sized shoulder.
+const STRAP_TWO_BAG_OUT_M := 0.016
+const STRAP_TWO_BAG_OVER_M := 0.022
+
 
 ## A shoulder bag hung on the shoulder of `side` (0 right, 1 left) of a body
 ## turned to `yaw` at `centre`, whose Arm bone is at `joint`: its strap bar
-## tracks `joint` directly (STRAP_SHOULDER_OUT_M out and STRAP_OVER_ARM_M up),
-## while the bag's top rim hangs STRAP_M below outside the hip (using the
-## upright shoulder's offset `joint - shift` plus STRAP_HIP_CLEAR_M, at least
-## STRAP_OUT_M), tilting the bottom slightly outward when the shoulder is
-## narrower or stoops inward (`shift`, stoop_shift()). `strap_base` is
-## Strap_Reach's position in the bag. Returns [transform, the strap length in
-## the bag's units].
+## tracks `joint` directly (per-body SHOULDER_ON_JOINT_M or STRAP_SHOULDER_OUT_M
+## out and STRAP_OVER_ARM_M up), while the bag's top rim hangs STRAP_M below
+## outside the hip (using the upright shoulder's offset `joint - shift` plus
+## STRAP_HIP_CLEAR_M, at least STRAP_OUT_M), tilting the bottom slightly outward
+## when the shoulder is narrower or stoops inward (`shift`, stoop_shift()).
+## `strap_base` is Strap_Reach's position in the bag. Returns [transform, the
+## strap length in the bag's units].
 static func shoulder(
 	joint: Vector3,
 	centre: Vector3,
@@ -144,18 +173,30 @@ static func shoulder(
 	side: int,
 	scale_by: float,
 	strap_base: Vector3,
-	shift := Vector3.ZERO
+	shift := Vector3.ZERO,
+	clear := 0.0,
+	body := -1
 ) -> Array:
 	var turn := Basis(Vector3.UP, yaw)
 	var out := turn * (Vector3.LEFT if side == 0 else Vector3.RIGHT)
 	var forward := turn * Vector3.BACK
-	var bar := (
-		joint + out * CarryOnProps.STRAP_SHOULDER_OUT_M + Vector3.UP * CarryOnProps.STRAP_OVER_ARM_M
+	var base := (
+		SHOULDER_ON_JOINT_M[body]
+		if body >= 0 and body < SHOULDER_ON_JOINT_M.size()
+		else Vector2(CarryOnProps.STRAP_SHOULDER_OUT_M, CarryOnProps.STRAP_OVER_ARM_M)
 	)
+	var shrink := maxf(1.0 - scale_by, 0.0)
+	var sh_out := lerpf(
+		base.x + shrink * STRAP_TWO_BAG_OUT_M, CarryOnProps.STRAP_PICKUP_OUT_M, clear
+	)
+	var over_arm := lerpf(
+		base.y + shrink * STRAP_TWO_BAG_OVER_M, CarryOnProps.STRAP_PICKUP_OVER_M, clear
+	)
+	var hip_clear := lerpf(CarryOnProps.STRAP_HIP_CLEAR_M, CarryOnProps.STRAP_PICKUP_HIP_M, clear)
+	var bar := joint + out * sh_out + Vector3.UP * over_arm
 	var upright_rel := joint - shift - centre
 	var hip_out := (
-		maxf(upright_rel.dot(out) + CarryOnProps.STRAP_HIP_CLEAR_M, CarryOnProps.STRAP_OUT_M)
-		+ maxf(shift.dot(out), 0.0)
+		maxf(upright_rel.dot(out) + hip_clear, CarryOnProps.STRAP_OUT_M) + maxf(shift.dot(out), 0.0)
 	)
 	var hang := centre + out * hip_out + forward * (joint - centre).dot(forward)
 	hang.y = bar.y
