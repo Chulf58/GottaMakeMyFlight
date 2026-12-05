@@ -136,6 +136,8 @@ var _floor_version := 0
 var _wall_version := 0
 var _enclosure_version := 0
 var _route_version := 0
+var _room_version := 0
+var _zone_version := 0
 var _grid_version := 0
 ## Object id -> {"def": StringName, "anchor": Vector2i, "facing": int}.
 var _objects: Dictionary = {}
@@ -327,6 +329,14 @@ func enclosure_version() -> int:
 
 func route_version() -> int:
 	return _route_version
+
+
+func room_version() -> int:
+	return _room_version
+
+
+func zone_version() -> int:
+	return _zone_version
 
 
 ## Token identifying this grid and its outdoor-route-relevant structural state
@@ -846,6 +856,8 @@ func _commit(edit: BuildEdit) -> BuildResult:
 			var had_floor := _floor[floor_i] != FLOOR_NONE
 			if _floor[floor_i] != edit.floor_type:
 				_floor_version += 1
+			if _zone[floor_i] != edit.zone_id:
+				_zone_version += 1
 			if not had_floor:
 				_enclosure_version += 1
 				_route_version += 1
@@ -855,9 +867,12 @@ func _commit(edit: BuildEdit) -> BuildResult:
 			_divider_doors_stale = true
 			result.dirty_cells = [edit.cell]
 		BuildEdit.Kind.REMOVE_FLOOR:
-			_floor[_index(edit.cell)] = FLOOR_NONE
-			_zone[_index(edit.cell)] = 0
-			_floor_paid[_index(edit.cell)] = 0
+			var floor_i := _index(edit.cell)
+			if _zone[floor_i] != 0:
+				_zone_version += 1
+			_floor[floor_i] = FLOOR_NONE
+			_zone[floor_i] = 0
+			_floor_paid[floor_i] = 0
 			_floor_version += 1
 			_enclosure_version += 1
 			_route_version += 1
@@ -938,12 +953,15 @@ func _commit(edit: BuildEdit) -> BuildResult:
 				result.room_id = _next_room_id
 				_next_room_id += 1
 			_insert_room(result.room_id, edit.room_type, Rect2i(edit.cell, edit.room_size))
+			_room_version += 1
 		BuildEdit.Kind.REMOVE_ROOM:
 			result.room_id = edit.room_id
 			_erase_room(edit.room_id)
+			_room_version += 1
 		BuildEdit.Kind.RESIZE_ROOM:
 			result.room_id = edit.room_id
 			_resize_room(edit.room_id, Rect2i(edit.cell, edit.room_size))
+			_room_version += 1
 		BuildEdit.Kind.RESHAPE_BELT:
 			# Same id, anchor and saved price; every belt piece is one cell.
 			result.object_id = object_at(edit.cell)
@@ -1139,6 +1157,8 @@ func _bump_versions() -> void:
 	_wall_version += 1
 	_enclosure_version += 1
 	_route_version += 1
+	_room_version += 1
+	_zone_version += 1
 	_grid_version += 1
 	_handoff_edit = null
 	_handoff_version = -1

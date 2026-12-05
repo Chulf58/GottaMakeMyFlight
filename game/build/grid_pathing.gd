@@ -93,42 +93,60 @@ static func divider_doors(grid: BuildGrid) -> Dictionary:
 	return blocked
 
 
-## True when any walkable cell inside `area` sits in a trusted airside zone
-## (reachable from an airside anchor without crossing landside/divider doors,
-## while entrances exist).
-static func is_airside_area(grid: BuildGrid, area: Rect2i) -> bool:
-	if grid == null or area.size.x <= 0 or area.size.y <= 0:
-		return false
+## Packed w * h mask of cells whose doorless component is airside (1 = airside,
+## 0 = landside or outdoor). Returns all zeros when no entrance or no airside
+## anchor exists.
+static func airside_cells(grid: BuildGrid) -> PackedByteArray:
+	if grid == null:
+		return PackedByteArray()
+	var w := grid.size.x
+	var out := PackedByteArray()
+	out.resize(w * grid.size.y)
+	out.fill(0)
 	var anchors := _anchors(grid)
 	var entrances: Array[Vector2i] = anchors["entrances"]
-	if entrances.is_empty():
-		return false
-	var built := _doorless_components(grid)
-	var comp: PackedInt32Array = built["comp"]
+	var built := _doorless_components(grid) if not entrances.is_empty() else {}
+	var comp: PackedInt32Array = built.get("comp", PackedInt32Array())
 	if comp.is_empty():
-		return false
+		return out
 	var doors: Array = built["doors"]
-	var w := grid.size.x
 	var land_seeds := {}
 	for cell in entrances:
 		if grid.in_bounds(cell):
 			var c: int = comp[cell.y * w + cell.x]
 			if c >= 0:
 				land_seeds[c] = true
-	if land_seeds.is_empty():
-		return false
-	var air_anchors := _air_anchors(grid, comp, land_seeds, anchors)
+	var air_anchors := (
+		_air_anchors(grid, comp, land_seeds, anchors) if not land_seeds.is_empty() else {}
+	)
 	if air_anchors.is_empty():
-		return false
+		return out
 	var landside := _landside_components(doors, land_seeds, air_anchors)
 	var airside := _airside_components(doors, landside, air_anchors)
+	var area := grid.flood_area()
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			var idx := y * w + x
+			var c: int = comp[idx]
+			if c >= 0 and airside.has(c):
+				out[idx] = 1
+	return out
+
+
+## True when any walkable cell inside `area` sits in a trusted airside zone
+## (reachable from an airside anchor without crossing landside/divider doors,
+## while entrances exist).
+static func is_airside_area(grid: BuildGrid, area: Rect2i) -> bool:
+	if grid == null or area.size.x <= 0 or area.size.y <= 0:
+		return false
+	var airside := airside_cells(grid)
+	if airside.is_empty():
+		return false
+	var w := grid.size.x
 	for y in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):
 			var cell := Vector2i(x, y)
-			if not grid.in_bounds(cell):
-				continue
-			var c: int = comp[y * w + x]
-			if c >= 0 and airside.has(c):
+			if grid.in_bounds(cell) and airside[y * w + x] != 0:
 				return true
 	return false
 

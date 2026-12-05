@@ -75,9 +75,18 @@ var _bin_nodes: Dictionary = {}
 var _arch_nodes: Dictionary = {}
 var _drawn_grid_id := 0
 var _floor_version := -1
+var _zone_version := -1
+var _room_version := -1
 var _wall_version := -1
 var _enclosure_version := -1
 var _wall_kind_source := Callable()
+var _airside_bytes := PackedByteArray()
+var _floor_batches: Dictionary = {}
+var _floor_mats: Dictionary = {}
+var _door_mats_root := Node3D.new()
+var _door_mat_batches: Dictionary = {}
+var _door_mat_bundles: Dictionary = {}
+var _drawn_mats: Dictionary = {}
 var _interior_lights_root := Node3D.new()
 var _interior_lights: Array[OmniLight3D] = []
 var _contact_shadows: MultiMeshInstance3D
@@ -204,6 +213,8 @@ func _ready() -> void:
 	add_child(_contact_shadows)
 	_interior_lights_root.name = "InteriorLights"
 	add_child(_interior_lights_root)
+	_door_mats_root.name = "DoorMats"
+	add_child(_door_mats_root)
 	if _grid != null:
 		_rebuild_interior_lights()
 		_rebuild_contact_shadows()
@@ -396,6 +407,13 @@ func piece_counts() -> Dictionary:
 	for piece in _batches:
 		var batch: Array = _batches[piece]
 		counts[piece] = (batch[0] as MultiMeshInstance3D).multimesh.instance_count
+	if not _floor_batches.is_empty():
+		var floor_total := 0
+		for bucket: StringName in _floor_batches:
+			var batch: Array = _floor_batches[bucket]
+			if not batch.is_empty():
+				floor_total += (batch[0] as MultiMeshInstance3D).multimesh.instance_count
+		counts["floor_tile"] = floor_total
 	return counts
 
 
@@ -410,9 +428,12 @@ func piece_transforms(piece: String) -> Array[Transform3D]:
 func refresh(grid: BuildGrid) -> void:
 	var new_grid := grid.grid_id() != _drawn_grid_id
 	var floor_ver := grid.floor_version()
+	var zone_ver := grid.zone_version()
+	var room_ver := grid.room_version()
 	var wall_ver := grid.wall_version()
 	var enc_ver := grid.enclosure_version()
-	var floor_dirty := new_grid or floor_ver != _floor_version
+	var floor_struct_dirty := new_grid or floor_ver != _floor_version
+	var floor_dirty := floor_struct_dirty or zone_ver != _zone_version or room_ver != _room_version
 	var wall_dirty := new_grid or wall_ver != _wall_version or wall_kind_source != _wall_kind_source
 	var enc_dirty := new_grid or enc_ver != _enclosure_version
 	_grid = grid
@@ -425,7 +446,7 @@ func refresh(grid: BuildGrid) -> void:
 		_bin_nodes.clear()
 		_arch_nodes.clear()
 		_cart_vis.clear()
-	if new_grid or floor_dirty:
+	if floor_struct_dirty:
 		(_area.mesh as PlaneMesh).size = Vector2(grid.size)
 		_area.position = grid.origin + Vector3(grid.size.x / 2.0, AREA_Y, grid.size.y / 2.0)
 		# On the terminal site the ground is the site's paving on owned plots and
@@ -433,9 +454,6 @@ func refresh(grid: BuildGrid) -> void:
 		# as a dark slab (decision site-paving-covers-only-the-owned-land-plots-and-
 		# grows-as-ea).
 		_area.visible = not grid is SiteGrid
-	if floor_dirty:
-		_draw_floors()
-		_floor_version = floor_ver
 	if wall_dirty:
 		_wall_edges = WallCutaway.wall_edges(grid)
 		_wall_kinds.clear()
@@ -448,7 +466,24 @@ func refresh(grid: BuildGrid) -> void:
 	var objects_changed := bool(sync_flags[1])
 	_sync_all_arch_badges()
 	_enclosure_version = enc_ver
-	if floor_dirty or wall_dirty or doors_changed:
+	var airside_check_needed := (
+		floor_struct_dirty or wall_dirty or enc_dirty or doors_changed or objects_changed
+	)
+	if floor_dirty or airside_check_needed:
+		var next_airside := _airside_bytes
+		if airside_check_needed or next_airside.size() != grid.size.x * grid.size.y:
+			next_airside = FloorCoding.airside_display_bytes(grid)
+		if floor_dirty or next_airside != _airside_bytes:
+			_draw_floors(next_airside)
+			_floor_version = floor_ver
+			_zone_version = zone_ver
+			_room_version = room_ver
+			_airside_bytes = next_airside
+		else:
+			_airside_bytes = next_airside
+	if new_grid or doors_changed:
+		_draw_door_mats()
+	if floor_struct_dirty or wall_dirty or doors_changed:
 		_draw_walls()
 		_rebuild_interior_lights()
 	if enc_dirty or objects_changed:
@@ -482,15 +517,114 @@ func _sync_all_arch_badges() -> void:
 		_sync_arch_badge(_arch_nodes[arch_id], lanes.is_fast_track(arch_id))
 
 
-func _draw_floors() -> void:
+func _draw_floors(airside_bytes: PackedByteArray) -> void:
 	floor_rebuilds += 1
-	var transforms: Array[Transform3D] = []
+	var all_transforms: Array[Transform3D] = []
+	var by_bucket: Dictionary = {}
 	for y in _grid.size.y:
 		for x in _grid.size.x:
 			var cell := Vector2i(x, y)
-			if _grid.floor_at(cell) != BuildGrid.FLOOR_NONE:
-				transforms.append(Transform3D(Basis.IDENTITY, _grid.cell_to_world(cell)))
-	_fill({"floor_tile": transforms}, ["floor_tile"])
+			if _grid.floor_at(cell) == BuildGrid.FLOOR_NONE:
+				continue
+			var at := Transform3D(Basis.IDENTITY, _grid.cell_to_world(cell))
+			all_transforms.append(at)
+			var bucket := FloorCoding.bucket_for(_grid, cell, airside_bytes)
+			if not by_bucket.has(bucket):
+				by_bucket[bucket] = []
+			(by_bucket[bucket] as Array).append(at)
+	_drawn["floor_tile"] = all_transforms
+	_ensure_floor_batch(&"landside")
+	for bucket: StringName in by_bucket:
+		_ensure_floor_batch(bucket)
+	var parts := InteriorKit.meshes("floor_tile")
+	for bucket: StringName in _floor_batches:
+		var list: Array = by_bucket.get(bucket, [])
+		var batch: Array = _floor_batches[bucket]
+		for i in parts.size():
+			var mmi := batch[i] as MultiMeshInstance3D
+			mmi.multimesh.instance_count = list.size()
+			mmi.visible = not list.is_empty()
+			for k in list.size():
+				mmi.multimesh.set_instance_transform(k, list[k] * parts[i][1])
+
+
+func _ensure_floor_batch(bucket: StringName) -> Array:
+	if _floor_batches.has(bucket):
+		return _floor_batches[bucket]
+	var batch := []
+	for part in InteriorKit.meshes("floor_tile"):
+		var multimesh := MultiMesh.new()
+		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		multimesh.mesh = part[0]
+		var instance := MultiMeshInstance3D.new()
+		instance.name = "FloorBatch_%s_%d" % [bucket, batch.size()]
+		instance.multimesh = multimesh
+		if part[0] is Mesh:
+			var fmesh := part[0] as Mesh
+			if fmesh.get_surface_count() > 0:
+				var fmat := fmesh.surface_get_material(0)
+				if fmat is ShaderMaterial:
+					var bmat := (
+						(
+							_floor_mats.get(bucket) as ShaderMaterial
+							if _floor_mats.has(bucket)
+							else (fmat as ShaderMaterial).duplicate()
+						)
+						as ShaderMaterial
+					)
+					_floor_mats[bucket] = bmat
+					if bucket == &"landside" and _floor_night_mat == null:
+						_floor_night_mat = bmat
+					instance.material_override = bmat
+		add_child(instance)
+		batch.append(instance)
+	_floor_batches[bucket] = batch
+	_apply_night_glow()
+	return batch
+
+
+func _draw_door_mats() -> void:
+	if _door_mats_root.get_parent() == null:
+		add_child(_door_mats_root)
+	var by_door: Dictionary = {}
+	for door_id: StringName in FloorCoding.MAT_DOOR_IDS:
+		by_door[door_id] = [] as Array[Transform3D]
+	if _grid != null:
+		for object_id: int in _object_nodes:
+			var record: Dictionary = (_object_nodes[object_id] as Node3D).get_meta("record")
+			var def_id := StringName(record["def"])
+			if not FloorCoding.is_mat_door(def_id):
+				continue
+			var xf := FloorCoding.door_mat_transform(_grid, record["anchor"], record["facing"])
+			(by_door[def_id] as Array[Transform3D]).append(xf)
+	for door_id: StringName in FloorCoding.MAT_DOOR_IDS:
+		var list: Array[Transform3D] = by_door[door_id]
+		_drawn_mats[door_id] = list
+		if list.is_empty() and not _door_mat_batches.has(door_id):
+			continue
+		var mmi := _ensure_door_mat_batch(door_id)
+		mmi.multimesh.instance_count = list.size()
+		mmi.visible = not list.is_empty()
+		for k in list.size():
+			mmi.multimesh.set_instance_transform(k, list[k])
+
+
+func _ensure_door_mat_batch(door_id: StringName) -> MultiMeshInstance3D:
+	if _door_mat_batches.has(door_id):
+		return _door_mat_batches[door_id] as MultiMeshInstance3D
+	var bundle := FloorCoding.make_view_mat_bundle(door_id)
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.mesh = bundle["mesh"] as ArrayMesh
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "DoorMat_%s" % door_id
+	mmi.multimesh = multimesh
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_door_mats_root.add_child(mmi)
+	_door_mat_batches[door_id] = mmi
+	_door_mat_bundles[door_id] = bundle
+	_apply_night_glow()
+	return mmi
 
 
 func _draw_walls() -> void:
@@ -581,7 +715,8 @@ func _sync_objects(enc_dirty: bool) -> Array[bool]:
 	for object_id in _object_nodes.keys():
 		var node: Node3D = _object_nodes[object_id]
 		if not live.has(object_id) or node.get_meta("record") != _grid.get_object(object_id):
-			if BuildCatalog.is_any_door(node.get_meta("record")["def"]):
+			var rec_def := StringName(node.get_meta("record")["def"])
+			if BuildCatalog.is_any_door(rec_def):
 				doors_changed = true
 			node.queue_free()
 			_object_nodes.erase(object_id)
@@ -706,14 +841,6 @@ func _batch(piece: String) -> Array:
 				var mat := mesh.surface_get_material(0)
 				if _is_glass_material(mat):
 					instance.material_override = _ensure_glass_night_mat(mat as StandardMaterial3D)
-		elif piece == "floor_tile" and part[0] is Mesh:
-			var fmesh := part[0] as Mesh
-			if fmesh.get_surface_count() > 0:
-				var fmat := fmesh.surface_get_material(0)
-				if fmat is ShaderMaterial and _floor_night_mat == null:
-					_floor_night_mat = (fmat as ShaderMaterial).duplicate() as ShaderMaterial
-				if _floor_night_mat != null:
-					instance.material_override = _floor_night_mat
 		add_child(instance)
 		batch.append(instance)
 	_batches[piece] = batch
@@ -797,8 +924,12 @@ func _apply_night_glow() -> void:
 		_glass_night_mat.albedo_color = Color(0.85, 0.85, 0.85, 0.29).lerp(
 			Color(1.0, 0.90, 0.68, 0.48), _night_glow
 		)
-	if _floor_night_mat != null:
-		_floor_night_mat.set_shader_parameter(
-			"albedo_tint", DAY_FLOOR_TINT.lerp(NIGHT_FLOOR_TINT, _night_glow * 0.70)
-		)
-		_floor_night_mat.set_shader_parameter("light_gain", 1.0 + 0.32 * _night_glow)
+	var floor_base := DAY_FLOOR_TINT.lerp(NIGHT_FLOOR_TINT, _night_glow * 0.70)
+	var floor_gain := 1.0 + 0.32 * _night_glow
+	for bucket: StringName in _floor_mats:
+		var fmat := _floor_mats[bucket] as ShaderMaterial
+		if fmat != null:
+			fmat.set_shader_parameter("albedo_tint", FloorCoding.bucket_tint(bucket) * floor_base)
+			fmat.set_shader_parameter("light_gain", floor_gain)
+	for door_id: StringName in _door_mat_bundles:
+		FloorCoding.apply_mat_night_glow(_door_mat_bundles[door_id], door_id, _night_glow)

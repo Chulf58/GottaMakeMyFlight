@@ -224,6 +224,7 @@ func set_down(centre: Vector2i) -> BuildResult:
 	_clear_ghost()
 	_clear_dim()
 	_set_status(note)
+	_mode._redraw()
 	active_changed.emit()
 	_mode.grid_changed.emit()
 	var moved_ids: Array[int] = []
