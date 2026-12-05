@@ -400,3 +400,24 @@ func test_cut_entrance_and_exit_doors_keep_a_low_doorway_frame_visible() -> void
 	assert_bool(exit_node.visible).is_true()
 	assert_int(view.piece_counts().get(InteriorKit.DOOR_KERB, 0)).is_equal(0)
 	assert_int(_jamb_count(view)).is_equal(0)
+
+
+func test_daytime_floor_material_uses_warm_day_tint_and_lerps_into_night_glow() -> void:
+	assert_float(_view.night_glow()).is_equal_approx(0.0, 0.001)
+	assert_object(_view._floor_night_mat).is_not_null()
+	var day_tint := _view._floor_night_mat.get_shader_parameter("albedo_tint") as Color
+	assert_bool(day_tint.is_equal_approx(BuildView.DAY_FLOOR_TINT)).is_true()
+	assert_float(day_tint.r).is_greater(day_tint.b)
+	assert_float(float(_view._floor_night_mat.get_shader_parameter("light_gain"))).is_equal_approx(
+		1.0, 0.001
+	)
+
+	_view.set_night_glow(1.0)
+	var night_tint := _view._floor_night_mat.get_shader_parameter("albedo_tint") as Color
+	assert_bool(night_tint.is_equal_approx(BuildView.DAY_FLOOR_TINT)).is_false()
+	assert_float(night_tint.r).is_greater(day_tint.r)
+	assert_float(float(_view._floor_night_mat.get_shader_parameter("light_gain"))).is_greater(1.2)
+
+	_view.set_night_glow(0.0)
+	var restored := _view._floor_night_mat.get_shader_parameter("albedo_tint") as Color
+	assert_bool(restored.is_equal_approx(BuildView.DAY_FLOOR_TINT)).is_true()

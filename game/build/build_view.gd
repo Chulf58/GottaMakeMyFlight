@@ -30,6 +30,8 @@ const INTERIOR_LIGHT_RANGE := 13.5
 const INTERIOR_LIGHT_ENERGY := 0.44
 const INTERIOR_LIGHT_COLOR := Color(1.0, 0.84, 0.56)
 const GLASS_GLOW_COLOR := Color(1.0, 0.82, 0.50)
+const DAY_FLOOR_TINT := Color(1.0, 0.95, 0.86)
+const NIGHT_FLOOR_TINT := Color(1.06, 0.96, 0.80)
 ## The kit's kind for each BuildGrid.WallKind that is a wall.
 const KIT_WALL_KINDS := {
 	BuildGrid.WallKind.PLAIN: InteriorKit.WallKind.PLAIN,
@@ -797,6 +799,6 @@ func _apply_night_glow() -> void:
 		)
 	if _floor_night_mat != null:
 		_floor_night_mat.set_shader_parameter(
-			"albedo_tint", Color.WHITE.lerp(Color(1.06, 0.96, 0.80), _night_glow * 0.70)
+			"albedo_tint", DAY_FLOOR_TINT.lerp(NIGHT_FLOOR_TINT, _night_glow * 0.70)
 		)
 		_floor_night_mat.set_shader_parameter("light_gain", 1.0 + 0.32 * _night_glow)

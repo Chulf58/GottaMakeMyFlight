@@ -30,6 +30,7 @@ const KITS := {
 		[
 			{"def": &"cafe_counter", "anchor": Vector2i(0, 1), "facing": 0},
 			{"def": &"cafe_table", "anchor": Vector2i(4, 1), "facing": 1},
+			{"def": &"plant_pot_1a", "anchor": Vector2i(3, 0), "facing": 3},
 		],
 	},
 	&"bar":
@@ -42,6 +43,7 @@ const KITS := {
 		"pieces":
 		[
 			{"def": &"bar_counter", "anchor": Vector2i(1, 1), "facing": 0},
+			{"def": &"plant_pot_1a", "anchor": Vector2i(3, 0), "facing": 0},
 		],
 	},
 	&"restaurant":
@@ -55,6 +57,7 @@ const KITS := {
 		[
 			{"def": &"cafe_counter", "anchor": Vector2i(0, 1), "facing": 0},
 			{"def": &"restaurant_table", "anchor": Vector2i(3, 1), "facing": 0},
+			{"def": &"plant_pot_1a", "anchor": Vector2i(5, 0), "facing": 0},
 		],
 	},
 	&"bag_room":
@@ -147,6 +150,7 @@ const KITS := {
 		[
 			{"def": &"lounge_sofa", "anchor": Vector2i(0, 0), "facing": 0},
 			{"def": &"lounge_armchair", "anchor": Vector2i(3, 1), "facing": 1},
+			{"def": &"plant_pot_1a", "anchor": Vector2i(0, 2), "facing": 0},
 		],
 	},
 	&"shower":
