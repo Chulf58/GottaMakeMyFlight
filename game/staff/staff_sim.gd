@@ -74,6 +74,9 @@ const SAVE_VERSION := 11
 const SHIFT_GAP_TICKS := 2400
 ## How early staff return from off-shift before first morning activity: 30 game min.
 const RETURN_LEAD_TICKS := 600
+## Night start minute when an airport with no upcoming flights rests off-shift
+## (20:00-05:59, matching PassengerHud.NIGHT_START_MINUTE / GameCalendar.START_MINUTE).
+const QUIET_NIGHT_START_MINUTE := 20 * 60
 const MAX_PATH_CACHE := 4096
 ## Who fire() lets go first: [state, slot] pairs, off-shift and idle first, then
 ## a helper before a primary in the same state, so firing keeps stations open
@@ -1182,6 +1185,11 @@ func _next_activity_tick() -> int:
 	return next
 
 
+func _is_night() -> bool:
+	var minute := GameCalendar.minute_of_day(sim.tick, SimClock.epoch_of(sim.clock))
+	return minute < GameCalendar.START_MINUTE or minute >= QUIET_NIGHT_START_MINUTE
+
+
 func _recall_shift_if_due() -> void:
 	if not _can_shift():
 		return
@@ -1189,8 +1197,8 @@ func _recall_shift_if_due() -> void:
 	var due := (
 		sim.present_count() > 0
 		or sim.flights.has_moving_flight()
-		or next_tick < 0
-		or next_tick - sim.tick <= RETURN_LEAD_TICKS
+		or (next_tick < 0 and not _is_night())
+		or (next_tick >= 0 and next_tick - sim.tick <= RETURN_LEAD_TICKS)
 	)
 	if not due:
 		return
@@ -1220,7 +1228,10 @@ func _leave_shift_if_quiet() -> void:
 	if sim.present_count() > 0 or sim.flights.has_moving_flight():
 		return
 	var next_tick := _next_activity_tick()
-	if next_tick < 0 or next_tick - sim.tick <= SHIFT_GAP_TICKS:
+	if next_tick < 0:
+		if not _is_night():
+			return
+	elif next_tick - sim.tick <= SHIFT_GAP_TICKS:
 		return
 	for m in _members:
 		if m.leaving:

@@ -525,3 +525,160 @@ func test_demo_schedule_2100_to_0700_leaves_overnight_and_recalls_before_morning
 	var morn_depart := _w.flights.state_start("MORN01-d1", FlightSim.State.DEPARTED)
 	_w.run_to(morn_depart)
 	assert_int(_w.sim.missed_count()).is_equal(0)
+
+
+func test_flightless_quiet_night_2120_sends_ramp_and_staff_off_shift() -> void:
+	_w = _make_open()
+	var snap := _w.flights.to_snapshot()
+	snap["flights"] = []
+	assert_bool(_w.flights.from_snapshot(snap)).is_true()
+	assert_int(_w.flights.next_morning_activity_tick()).is_equal(-1)
+	assert_int(_w.sim.next_spawn_tick()).is_equal(-1)
+
+	var chars := auto_free(StaffCharacters.new()) as StaffCharacters
+	chars.clock = _w.clock
+	chars.staff = _w.staff
+	chars.flights = _w.flights
+	add_child(chars)
+
+	StaffTestKit.staff_all(_w.staff, [CHECKIN, SECURITY])
+	var cleaner_id := _w.staff.hire(CLEANER)
+	var ramp_id := _w.staff.hire(RAMP)
+	chars.sync(true)
+	assert_object(chars.node_for(ramp_id)).is_not_null()
+
+	# Daytime (06:00 -> 19:59) with no upcoming flights keeps staff IDLE / on post.
+	_w.clock.tick = GameCalendar.tick_at(4, 19 * 60 + 59, _w.clock.epoch)
+	_w.flights.tick = _w.clock.tick
+	_w.sim.tick = _w.clock.tick
+	_w.step()
+	chars.sync(false)
+	assert_bool(_w.staff.is_off_shift()).is_false()
+	assert_int(_w.staff.get_member(ramp_id).state).is_equal(StaffMember.State.IDLE)
+	assert_object(chars.node_for(ramp_id)).is_not_null()
+
+	# Quiet night at Day 4 21:20 with 0 passengers, 0 moving flights, next_tick < 0 -> OFF_SHIFT.
+	var night_tick := GameCalendar.tick_at(4, 21 * 60 + 20, _w.clock.epoch)
+	_w.clock.tick = night_tick - 1
+	_w.flights.tick = night_tick - 1
+	_w.sim.tick = night_tick - 1
+	_w.step()
+	chars.sync(false)
+	assert_bool(_w.staff.is_off_shift()).is_true()
+	assert_int(_w.staff.get_member(ramp_id).state).is_equal(StaffMember.State.OFF_SHIFT)
+	assert_int(_w.staff.get_member(cleaner_id).state).is_equal(StaffMember.State.OFF_SHIFT)
+	assert_object(chars.node_for(ramp_id)).is_null()
+
+	# Newly hired RAMP at night while off-shift also starts OFF_SHIFT (not outdoors).
+	var late_ramp := _w.staff.hire(RAMP)
+	_w.step()
+	chars.sync(false)
+	assert_int(_w.staff.get_member(late_ramp).state).is_equal(StaffMember.State.OFF_SHIFT)
+	assert_object(chars.node_for(late_ramp)).is_null()
+
+	var guard := 0
+	while guard < LIMIT_TICKS:
+		var all_off := true
+		for id in _w.staff.member_ids():
+			if _w.staff.get_member(id).state != StaffMember.State.OFF_SHIFT:
+				all_off = false
+				break
+		if all_off:
+			break
+		_w.step()
+		guard += 1
+	assert_int(_w.staff.off_shift_count(CHECKIN)).is_equal(2)
+	assert_int(_w.staff.off_shift_count(SECURITY)).is_equal(2)
+	assert_int(_w.staff.off_shift_count(RAMP)).is_equal(2)
+
+
+func test_flightless_off_shift_recalls_on_daytime_return_and_morning_flight() -> void:
+	# 1. Daytime 06:00 recalls OFF_SHIFT staff cleanly when still no flights are scheduled.
+	_w = _make_open()
+	var snap := _w.flights.to_snapshot()
+	snap["flights"] = []
+	assert_bool(_w.flights.from_snapshot(snap)).is_true()
+
+	var chars := auto_free(StaffCharacters.new()) as StaffCharacters
+	chars.clock = _w.clock
+	chars.staff = _w.staff
+	chars.flights = _w.flights
+	add_child(chars)
+
+	StaffTestKit.staff_all(_w.staff, [CHECKIN, SECURITY])
+	var ramp_id := _w.staff.hire(RAMP)
+	var night_start := GameCalendar.tick_at(0, 21 * 60 + 20, _w.clock.epoch)
+	_w.clock.tick = night_start
+	_w.flights.tick = night_start
+	_w.sim.tick = night_start
+	var guard := 0
+	while guard < LIMIT_TICKS:
+		_w.step()
+		guard += 1
+		var all_off := true
+		for id in _w.staff.member_ids():
+			if _w.staff.get_member(id).state != StaffMember.State.OFF_SHIFT:
+				all_off = false
+				break
+		if all_off:
+			break
+	chars.sync(false)
+	assert_bool(_w.staff.is_off_shift()).is_true()
+	assert_int(_w.staff.get_member(ramp_id).state).is_equal(StaffMember.State.OFF_SHIFT)
+	assert_object(chars.node_for(ramp_id)).is_null()
+
+	var six_am := GameCalendar.tick_at(1, GameCalendar.START_MINUTE, _w.clock.epoch)
+	_w.clock.tick = six_am - 1
+	_w.flights.tick = six_am - 1
+	_w.sim.tick = six_am - 1
+	_w.step()
+	chars.sync(false)
+	assert_bool(_w.staff.is_off_shift()).is_false()
+	assert_int(_w.staff.get_member(ramp_id).state).is_equal(StaffMember.State.IDLE)
+	assert_object(chars.node_for(ramp_id)).is_not_null()
+	guard = 0
+	while (
+		(_w.staff.on_duty_count(CHECKIN) < 2 or _w.staff.on_duty_count(SECURITY) < 2)
+		and guard < LIMIT_TICKS
+	):
+		_w.step()
+		guard += 1
+	assert_int(_w.staff.on_duty_count(CHECKIN)).is_equal(2)
+	assert_int(_w.staff.on_duty_count(SECURITY)).is_equal(2)
+
+	# 2. Scheduling a morning flight while OFF_SHIFT keeps staff off-shift until 30m lead.
+	_b = _make_open()
+	var snap_b := _b.flights.to_snapshot()
+	snap_b["flights"] = []
+	assert_bool(_b.flights.from_snapshot(snap_b)).is_true()
+
+	var chars_b := auto_free(StaffCharacters.new()) as StaffCharacters
+	chars_b.clock = _b.clock
+	chars_b.staff = _b.staff
+	chars_b.flights = _b.flights
+	add_child(chars_b)
+
+	StaffTestKit.staff_all(_b.staff, [CHECKIN])
+	var ramp_b := _b.staff.hire(RAMP)
+	var night := GameCalendar.tick_at(0, 21 * 60 + 20, _b.clock.epoch)
+	_b.clock.tick = night
+	_b.flights.tick = night
+	_b.sim.tick = night
+	_b.step()
+	assert_int(_b.staff.get_member(ramp_b).state).is_equal(StaffMember.State.OFF_SHIFT)
+
+	var morn := FlightSim.schedule_starts(GameCalendar.tick_at(1, 8 * 60, _b.clock.epoch))
+	assert_bool(_b.flights.add_flight("MORNING", morn)).is_true()
+	_b.step()
+	assert_bool(_b.staff.is_off_shift()).is_true()
+	assert_int(_b.staff.get_member(ramp_b).state).is_equal(StaffMember.State.OFF_SHIFT)
+
+	var recall_tick := morn[FlightSim.State.APPROACH] - StaffSim.RETURN_LEAD_TICKS
+	_b.clock.tick = recall_tick - 1
+	_b.flights.tick = recall_tick - 1
+	_b.sim.tick = recall_tick - 1
+	_b.step()
+	chars_b.sync(false)
+	assert_bool(_b.staff.is_off_shift()).is_false()
+	assert_int(_b.staff.get_member(ramp_b).state).is_equal(StaffMember.State.IDLE)
+	assert_object(chars_b.node_for(ramp_b)).is_not_null()
