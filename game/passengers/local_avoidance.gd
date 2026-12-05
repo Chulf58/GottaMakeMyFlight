@@ -177,11 +177,7 @@ static func indoor_avoid_and_pass(
 					continue
 				if not other.moving:
 					if check_avoid:
-						var stop_tick: int = (
-							other.halt_tick
-							if (other.indoor and other.halt_tick > 0)
-							else other.stage_tick
-						)
+						var stop_tick := _stop_tick(other)
 						var stat_res := _stationary_dodge(
 							sim.tick,
 							p.id,
@@ -273,11 +269,7 @@ static func outdoor_offset(
 							if other.stage == Passenger.Stage.WAIT_CURB_PICKUP
 							else 0.25
 						)
-						var stop_tick: int = (
-							other.halt_tick
-							if (other.indoor and other.halt_tick > 0)
-							else other.stage_tick
-						)
+						var stop_tick := _stop_tick(other)
 						var stat_res := _stationary_dodge(
 							sim.tick,
 							p.id,
@@ -441,6 +433,14 @@ static func _crossing_push(
 	var dist_w := _soft_ramp((CROSS_DIST_MAX_M - dist) / (CROSS_DIST_MAX_M - CROSS_DIST_FULL_M))
 	var w := minf(tca_enter, tca_exit) * cpa_w * dist_w
 	return maxf(0.0, max_pos - p_base) * w
+
+
+static func _stop_tick(other: Entry) -> int:
+	if not other.indoor or other.halt_tick <= 0:
+		return other.stage_tick
+	if other.stage == Passenger.Stage.CHECKIN or other.stage == Passenger.Stage.SECURITY:
+		return other.halt_tick
+	return maxi(other.stage_tick, other.halt_tick)
 
 
 static func _stationary_dodge(

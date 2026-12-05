@@ -397,18 +397,7 @@ static func _exit_entrance_at(sim: PassengerSim, cell: Vector2i) -> int:
 
 
 static func _find_entrance_path(sim: PassengerSim, from: Vector2i) -> Array[Vector2i]:
-	var best: Array[Vector2i] = []
-	var best_mm := 0
-	for door in _entrance_doors(sim):
-		var cell := sim.layout.door_cell(sim.grid, door)
-		var path := sim.grid.find_staff_path(from, cell)
-		if path.is_empty():
-			continue
-		var mm := Passenger.path_mm(path)
-		if best.is_empty() or mm < best_mm:
-			best = path
-			best_mm = mm
-	return best
+	return PassengerArrivals.find_entrance_path_with(sim, _entrance_doors(sim), from, true)
 
 
 static func _reverse_apron_to_start(

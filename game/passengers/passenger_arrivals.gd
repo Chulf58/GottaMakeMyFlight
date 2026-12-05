@@ -1226,25 +1226,30 @@ static func _entrance_at(sim: PassengerSim, cell: Vector2i) -> int:
 
 
 static func _find_entrance_path(sim: PassengerSim, from: Vector2i) -> Array[Vector2i]:
-	var doors := _entrance_doors(sim)
+	return find_entrance_path_with(sim, _entrance_doors(sim), from, false)
+
+
+static func find_entrance_path_with(
+	sim: PassengerSim, doors: Array[int], from: Vector2i, use_staff := false
+) -> Array[Vector2i]:
 	if doors.is_empty():
 		return [] as Array[Vector2i]
-	var avoid := _queue_avoid_cells(sim)
+	var avoid := queue_avoid_cells(sim)
 	var active: Array[Vector2i] = avoid[0]
 	var occupied: Array[Vector2i] = avoid[1]
 	if not active.is_empty():
-		var around_active := _shortest_entrance_path(sim, doors, from, active)
+		var around_active := _shortest_entrance_path(sim, doors, from, active, use_staff)
 		if not around_active.is_empty():
 			return around_active
 	if not occupied.is_empty():
-		var around_occupied := _shortest_entrance_path(sim, doors, from, occupied)
+		var around_occupied := _shortest_entrance_path(sim, doors, from, occupied, use_staff)
 		if not around_occupied.is_empty():
 			return around_occupied
-	return _shortest_entrance_path(sim, doors, from, [] as Array[Vector2i])
+	return _shortest_entrance_path(sim, doors, from, [] as Array[Vector2i], use_staff)
 
 
 static func _shortest_entrance_path(
-	sim: PassengerSim, doors: Array[int], from: Vector2i, shut: Array[Vector2i]
+	sim: PassengerSim, doors: Array[int], from: Vector2i, shut: Array[Vector2i], use_staff := false
 ) -> Array[Vector2i]:
 	var best: Array[Vector2i] = []
 	var best_mm := 0
@@ -1254,9 +1259,17 @@ static func _shortest_entrance_path(
 		if from == cell:
 			path = [cell]
 		elif shut.is_empty():
-			path = sim.grid.find_path(from, cell)
+			path = (
+				sim.grid.find_staff_path(from, cell)
+				if use_staff
+				else sim.grid.find_path(from, cell)
+			)
 		else:
-			path = sim.grid.find_path_around(from, cell, shut)
+			path = (
+				sim.grid.find_staff_path_around(from, cell, shut)
+				if use_staff
+				else sim.grid.find_path_around(from, cell, shut)
+			)
 		if path.is_empty():
 			continue
 		var mm := Passenger.path_mm(path)
@@ -1266,7 +1279,7 @@ static func _shortest_entrance_path(
 	return best
 
 
-static func _queue_avoid_cells(sim: PassengerSim) -> Array:
+static func queue_avoid_cells(sim: PassengerSim) -> Array:
 	var active_map := {}
 	var occupied_map := {}
 	for p in sim._passengers:
