@@ -21,9 +21,16 @@ const MATERIALS := {
 	"TC_Road_1A_D": "res://assets/materials/tc_road_1a_toon.tres",
 	"TC_Tree_1A_D": "res://assets/materials/tc_tree_1a_toon.tres",
 	"TC_Tree_3A_D": "res://assets/materials/tc_tree_3a_toon.tres",
+	"TC_Tree_5A_D": "res://assets/toon_city/materials/tc_tree_5a_toon.tres",
+	"TC_Advertising_1A_D": "res://assets/toon_city/materials/tc_advertising_1a_toon.tres",
 	"TC_Props_2A_D": "res://assets/materials/tc_props_2a_toon.tres",
+	"TC_Brownstone_1A_D": "res://assets/toon_city/materials/tc_brownstone_1a_toon.tres",
+	"TC_Brownstone_2A_D": "res://assets/toon_city/materials/tc_brownstone_2a_toon.tres",
 	"TC_Building_4A_D": "res://assets/materials/tc_building_4a_toon.tres",
+	"TC_Building_10A_D": "res://assets/toon_city/materials/tc_building_10a_toon.tres",
 	"TC_Building_17A_D": "res://assets/materials/tc_building_17a_toon.tres",
+	"TC_Skyscraper_1A_D": "res://assets/toon_city/materials/tc_skyscraper_1a_toon.tres",
+	"TC_Skyscraper_2A_D": "res://assets/toon_city/materials/tc_skyscraper_2a_toon.tres",
 }
 const LOOPING_ANIMATIONS: Array[String] = ["idle", "walk", "run", "sit_idle", "shower"]
 const WELD_GRID := 10000.0
