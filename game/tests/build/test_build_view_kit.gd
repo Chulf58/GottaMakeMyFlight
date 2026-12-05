@@ -400,3 +400,69 @@ func test_cut_entrance_and_exit_doors_keep_a_low_doorway_frame_visible() -> void
 	assert_bool(exit_node.visible).is_true()
 	assert_int(view.piece_counts().get(InteriorKit.DOOR_KERB, 0)).is_equal(0)
 	assert_int(_jamb_count(view)).is_equal(0)
+
+
+func test_wall_and_post_wainscoting_keep_outer_bounds_and_match_trim_band() -> void:
+	var wall_parts := InteriorKit.meshes("wall")
+	var post_parts := InteriorKit.meshes("wall_post")
+	assert_int(wall_parts.size()).is_equal(1)
+	assert_int(post_parts.size()).is_equal(1)
+
+	var wall_mesh := wall_parts[0][0] as Mesh
+	var post_mesh := post_parts[0][0] as Mesh
+	var wall_aabb := wall_mesh.get_aabb()
+	var post_aabb := post_mesh.get_aabb()
+
+	assert_vector(wall_aabb.position).is_equal_approx(
+		Vector3(-0.5, 0.0, -0.07), Vector3.ONE * 0.001
+	)
+	assert_vector(wall_aabb.end).is_equal_approx(Vector3(0.5, 2.5, 0.07), Vector3.ONE * 0.001)
+	assert_vector(post_aabb.position).is_equal_approx(
+		Vector3(-0.08, 0.0, -0.08), Vector3.ONE * 0.001
+	)
+	assert_vector(post_aabb.end).is_equal_approx(Vector3(0.08, 2.54, 0.08), Vector3.ONE * 0.001)
+
+	var wall_trim := _swatch_uvs_in_y_band(wall_mesh, 0.0, 0.08)
+	var wall_wood := _swatch_uvs_in_y_band(wall_mesh, 0.08, 0.27)
+	var wall_rail := _swatch_uvs_in_y_band(wall_mesh, 0.27, 0.30)
+	var wall_upper := _swatch_uvs_in_y_band(wall_mesh, 0.30, 2.44)
+	var post_trim := _swatch_uvs_in_y_band(post_mesh, 0.0, 0.08)
+	var post_wood := _swatch_uvs_in_y_band(post_mesh, 0.08, 0.27)
+	var post_rail := _swatch_uvs_in_y_band(post_mesh, 0.27, 0.30)
+
+	assert_bool(wall_trim.is_empty()).is_false()
+	assert_bool(wall_wood.is_empty()).is_false()
+	assert_bool(wall_rail.is_empty()).is_false()
+	assert_bool(wall_upper.is_empty()).is_false()
+	assert_bool(post_trim.is_empty()).is_false()
+	assert_bool(post_wood.is_empty()).is_false()
+	assert_bool(post_rail.is_empty()).is_false()
+
+	# Wainscot wood differs from trim and upper cream wall, and shares UV cell with post wood.
+	assert_float((wall_wood[0] as Vector2).distance_to(wall_trim[0] as Vector2)).is_greater(0.02)
+	assert_float((wall_wood[0] as Vector2).distance_to(wall_upper[0] as Vector2)).is_greater(0.02)
+	assert_bool((wall_trim[0] as Vector2).is_equal_approx(post_trim[0] as Vector2)).is_true()
+	assert_bool((wall_rail[0] as Vector2).is_equal_approx(wall_trim[0] as Vector2)).is_true()
+	assert_bool((post_rail[0] as Vector2).is_equal_approx(post_trim[0] as Vector2)).is_true()
+	assert_float(absf((wall_wood[0] as Vector2).x - (post_wood[0] as Vector2).x)).is_less(0.001)
+
+
+func _swatch_uvs_in_y_band(mesh: Mesh, y_lo: float, y_hi: float) -> Array[Vector2]:
+	var arrays := mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var idx: PackedInt32Array = (
+		arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	)
+	var tri_n := verts.size() if idx.is_empty() else idx.size()
+	var out: Array[Vector2] = []
+	for t in range(0, tri_n - 2, 3):
+		var i0 := t if idx.is_empty() else idx[t]
+		var i1 := t + 1 if idx.is_empty() else idx[t + 1]
+		var i2 := t + 2 if idx.is_empty() else idx[t + 2]
+		var ys: Array[float] = [verts[i0].y, verts[i1].y, verts[i2].y]
+		if ys.min() >= y_lo - 0.001 and ys.max() <= y_hi + 0.001:
+			var cy: float = (ys[0] + ys[1] + ys[2]) / 3.0
+			if cy > y_lo + 0.002 and cy < y_hi - 0.002:
+				out.append((uvs[i0] + uvs[i1] + uvs[i2]) / 3.0)
+	return out
