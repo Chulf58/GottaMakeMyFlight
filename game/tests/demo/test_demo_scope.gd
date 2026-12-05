@@ -685,3 +685,87 @@ func test_demo_end_card_preempts_open_take_turn_dialogs_and_build_tray_on_rollov
 	assert_int(title_returns[0]).is_equal(1)
 	assert_int(hud._camera_gates).is_equal(0)
 	assert_bool(clock.holds.is_holding()).is_false()
+
+
+func test_demo_tier3_teaser_refusal_banner_persists_over_ui_until_cleared() -> void:
+	DemoMode.set_override_for_test(true)
+	var port: SubViewport = auto_free(SubViewport.new())
+	port.size = Vector2i(1536, 864)
+	add_child(port)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 20.0
+	port.add_child(camera)
+	camera.position = Vector3(0.0, 20.0, 0.0)
+	camera.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	camera.make_current()
+	var finances: Finances = auto_free(Finances.new())
+	finances.wallet.credit(5000, Wallet.Category.FEES)
+	port.add_child(finances)
+	var pair := _make_unlocks_pair(100, 100)
+	var unlocks: BuildUnlocks = pair["unlocks"]
+	var mode: BuildMode = auto_free(BuildMode.new())
+	mode.grid_size = Vector2i(20, 20)
+	mode.initial_tool = BuildMode.Tool.NONE
+	mode.finances = finances
+	mode.unlocks = unlocks
+	mode.require_unlocks = true
+	port.add_child(mode)
+	mode.set_process(true)
+	var menu: BuildMenu = auto_free(BuildMenu.new())
+	menu.build_mode = mode
+	port.add_child(menu)
+
+	menu.press_category(BuildMenu.category_index("decor"))
+	await await_idle_frame()
+	await await_idle_frame()
+	var tree_card := menu.card(BuildMode.Tool.TREE)
+	var over_card := tree_card.get_global_rect().get_center()
+	var hover_ui := InputEventMouseMotion.new()
+	hover_ui.position = over_card
+	hover_ui.global_position = over_card
+	port.push_input(hover_ui)
+	await await_idle_frame()
+	await await_idle_frame()
+	assert_object(port.gui_get_hovered_control()).is_not_null()
+
+	menu.press_card(BuildMode.Tool.TREE)
+	for i in 5:
+		await await_idle_frame()
+	assert_int(mode.tool).is_equal(BuildMode.Tool.NONE)
+	assert_str(mode.status_text()).is_equal("In the full game")
+	assert_bool(mode.status_is_refusal).is_true()
+	assert_bool(menu.status_label().visible).is_true()
+	assert_str(menu.status_label().text).is_equal("In the full game")
+	assert_bool(menu.status_card().visible).is_true()
+
+	# Picking an unlocked tool while still over UI clears the refusal banner.
+	menu.press_card(BuildMode.Tool.PLANT_POT)
+	await await_idle_frame()
+	await await_idle_frame()
+	assert_int(mode.tool).is_equal(BuildMode.Tool.PLANT_POT)
+	assert_str(mode.status_text()).is_not_equal("In the full game")
+	assert_bool(mode.status_is_refusal).is_false()
+	assert_bool(menu.status_label().visible).is_false()
+
+	# Clicking the Tier-3 teaser again while a rotatable tool is armed shows the
+	# refusal cleanly without "R rotate", then hovering the grid clears it.
+	menu.press_card(BuildMode.Tool.TREE)
+	for i in 4:
+		await await_idle_frame()
+	assert_str(mode.status_text()).is_equal("In the full game")
+	assert_bool(menu.status_label().visible).is_true()
+	assert_str(menu.status_label().text).is_equal("In the full game")
+	assert_bool(menu.rotate_hint_label().visible).is_false()
+
+	var over_grid := Vector2(768.0, 200.0)
+	var hover_world := InputEventMouseMotion.new()
+	hover_world.position = over_grid
+	hover_world.global_position = over_grid
+	port.push_input(hover_world)
+	await await_idle_frame()
+	await await_idle_frame()
+	assert_object(port.gui_get_hovered_control()).is_null()
+	assert_bool(mode.pointer_on_grid()).is_true()
+	assert_str(mode.status_text()).is_not_equal("In the full game")
+	assert_str(menu.status_label().text).is_not_equal("In the full game")

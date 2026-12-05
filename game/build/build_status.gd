@@ -50,10 +50,14 @@ static func show_status(mode: BuildMode, result: BuildResult) -> void:
 			)
 		)
 		return
-	# An undo's note shows under the Belt tool too.
-	if mode._status_note != "" and not mode._area.active:
-		mode._set_status(mode._status_note, mode._status_note_is_refusal)
-		return
+	# A UI refusal or undo note shows under the Belt tool too.
+	if not mode._area.active:
+		if mode._ui_refusal_note != "":
+			mode._set_status(mode._ui_refusal_note, true)
+			return
+		if mode._status_note != "":
+			mode._set_status(mode._status_note, mode._status_note_is_refusal)
+			return
 	if mode.tool == BuildMode.Tool.BELT:
 		var text := BuildWords.status(BuildMode.BELT_HINT)
 		if mode._area.active and mode._belt_plan != null:
