@@ -285,6 +285,50 @@ func test_the_short_labels_are_translated_with_the_menu_context() -> void:
 		assert_str(texts[name]).is_equal("menu:" + labels[name])
 
 
+func _assert_audio_bar_panel(title: TitleScreen) -> void:
+	var bar_panel := title.audio_bar_panel()
+	assert_object(bar_panel).is_not_null()
+	assert_bool(bar_panel.is_visible_in_tree()).is_true()
+
+	var main_panel := title.get_node_or_null("Column/Panel") as PanelContainer
+	assert_object(main_panel).is_not_null()
+	var bar_style := bar_panel.get_theme_stylebox(&"panel") as StyleBoxFlat
+	var main_style := main_panel.get_theme_stylebox(&"panel") as StyleBoxFlat
+	assert_object(bar_style).is_not_null()
+	assert_object(main_style).is_not_null()
+	assert_float(bar_style.bg_color.a).is_equal(1.0)
+	assert_object(bar_style.bg_color).is_equal(main_style.bg_color)
+	assert_int(bar_style.border_width_left).is_greater(0)
+	assert_object(bar_style.border_color).is_equal(main_style.border_color)
+
+	var lang_label := title.language_picker.label()
+	var fg := lang_label.get_theme_color(&"font_color")
+	assert_float(bar_style.bg_color.get_luminance() - fg.get_luminance()).is_greater(0.6)
+
+	var bar_rect := bar_panel.get_global_rect()
+	var audio_rect := title.button("Audio").get_global_rect()
+	var label_rect := lang_label.get_global_rect()
+	var option_rect := title.language_picker.option_button().get_global_rect()
+	assert_bool(bar_rect.encloses(audio_rect)).is_true()
+	assert_bool(bar_rect.encloses(label_rect)).is_true()
+	assert_bool(bar_rect.encloses(option_rect)).is_true()
+	assert_bool(bar_rect.intersects(main_panel.get_global_rect())).is_false()
+	assert_bool(audio_rect.intersects(label_rect)).is_false()
+	assert_bool(label_rect.intersects(option_rect)).is_false()
+
+	title.press_new_airport()
+	assert_bool(bar_panel.visible).is_false()
+	assert_bool(title.language_picker.is_visible_in_tree()).is_false()
+	title.press_back()
+	assert_bool(bar_panel.visible).is_true()
+	assert_bool(title.language_picker.is_visible_in_tree()).is_true()
+	title.press_load()
+	assert_bool(bar_panel.visible).is_false()
+	assert_bool(title.language_picker.is_visible_in_tree()).is_false()
+	title.press_back()
+	assert_bool(bar_panel.visible).is_true()
+
+
 func test_title_screen_mounts_and_frees_animated_3d_diorama_behind_menu() -> void:
 	_build()
 	var backdrop := _title.backdrop()
@@ -340,6 +384,7 @@ func test_title_screen_mounts_and_frees_animated_3d_diorama_behind_menu() -> voi
 	assert_vector(m_vp.size).is_equal(Vector2i(1280, 720))
 	assert_object(m_vp.find_world_3d()).is_not_null()
 	assert_object(m_vp.find_world_3d().environment).is_not_null()
+	_assert_audio_bar_panel(mounted)
 	vp_parent.free()
 
 	var lone := TitleBackdrop.new()

@@ -46,6 +46,7 @@ var _unlock_all_toggle: CheckButton
 var _sandbox_selected := false
 var _load_page: VBoxContainer
 var _load_heading: Label
+var _audio_bar_panel: PanelContainer
 var _audio_bar: HBoxContainer
 var _save_list: SaveList
 var _backdrop: TitleBackdrop
@@ -97,7 +98,7 @@ func press_new_airport() -> void:
 	_sync_mode_page()
 	_main_page.visible = false
 	_load_page.visible = false
-	_audio_bar.visible = false
+	_set_audio_bar_visible(false)
 	audio_card.visible = false
 	_mode_page.visible = true
 
@@ -131,7 +132,7 @@ func press_load() -> void:
 	refresh()
 	_main_page.visible = false
 	_mode_page.visible = false
-	_audio_bar.visible = false
+	_set_audio_bar_visible(false)
 	audio_card.visible = false
 	_load_page.visible = true
 
@@ -140,7 +141,7 @@ func press_back() -> void:
 	_load_page.visible = false
 	_mode_page.visible = false
 	_main_page.visible = true
-	_audio_bar.visible = true
+	_set_audio_bar_visible(true)
 
 
 func press_audio() -> void:
@@ -181,6 +182,10 @@ func save_list() -> SaveList:
 
 func backdrop() -> TitleBackdrop:
 	return _backdrop
+
+
+func audio_bar_panel() -> PanelContainer:
+	return _audio_bar_panel
 
 
 ## The message on top (a refused load), "" when none shows.
@@ -249,11 +254,15 @@ func _build() -> void:
 	_save_list.chosen.connect(_on_save_chosen)
 	_load_page.add_child(_save_list)
 	_add_button(_load_page, "Back", tr("Back", "menu"), press_back)
+	_audio_bar_panel = PanelContainer.new()
+	_audio_bar_panel.name = "AudioBarPanel"
+	_audio_bar_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	column.add_child(_audio_bar_panel)
 	_audio_bar = HBoxContainer.new()
 	_audio_bar.name = "AudioBar"
 	_audio_bar.alignment = BoxContainer.ALIGNMENT_CENTER
 	_audio_bar.add_theme_constant_override("separation", 12)
-	column.add_child(_audio_bar)
+	_audio_bar_panel.add_child(_audio_bar)
 	_add_button(_audio_bar, "Audio", tr("Audio", "menu"), press_audio)
 	language_picker = LanguagePicker.new()
 	language_picker.name = "LanguagePicker"
@@ -264,6 +273,11 @@ func _build() -> void:
 	audio_card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	audio_card.visible = false
 	column.add_child(audio_card)
+
+
+func _set_audio_bar_visible(shown: bool) -> void:
+	_audio_bar_panel.visible = shown
+	_audio_bar.visible = shown
 
 
 func _add_button(
