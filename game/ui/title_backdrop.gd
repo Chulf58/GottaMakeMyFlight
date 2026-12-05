@@ -214,6 +214,7 @@ func _build_ground_and_paving() -> void:
 	ground_mesh.size = Vector2(1600.0, 1600.0)
 	var ground_mat := GROUND_MATERIAL.duplicate() as ShaderMaterial
 	ground_mat.set_shader_parameter("runway_half_length", 192.0)
+	ground_mat.set_shader_parameter("show_landside_surround", 0.0)
 	ground_mesh.material = ground_mat
 
 	var ground := MeshInstance3D.new()

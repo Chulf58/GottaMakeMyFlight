@@ -10,6 +10,7 @@ render_mode diffuse_lambert, specular_disabled;
 uniform sampler2D ramp_texture : filter_nearest, repeat_disable;
 uniform float light_gain = 1.0;
 uniform float runway_half_length = 192.0;
+uniform float show_landside_surround : hint_range(0.0, 1.0) = 1.0;
 
 uniform vec3 grass_light : source_color = vec3(0.38, 0.56, 0.30);
 uniform vec3 grass_dark : source_color = vec3(0.33, 0.50, 0.26);
@@ -17,6 +18,36 @@ uniform vec3 meadow_olive : source_color = vec3(0.36, 0.49, 0.25);
 uniform vec3 meadow_deep : source_color = vec3(0.28, 0.44, 0.23);
 uniform vec3 shoulder_turf : source_color = vec3(0.41, 0.48, 0.27);
 uniform vec3 border_earth : source_color = vec3(0.36, 0.37, 0.24);
+uniform vec3 verge_gravel : source_color = vec3(0.45, 0.42, 0.31);
+uniform vec3 urban_paving : source_color = vec3(0.55, 0.53, 0.49);
+uniform vec3 urban_plaza : source_color = vec3(0.61, 0.59, 0.54);
+uniform vec3 urban_lawn : source_color = vec3(0.37, 0.51, 0.28);
+uniform vec3 urban_grid_line : source_color = vec3(0.45, 0.44, 0.40);
+uniform vec3 urban_road_asphalt : source_color = vec3(0.26, 0.27, 0.28);
+uniform vec3 urban_road_edge : source_color = vec3(0.58, 0.56, 0.51);
+uniform vec3 urban_road_dash : source_color = vec3(0.84, 0.80, 0.44);
+
+const float SOUTH_VERGE_Z_MIN = -40.5;
+const float SOUTH_VERGE_Z_MAX = -35.5;
+const float SOUTH_VERGE_HALF_X = 610.0;
+const float PAD_HALF_WIDTH = 12.0;
+const float PAD_CLEAR_MARGIN = 0.6;
+
+const vec2 SE_URBAN_MIN = vec2(147.0, -2.0);
+const vec2 SE_URBAN_MAX = vec2(333.0, 122.0);
+const float SE_URBAN_FEATHER = 6.0;
+
+const float SPUR_CENTER_X = 172.0;
+const float SPUR_HALF_WIDTH = 4.5;
+const float SPUR_Z_MIN = -40.5;
+const float SPUR_Z_MAX = 92.0;
+const float CROSS_X_MIN = 152.0;
+const float CROSS_X_MAX = 313.0;
+const float CROSS_Z_1 = 12.0;
+const float CROSS_Z_2 = 50.0;
+const float CROSS_Z_3 = 88.0;
+const float CROSS_HALF_WIDTH = 4.0;
+const float ROAD_CURB_WIDTH = 1.4;
 
 varying vec3 world_pos;
 
@@ -42,6 +73,21 @@ float rect_sdf(vec2 p, vec2 bmin, vec2 bmax) {
 	vec2 half_ext = 0.5 * (bmax - bmin);
 	vec2 d = abs(p - center) - half_ext;
 	return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0);
+}
+
+// Signed distance to the 9 starter south-street parking pad footprints + aprons
+// (Lot 9..6 west, Lot 2 center multi-storey, Lot 1, 3..5 east).
+float south_pads_sdf(vec2 xz) {
+	float d = rect_sdf(xz, vec2(-112.0 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(-112.0 + PAD_HALF_WIDTH, -5.5));
+	d = min(d, rect_sdf(xz, vec2(-84.0 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(-84.0 + PAD_HALF_WIDTH, -5.5)));
+	d = min(d, rect_sdf(xz, vec2(-56.0 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(-56.0 + PAD_HALF_WIDTH, -5.5)));
+	d = min(d, rect_sdf(xz, vec2(-28.0 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(-28.0 + PAD_HALF_WIDTH, -5.5)));
+	d = min(d, rect_sdf(xz, vec2(0.0 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(0.0 + PAD_HALF_WIDTH, 18.0)));
+	d = min(d, rect_sdf(xz, vec2(31.7 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(31.7 + PAD_HALF_WIDTH, -5.5)));
+	d = min(d, rect_sdf(xz, vec2(60.0 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(60.0 + PAD_HALF_WIDTH, -5.5)));
+	d = min(d, rect_sdf(xz, vec2(88.0 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(88.0 + PAD_HALF_WIDTH, -5.5)));
+	d = min(d, rect_sdf(xz, vec2(116.0 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(116.0 + PAD_HALF_WIDTH, -5.5)));
+	return d;
 }
 
 void vertex() {
@@ -108,6 +154,88 @@ void fragment() {
 	float fence_d = min(min(fl_w, fl_e), min(fn_w, fn_e));
 	float fence_trim = 1.0 - smoothstep(0.4, 1.8, fence_d);
 	col = mix(col, border_earth, fence_trim * 0.60);
+
+	// South highway verge shoulder trim (z = -40.5..-35.5, |x| <= 610.0),
+	// masked clear of all 9 south-street parking pad footprints/aprons.
+	float pad_clear = smoothstep(PAD_CLEAR_MARGIN, PAD_CLEAR_MARGIN + 1.2, south_pads_sdf(xz));
+	float verge_x = 1.0 - smoothstep(SOUTH_VERGE_HALF_X - 8.0, SOUTH_VERGE_HALF_X, abs(xz.x));
+	float verge_north = smoothstep(SOUTH_VERGE_Z_MIN, -40.1, xz.y);
+	float verge_turf_z = 1.0 - smoothstep(-38.0, SOUTH_VERGE_Z_MAX, xz.y);
+	float verge_gravel_z = 1.0 - smoothstep(-39.6, -37.8, xz.y);
+	float verge_mask = verge_north * verge_x * pad_clear * detail_fade * show_landside_surround;
+	float n_verge = value_noise(xz * 0.42 + vec2(6.1, 13.4));
+	vec3 gravel_col = mix(border_earth, verge_gravel, 0.55 + 0.35 * n_verge);
+	col = mix(col, shoulder_turf, verge_mask * verge_turf_z * 0.68);
+	col = mix(col, gravel_col, verge_mask * verge_gravel_z * 0.52);
+
+	// Distant SE Toon City urban parcel blocks strictly in x in (140, 340), z in (-15, 130),
+	// completely clear of airfield_mask's z = -30..-8 feathering.
+	float se_urban_d = rect_sdf(xz, SE_URBAN_MIN, SE_URBAN_MAX);
+	float se_urban_mask = (1.0 - smoothstep(0.0, SE_URBAN_FEATHER, se_urban_d)) * show_landside_surround;
+	vec2 parcel_size = vec2(18.5, 19.0);
+	vec2 parcel_rel = xz - vec2(SPUR_CENTER_X, CROSS_Z_1);
+	vec2 parcel_id = floor(parcel_rel / parcel_size);
+	vec2 parcel_local = fract(parcel_rel / parcel_size) * parcel_size;
+	vec2 parcel_edge = min(parcel_local, parcel_size - parcel_local);
+	float lot_pick = hash21(parcel_id + vec2(11.3, 7.9));
+	float lot_tone = hash21(parcel_id + vec2(3.1, 19.7));
+	vec3 pad_col = mix(urban_paving, urban_plaza, smoothstep(0.15, 0.85, lot_tone));
+	float urban_grain = (value_noise(xz * 0.045 + vec2(5.2, 8.7)) - 0.5) * 0.045;
+	pad_col *= (1.0 + urban_grain);
+	float is_paved_lot = step(0.24, lot_pick);
+	float inner_lawn = 1.0 - smoothstep(1.0, 2.4, min(parcel_edge.x, parcel_edge.y));
+	vec3 parcel_col = mix(urban_lawn, pad_col, is_paved_lot * (1.0 - inner_lawn * 0.85));
+	vec2 urban_aa = max(fwidth(xz), vec2(0.02));
+	float grid_aa = max(urban_aa.x, urban_aa.y) * 1.4;
+	float parcel_grid = 1.0 - smoothstep(0.14, 0.14 + grid_aa, min(parcel_edge.x, parcel_edge.y));
+	parcel_col = mix(parcel_col, urban_grid_line, parcel_grid * 0.45 * detail_fade);
+	float outer_lawn_fade = smoothstep(-2.5, 2.0, se_urban_d);
+	parcel_col = mix(parcel_col, urban_lawn, outer_lawn_fade * 0.85);
+	col = mix(col, parcel_col, se_urban_mask);
+
+	// SE connecting road-spur (x = 172.0, ~9 m wide, z = -40.5..92.0) and cross-streets
+	// inside x in [150.0, 315.0], z in [5.0, 95.0], leaving z < -40.5 untouched.
+	float spur_north_gate = smoothstep(SPUR_Z_MIN, -40.15, xz.y);
+	float spur_flare = (1.0 - smoothstep(SPUR_Z_MIN, -36.5, xz.y)) * 1.8;
+	float spur_hw = SPUR_HALF_WIDTH + spur_flare;
+	float d_spur = rect_sdf(xz, vec2(SPUR_CENTER_X - spur_hw, SPUR_Z_MIN), vec2(SPUR_CENTER_X + spur_hw, SPUR_Z_MAX));
+	float d_cross1 = rect_sdf(xz, vec2(CROSS_X_MIN, CROSS_Z_1 - CROSS_HALF_WIDTH), vec2(CROSS_X_MAX, CROSS_Z_1 + CROSS_HALF_WIDTH));
+	float d_cross2 = rect_sdf(xz, vec2(CROSS_X_MIN, CROSS_Z_2 - CROSS_HALF_WIDTH), vec2(CROSS_X_MAX, CROSS_Z_2 + CROSS_HALF_WIDTH));
+	float d_cross3 = rect_sdf(xz, vec2(CROSS_X_MIN, CROSS_Z_3 - CROSS_HALF_WIDTH), vec2(CROSS_X_MAX, CROSS_Z_3 + CROSS_HALF_WIDTH));
+	float d_ns2 = rect_sdf(xz, vec2(246.0 - 3.75, CROSS_Z_1), vec2(246.0 + 3.75, CROSS_Z_3));
+	float d_road = min(d_spur, min(min(d_cross1, d_cross2), min(d_cross3, d_ns2)));
+
+	float road_curb_mask = (1.0 - smoothstep(ROAD_CURB_WIDTH - 0.25, ROAD_CURB_WIDTH, d_road)) * spur_north_gate * show_landside_surround;
+	float road_asphalt_mask = (1.0 - smoothstep(-0.15, 0.20, d_road)) * spur_north_gate * show_landside_surround;
+	float road_grain = (value_noise(xz * 0.06 + vec2(9.4, 2.1)) - 0.5) * 0.04;
+	vec3 road_col = urban_road_asphalt * (1.0 + road_grain);
+
+	float spur_clear_jct = (
+		smoothstep(4.2, 5.2, abs(xz.y - CROSS_Z_1))
+		* smoothstep(4.2, 5.2, abs(xz.y - CROSS_Z_2))
+		* smoothstep(4.2, 5.2, abs(xz.y - CROSS_Z_3))
+	);
+	float spur_dash_line = (
+		(1.0 - smoothstep(0.10, 0.22, abs(xz.x - SPUR_CENTER_X)))
+		* smoothstep(-38.0, -36.5, xz.y)
+		* (1.0 - smoothstep(SPUR_Z_MAX - 3.0, SPUR_Z_MAX - 1.0, xz.y))
+		* step(0.45, fract(xz.y / 6.0))
+		* spur_clear_jct
+	);
+	float cross_z_min_dist = min(abs(xz.y - CROSS_Z_1), min(abs(xz.y - CROSS_Z_2), abs(xz.y - CROSS_Z_3)));
+	float cross_clear_jct = smoothstep(4.8, 5.8, abs(xz.x - SPUR_CENTER_X)) * smoothstep(4.0, 5.0, abs(xz.x - 246.0));
+	float cross_dash_line = (
+		(1.0 - smoothstep(0.10, 0.22, cross_z_min_dist))
+		* smoothstep(CROSS_X_MIN + 2.0, CROSS_X_MIN + 4.0, xz.x)
+		* (1.0 - smoothstep(CROSS_X_MAX - 4.0, CROSS_X_MAX - 2.0, xz.x))
+		* step(0.45, fract(xz.x / 6.0))
+		* cross_clear_jct
+	);
+	float road_dash = max(spur_dash_line, cross_dash_line) * detail_fade * 0.72;
+	road_col = mix(road_col, urban_road_dash, road_dash);
+
+	col = mix(col, urban_road_edge, road_curb_mask * 0.85);
+	col = mix(col, road_col, road_asphalt_mask);
 
 	ALBEDO = col;
 	METALLIC = 0.0;
