@@ -13,7 +13,8 @@ const STARTER := preload("res://landside/starter_landside.tres")
 const SURFACE := 0
 const MULTI_STOREY := 1
 ## How far a car may move in one tick, in metres, with float slack.
-const STEP_M := LandsideSim.SPEED_MM / 1000.0 + 0.001
+const STEP_M := LandsideSim.OUTER_ROAD_SPEED_MM / 1000.0 + 0.001
+const INNER_STEP_M := LandsideSim.SPEED_MM / 1000.0 + 0.001
 
 var _rng := RandomNumberGenerator.new()
 
@@ -65,13 +66,25 @@ func _follow(sim: LandsideSim, id: int, from: int, limit: int, stay := 40) -> Di
 ## The largest move between two ticks on the track, and every lane it drove.
 func _assert_continuous(track: Array, lanes: Array) -> void:
 	var largest := 0.0
+	var inner_largest := 0.0
 	var seen := {}
 	for i in track.size():
 		seen[track[i][1]] = true
 		if i > 0:
-			largest = maxf(largest, (track[i][3] as Vector3).distance_to(track[i - 1][3]))
-	print("largest step %.4f m over %d ticks, lanes %s" % [largest, track.size(), seen.keys()])
+			var a: Vector3 = track[i - 1][3]
+			var b: Vector3 = track[i][3]
+			var step_dist := b.distance_to(a)
+			largest = maxf(largest, step_dist)
+			if absf(a.x) <= LandsideSim.OUTER_ROAD_X and absf(b.x) <= LandsideSim.OUTER_ROAD_X:
+				inner_largest = maxf(inner_largest, step_dist)
+	print(
+		(
+			"largest step %.4f m (inner %.4f m) over %d ticks, lanes %s"
+			% [largest, inner_largest, track.size(), seen.keys()]
+		)
+	)
 	assert_float(largest).is_less_equal(STEP_M)
+	assert_float(inner_largest).is_less_equal(INNER_STEP_M)
 	assert_float(largest).is_greater(0.4)
 	for lane in lanes:
 		assert_bool(seen.has(lane)).override_failure_message("lane %d" % lane).is_true()

@@ -12,6 +12,8 @@ const DEBOARD_HOLD_CAP_TICKS := 240
 const ARRIVAL_NO_ROUTE_TIMEOUT_TICKS := 1200
 const ARRIVAL_MAX_LIFETIME_TICKS := 6000
 const PARK_PICKUP_SHARE := 30
+const BUS_PICKUP_SHARE := 35
+const CURB_OVERFLOW_PER_BERTH := 4
 const CURB_PICKUP_PATIENCE_TICKS := 1800
 const CURB_TIMEOUT_MOOD_LOSS := 4
 const CLAIM_PATIENCE_TICKS := 1600
@@ -23,6 +25,10 @@ const CURB_WAIT_X_OFFSETS := [0.0, -0.75, 0.75, -1.50, 1.50]
 const CURB_WAIT_ROW_STEP_Z := 0.75
 const CURB_WAIT_ROW1_Z := -60.56
 const CURB_WAIT_MIN_SEP_SQ := 0.25
+const BUS_WAIT_ROW0_OFFSETS := [0.0, -0.90, 0.90, -1.80, 1.80]
+const BUS_WAIT_ROW1_OFFSETS := [-0.45, 0.45, -1.35, 1.35, -2.25]
+const BUS_WAIT_ROW0_Z := -59.16
+const BUS_WAIT_ROW1_Z := -59.44
 
 
 static func schedule_deboarding(sim: PassengerSim, flight_id: String, count: int) -> void:
@@ -166,6 +172,7 @@ static func spawn(sim: PassengerSim, flight_id: String, variant: int) -> Passeng
 	p.arrival_stops = 0
 	p.arrival_done = false
 	p.wants_parked_car = rng.randi_range(0, 99) < PARK_PICKUP_SHARE
+	p.wants_bus_pickup = not p.wants_parked_car and rng.randi_range(0, 99) < BUS_PICKUP_SHARE
 	p.pickup_vehicle = 0
 	p.pickup_berth = -1
 	p.claim_bag_id = 0
@@ -193,18 +200,23 @@ static func spawn(sim: PassengerSim, flight_id: String, variant: int) -> Passeng
 	return p
 
 
-## Active arriving passenger ids currently waiting at the curb for a PICKUP taxi,
+## Active arriving passenger ids currently waiting at the curb for a PICKUP vehicle,
 ## ordered oldest wait first (tie-break id).
 static func curb_pickup_waiters(sim: PassengerSim) -> Array[int]:
+	return _pickup_waiters(sim, Passenger.Stage.WAIT_CURB_PICKUP)
+
+
+## Active arriving passenger ids currently waiting at the Starter Bus Stop,
+## ordered oldest wait first (tie-break id).
+static func bus_pickup_waiters(sim: PassengerSim) -> Array[int]:
+	return _pickup_waiters(sim, Passenger.Stage.WAIT_BUS_PICKUP)
+
+
+static func _pickup_waiters(sim: PassengerSim, stage: Passenger.Stage) -> Array[int]:
 	var waiters: Array[Passenger] = []
 	for id in sim.passenger_ids():
 		var p := sim.get_passenger(id)
-		if (
-			p != null
-			and p.is_arriving()
-			and not p.arrival_done
-			and p.stage == Passenger.Stage.WAIT_CURB_PICKUP
-		):
+		if p != null and p.is_arriving() and not p.arrival_done and p.stage == stage:
 			waiters.append(p)
 	waiters.sort_custom(
 		func(a: Passenger, b: Passenger) -> bool:
@@ -249,6 +261,10 @@ static func advance(sim: PassengerSim, p: Passenger) -> void:
 			_advance_curb_pickup(sim, p)
 		Passenger.Stage.WAIT_CURB_PICKUP:
 			_advance_wait_curb_pickup(sim, p)
+		Passenger.Stage.TO_BUS_PICKUP:
+			_advance_bus_pickup(sim, p)
+		Passenger.Stage.WAIT_BUS_PICKUP:
+			_advance_wait_bus_pickup(sim, p)
 		Passenger.Stage.TO_CLAIM:
 			_advance_to_claim(sim, p)
 		Passenger.Stage.AT_CLAIM:
@@ -256,7 +272,7 @@ static func advance(sim: PassengerSim, p: Passenger) -> void:
 
 
 static func step_outside(sim: PassengerSim, p: Passenger, speed: int) -> void:
-	if p.stage == Passenger.Stage.WAIT_CURB_PICKUP:
+	if p.stage == Passenger.Stage.WAIT_CURB_PICKUP or p.stage == Passenger.Stage.WAIT_BUS_PICKUP:
 		return
 	var total := p.apron_total_mm()
 	var used := mini(speed, total - p.apron_mm)
@@ -280,6 +296,8 @@ static func step_outside(sim: PassengerSim, p: Passenger, speed: int) -> void:
 		_finish_parked_car_walk(sim, p)
 	elif p.stage == Passenger.Stage.TO_CURB_PICKUP:
 		_arrive_at_curb_pickup(sim, p)
+	elif p.stage == Passenger.Stage.TO_BUS_PICKUP:
+		_arrive_at_bus_pickup(sim, p)
 
 
 ## Moves arriving `p` from the remote stand curb onto the inbound shuttle bus
@@ -482,6 +500,48 @@ static func _advance_curb_pickup(sim: PassengerSim, p: Passenger) -> void:
 
 static func _advance_wait_curb_pickup(sim: PassengerSim, p: Passenger) -> void:
 	if sim.landside == null or sim.site == null or not sim.landside.is_berth_built(p.pickup_berth):
+		_fallback_to_sidewalk(sim, p)
+		return
+	if sim.tick - p.stage_tick >= CURB_PICKUP_PATIENCE_TICKS:
+		if p.at != Passenger.NO_CELL and sim.grid != null and sim.grid.in_bounds(p.at):
+			PassengerThoughts.record(p, PassengerThoughts.Kind.CURB_TIMEOUT, sim.tick, p.at)
+		p.mood = maxi(p.mood - CURB_TIMEOUT_MOOD_LOSS, 0)
+		_fallback_to_sidewalk(sim, p)
+
+
+static func _advance_bus_pickup(sim: PassengerSim, p: Passenger) -> void:
+	if not _has_bus_stop(sim):
+		_fallback_to_sidewalk(sim, p)
+		return
+	if p.walking_outside() or p.is_moving():
+		return
+	var door := _entrance_at(sim, p.at)
+	if door != 0:
+		var walk := _walk_to_bus_pickup(sim, door, p.id)
+		if walk.size() >= 2:
+			p.clear_path()
+			p.stuck = Passenger.Stuck.NONE
+			p.apron = walk
+			p.apron_mm = 0
+			sim.arrival_files.clear_derived()
+			return
+		_fallback_to_sidewalk(sim, p)
+		return
+	var path := _find_entrance_path(sim, p.at)
+	if path.size() >= 2:
+		p.stuck = Passenger.Stuck.NONE
+		p.set_path(path)
+		sim.arrival_files.clear_derived()
+		return
+	if _entrance_doors(sim).is_empty() or sim.tick - p.stage_tick >= ARRIVAL_NO_ROUTE_TIMEOUT_TICKS:
+		finish(sim, p)
+		return
+	p.stuck = Passenger.Stuck.NO_ROUTE
+	sim.arrival_files.clear_derived()
+
+
+static func _advance_wait_bus_pickup(sim: PassengerSim, p: Passenger) -> void:
+	if not _has_bus_stop(sim):
 		_fallback_to_sidewalk(sim, p)
 		return
 	if sim.tick - p.stage_tick >= CURB_PICKUP_PATIENCE_TICKS:
@@ -722,7 +782,13 @@ static func _start_outside_exit(sim: PassengerSim, p: Passenger, door: int) -> v
 	if sim.landside != null:
 		if p.wants_parked_car and _try_start_parked_car(sim, p, door):
 			return
+		if p.wants_bus_pickup and _try_start_bus_pickup(sim, p, door):
+			return
+		if _curb_is_overflowing(sim) and _try_start_bus_pickup(sim, p, door):
+			return
 		if _try_start_curb_pickup(sim, p, door):
+			return
+		if _try_start_bus_pickup(sim, p, door):
 			return
 	_start_road_from_door(sim, p, door)
 
@@ -767,6 +833,122 @@ static func _try_start_curb_pickup(sim: PassengerSim, p: Passenger, door: int) -
 	p.apron_mm = 0
 	sim._set_stage(p, Passenger.Stage.TO_CURB_PICKUP)
 	return true
+
+
+static func _has_bus_stop(sim: PassengerSim) -> bool:
+	return (
+		sim.site != null
+		and sim.landside != null
+		and sim.landside.definition != null
+		and sim.landside.definition.bus_stop != null
+		and not sim.landside.definition.bus_stop.get_out.is_empty()
+	)
+
+
+static func _curb_is_overflowing(sim: PassengerSim) -> bool:
+	if sim.landside == null:
+		return false
+	var berths := sim.landside.built_berth_count()
+	if berths <= 0:
+		return true
+	var crowd := 0
+	for id in sim.passenger_ids():
+		var other := sim.get_passenger(id)
+		if (
+			other != null
+			and other.is_arriving()
+			and not other.arrival_done
+			and (
+				other.stage == Passenger.Stage.TO_CURB_PICKUP
+				or other.stage == Passenger.Stage.WAIT_CURB_PICKUP
+			)
+		):
+			crowd += 1
+	return crowd >= berths * CURB_OVERFLOW_PER_BERTH
+
+
+static func _try_start_bus_pickup(sim: PassengerSim, p: Passenger, door: int) -> bool:
+	if not _has_bus_stop(sim):
+		return false
+	var walk := _walk_to_bus_pickup(sim, door, p.id)
+	if walk.size() < 2:
+		return false
+	p.clear_path()
+	p.stuck = Passenger.Stuck.NONE
+	p.pickup_vehicle = 0
+	p.pickup_berth = -1
+	p.apron = walk
+	p.apron_mm = 0
+	sim._set_stage(p, Passenger.Stage.TO_BUS_PICKUP)
+	return true
+
+
+static func _arrive_at_bus_pickup(sim: PassengerSim, p: Passenger) -> void:
+	var pos := p.apron_position()
+	if _has_bus_stop(sim) and _point_taken(pos, _bus_taken_positions(sim, p.id)):
+		pos = _bus_wait_spot(sim, p.id)
+	p.apron = [pos] as Array[Vector3]
+	p.apron_mm = 0
+	p.clear_path()
+	p.stuck = Passenger.Stuck.NONE
+	sim._set_stage(p, Passenger.Stage.WAIT_BUS_PICKUP)
+
+
+static func _walk_to_bus_pickup(sim: PassengerSim, door: int, exclude_pid := 0) -> Array[Vector3]:
+	if not _has_bus_stop(sim):
+		return [] as Array[Vector3]
+	var door_walk := OutsideWalks.departure_to_road(sim, door)
+	if door_walk.size() < 2:
+		return [] as Array[Vector3]
+	var target := _bus_wait_spot(sim, exclude_pid)
+	var walk: Array[Vector3] = []
+	walk.assign(door_walk.slice(0, door_walk.size() - 1))
+	var edge_pt: Vector3 = walk[walk.size() - 1]
+	_append_point(walk, Vector3(edge_pt.x, target.y, SIDEWALK_Z))
+	_append_point(walk, Vector3(target.x, target.y, SIDEWALK_Z))
+	_append_point(walk, target)
+	return walk
+
+
+static func _bus_taken_positions(sim: PassengerSim, exclude_pid: int) -> Array[Vector3]:
+	var taken: Array[Vector3] = []
+	for id in sim.passenger_ids():
+		if id == exclude_pid:
+			continue
+		var other := sim.get_passenger(id)
+		if other == null or other.arrival_done or not other.is_arriving() or other.apron.is_empty():
+			continue
+		if other.stage == Passenger.Stage.TO_BUS_PICKUP:
+			taken.append(other.apron[other.apron.size() - 1])
+		elif other.stage == Passenger.Stage.WAIT_BUS_PICKUP:
+			taken.append(other.apron[0])
+	return taken
+
+
+static func _bus_wait_spot(sim: PassengerSim, exclude_pid: int) -> Vector3:
+	var base := sim.landside.definition.bus_stop.get_out[0]
+	var taken := _bus_taken_positions(sim, exclude_pid)
+	for off in BUS_WAIT_ROW0_OFFSETS:
+		var cand := Vector3(base.x + float(off), base.y, BUS_WAIT_ROW0_Z)
+		if not _point_taken(cand, taken):
+			return cand
+	for off in BUS_WAIT_ROW1_OFFSETS:
+		var cand := Vector3(base.x + float(off), base.y, BUS_WAIT_ROW1_Z)
+		if not _point_taken(cand, taken):
+			return cand
+	var row1_z := minf(CURB_WAIT_ROW1_Z, base.z - CURB_WAIT_ROW_STEP_Z)
+	var cols := CURB_WAIT_X_OFFSETS.size()
+	for slot_idx in taken.size() + cols + 1:
+		@warning_ignore("integer_division")
+		var row := slot_idx / cols
+		var col := slot_idx % cols
+		var z := row1_z - CURB_WAIT_ROW_STEP_Z * float(row)
+		var cand := Vector3(base.x + float(CURB_WAIT_X_OFFSETS[col]), base.y, z)
+		if not _is_curb_spot_open(sim, cand):
+			continue
+		if not _point_taken(cand, taken):
+			return cand
+	return base
 
 
 static func _finish_parked_car_walk(sim: PassengerSim, p: Passenger) -> void:

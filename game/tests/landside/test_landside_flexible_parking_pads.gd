@@ -112,7 +112,7 @@ func test_every_pad_accepts_both_surface_lot_and_multi_storey() -> void:
 			assert_bool(lot.crossing.is_empty()).override_failure_message(tag).is_false()
 			for lane in [lot.access, lot.exit, lot.crossing]:
 				for pt in lane:
-					assert_float(pt.x).override_failure_message(tag).is_between(-156.0, 156.0)
+					assert_float(pt.x).override_failure_message(tag).is_between(-560.0, 560.0)
 					assert_float(pt.z).override_failure_message(tag).is_between(-61.0, 20.0)
 			# Right-hand traffic: access gate sits west of exit lane; exit leaves eastbound.
 			assert_float(lot.access[lot.access.size() - 1].x).override_failure_message(tag).is_less(
@@ -188,7 +188,7 @@ func test_cars_drive_park_unload_and_exit_cleanly_on_west_east_and_swapped_pads(
 		var largest := 0.0
 		for i in range(1, track.size()):
 			largest = maxf(largest, track[i].distance_to(track[i - 1]))
-		assert_float(largest).is_less_equal(STEP_M)
+		assert_float(largest).is_less_equal(LandsideSim.OUTER_ROAD_SPEED_MM / 1000.0 + 0.001)
 
 
 func test_snapshot_round_trip_preserves_mixed_lot_kinds_on_arbitrary_pads() -> void:

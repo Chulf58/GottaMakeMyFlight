@@ -58,6 +58,9 @@ enum Stage {
 	# Arrivals A3 baggage claim stages.
 	TO_CLAIM,
 	AT_CLAIM,
+	# Arrivals Starter Bus Stop pickup stages.
+	TO_BUS_PICKUP,
+	WAIT_BUS_PICKUP,
 }
 
 enum Direction { DEPARTING, ARRIVING }
@@ -88,6 +91,7 @@ var arrival_done := false
 ## Arrivals A2: whether this passenger seeks a parked car before curb pickup,
 ## the claimed parked vehicle id (when TO_PARKED_CAR), and target curb berth.
 var wants_parked_car := false
+var wants_bus_pickup := false
 var pickup_vehicle := 0
 var pickup_berth := -1
 ## Arrivals A3: inbound bag id, target claim carousel object id, and whether claimed.
@@ -268,6 +272,8 @@ func walking_outside() -> bool:
 				Stage.TO_PARKED_CAR,
 				Stage.TO_CURB_PICKUP,
 				Stage.WAIT_CURB_PICKUP,
+				Stage.TO_BUS_PICKUP,
+				Stage.WAIT_BUS_PICKUP,
 			]
 		)
 		and not apron.is_empty()

@@ -71,6 +71,7 @@ func _spawn_landside_arriving(
 	p.clear_path()
 	p.arrival_stop_cap = 0
 	p.wants_parked_car = wants_car
+	p.wants_bus_pickup = false
 	land.sim._set_stage(p, Passenger.Stage.TO_ROAD_EXIT)
 	return p
 
@@ -151,7 +152,7 @@ func test_arriving_passenger_walks_to_surface_and_multi_storey_and_drives_out() 
 		var saw_to_car := false
 		var crossed_x_minus_2 := false
 		var max_dist_to_stall := INF
-		for _i in 4500:
+		for _i in 5500:
 			land.step()
 			if p.stage == Passenger.Stage.TO_PARKED_CAR and not p.arrival_done:
 				saw_to_car = true
@@ -294,7 +295,7 @@ func test_curb_pickup_taxi_cap_drop_protection_unmatched_dwell_zero_and_patience
 			if bid == 1:
 				drop_released_ids.append(bid)
 	)
-	for _i in 1200:
+	for _i in 2000:
 		land.step()
 		if land.landside.get_vehicle(drop_vid) == null and not drop_released_ids.is_empty():
 			var done_count := 0

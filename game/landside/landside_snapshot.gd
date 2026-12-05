@@ -48,7 +48,9 @@ extends RefCounted
 ## 14: 4-way curb pickup adds family Cars and Airport Bus (`Kind.BUS`,
 ## reserving sibling berth pairs `[2*k, 2*k+1]` with bus bay paths). Version
 ## 13 is refused, with no migration.
-const SAVE_VERSION := 14
+## 15: dedicated Starter Bus Stop (`Lane.BUS_STOP`, `to_bus_stop`, `Kind.BUS`
+## DROP bookings) and +/-560 m highway. Version 14 is refused, with no migration.
+const SAVE_VERSION := 15
 const KEYS := [
 	"save_version",
 	"tick",
@@ -90,16 +92,18 @@ const STAGE_LANES := {
 		LandsideVehicle.Lane.ROAD_IN,
 		LandsideVehicle.Lane.ACCESS,
 		LandsideVehicle.Lane.BERTH,
+		LandsideVehicle.Lane.BUS_STOP,
 		LandsideVehicle.Lane.SLOT,
 	],
 	LandsideVehicle.Stage.QUEUE: [LandsideVehicle.Lane.ROAD_IN, LandsideVehicle.Lane.ACCESS],
-	LandsideVehicle.Stage.DWELL: [LandsideVehicle.Lane.BERTH],
+	LandsideVehicle.Stage.DWELL: [LandsideVehicle.Lane.BERTH, LandsideVehicle.Lane.BUS_STOP],
 	LandsideVehicle.Stage.PARKED: [LandsideVehicle.Lane.SLOT],
 	LandsideVehicle.Stage.LEAVE:
 	[
 		LandsideVehicle.Lane.ROAD_OUT,
 		LandsideVehicle.Lane.LOT_EXIT,
 		LandsideVehicle.Lane.BERTH,
+		LandsideVehicle.Lane.BUS_STOP,
 		LandsideVehicle.Lane.SLOT,
 	],
 }
@@ -143,6 +147,7 @@ static func save(
 			"bookings": v.bookings.duplicate(),
 			"claimants": v.claimants.duplicate(),
 			"pickup_ready": v.pickup_ready,
+			"to_bus_stop": v.to_bus_stop,
 		}
 		for field in VEHICLE_INTS:
 			record[field] = v.get(field)
@@ -315,7 +320,10 @@ static func _booking_problem(b: ArrivalBooking, last: int, next_id: int) -> Stri
 		return "its id or party is out of order"
 	if b.variant not in [0, 1] or b.arrival < 0 or b.arrival >= ArrivalTypes.Type.size():
 		return "its variant or arrival type is out of range"
-	if b.kind not in [LandsideVehicle.Kind.TAXI, LandsideVehicle.Kind.CAR]:
+	if (
+		b.kind
+		not in [LandsideVehicle.Kind.TAXI, LandsideVehicle.Kind.CAR, LandsideVehicle.Kind.BUS]
+	):
 		return "its vehicle kind is out of range"
 	if (
 		b.intent not in [LandsideVehicle.Intent.DROP, LandsideVehicle.Intent.PARK]
@@ -351,6 +359,7 @@ static func _vehicles(
 			and entry.has("bookings")
 			and entry.has("claimants")
 			and entry.has("pickup_ready")
+			and entry.has("to_bus_stop")
 		)
 		for field in VEHICLE_INTS:
 			ok = ok and entry.has(field) and _whole(entry[field])
@@ -359,6 +368,7 @@ static func _vehicles(
 			and typeof(entry["bookings"]) == TYPE_ARRAY
 			and typeof(entry["claimants"]) == TYPE_ARRAY
 			and typeof(entry["pickup_ready"]) == TYPE_BOOL
+			and typeof(entry["to_bus_stop"]) == TYPE_BOOL
 		)
 		if not ok:
 			return {"error": "a vehicle is malformed"}
@@ -366,6 +376,7 @@ static func _vehicles(
 		for field in VEHICLE_INTS:
 			v.set(field, int(entry[field]))
 		v.pickup_ready = entry["pickup_ready"]
+		v.to_bus_stop = entry["to_bus_stop"]
 		for id in entry["bookings"]:
 			if not _whole(id) or v.bookings.has(int(id)):
 				return {"error": "vehicle %d lists a bad or repeated booking" % v.id}
@@ -387,6 +398,8 @@ static func _vehicles(
 				keys.append("berth %d" % v.stop)
 				if v.kind == LandsideVehicle.Kind.BUS:
 					keys.append("berth %d" % (v.stop + 1))
+		elif problem == "" and v.lane == LandsideVehicle.Lane.BUS_STOP:
+			keys.append("bus_stop")
 		elif problem == "" and holds_slot(v):
 			keys.append("slot %d:%d" % [v.lot, v.stop])
 		if problem == "":
@@ -455,6 +468,18 @@ static func _vehicle_problem(
 		return "it uses a lot spot with no car park"
 	if v.kind == LandsideVehicle.Kind.BUS and lot_lane:
 		return "a bus cannot enter a parking lot"
+	if (
+		v.to_bus_stop
+		and (v.kind != LandsideVehicle.Kind.BUS or definition.bus_stop == null or lot_lane)
+	):
+		return "only a bus may use the bus stop"
+	if (
+		v.lane == LandsideVehicle.Lane.BUS_STOP
+		and (not v.to_bus_stop or definition.bus_stop == null or paths.bus_stop_path.is_empty())
+	):
+		return "it uses the bus stop without a bus stop"
+	if v.lane == LandsideVehicle.Lane.BERTH and v.to_bus_stop:
+		return "a bus-stop bus cannot hold a curb berth"
 	var stops := -1
 	match v.lane:
 		LandsideVehicle.Lane.BERTH:
@@ -483,7 +508,12 @@ static func _vehicle_problem(
 	var length := _lane_length(v, paths)
 	if v.lane != LandsideVehicle.Lane.ROAD_IN and (v.pos_mm < 0 or v.pos_mm > length):
 		return "its position is off its lane"
-	if v.lane == LandsideVehicle.Lane.ROAD_IN and v.pos_mm > definition.curb.stop_mm:
+	var max_road_in := (
+		paths.bus_stop_split
+		if v.to_bus_stop and definition.bus_stop != null and not paths.bus_stop_path.is_empty()
+		else definition.curb.stop_mm
+	)
+	if v.lane == LandsideVehicle.Lane.ROAD_IN and v.pos_mm > max_road_in:
 		return "it stands past the curb on road_in"
 	if not _stands_right(v, paths):
 		return "its stage does not fit where it is on its berth or slot path"
@@ -510,7 +540,10 @@ static func _vehicle_problem(
 		v.pickup_boarded > 0
 		and (
 			v.lane == LandsideVehicle.Lane.ROAD_IN
-			or (v.lane == LandsideVehicle.Lane.BERTH and v.stage == LandsideVehicle.Stage.DRIVE)
+			or (
+				v.lane in [LandsideVehicle.Lane.BERTH, LandsideVehicle.Lane.BUS_STOP]
+				and v.stage == LandsideVehicle.Stage.DRIVE
+			)
 		)
 	):
 		return "a pickup vehicle boarded passengers before reaching a curb berth"
@@ -530,7 +563,10 @@ static func _vehicle_problem(
 ## or past it pulling out (a car let go on this tick has not moved yet; a
 ## turning car has no stand).
 static func _stands_right(v: LandsideVehicle, paths: LandsidePaths) -> bool:
-	if not (v.lane in [LandsideVehicle.Lane.BERTH, LandsideVehicle.Lane.SLOT]):
+	if not (
+		v.lane
+		in [LandsideVehicle.Lane.BERTH, LandsideVehicle.Lane.BUS_STOP, LandsideVehicle.Lane.SLOT]
+	):
 		return true
 	var stand := paths.stand_of(v.lane, v.lot, v.stop, v.kind == LandsideVehicle.Kind.BUS)
 	match v.stage:
@@ -543,7 +579,10 @@ static func _stands_right(v: LandsideVehicle, paths: LandsidePaths) -> bool:
 
 static func _lane_length(v: LandsideVehicle, paths: LandsidePaths) -> int:
 	var is_bus := v.kind == LandsideVehicle.Kind.BUS
-	if v.lane in [LandsideVehicle.Lane.BERTH, LandsideVehicle.Lane.SLOT]:
+	if (
+		v.lane
+		in [LandsideVehicle.Lane.BERTH, LandsideVehicle.Lane.BUS_STOP, LandsideVehicle.Lane.SLOT]
+	):
 		return paths.end_of(v.lane, v.lot, v.stop, is_bus)
 	return LandsideDefinition.length_mm(paths.path(v.lane, v.lot, v.stop, is_bus))
 

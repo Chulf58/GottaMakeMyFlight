@@ -25,7 +25,7 @@ const SAMPLE_MM := 50
 ## walker (0.25 m radius) keeps this far from a post's middle.
 const POST_CLEAR := 0.3 + 0.25
 ## The part of the map the meshes are read for (x and z).
-const AREA := Rect2(14.0, -62.0, 146.0, 58.0)
+const AREA := Rect2(14.0, -62.0, 594.0, 58.0)
 
 var _spot: LandsideLotSpot
 var _paths: LandsidePaths
@@ -39,7 +39,10 @@ func before() -> void:
 	_paths = LandsidePaths.new(STARTER)
 	_map = LandsideSurfaceMap.new(AREA)
 	_map.add_scene(SITE_SCENE, Transform3D(Basis(), SITE_AT))
-	_map.add_scene(ROAD_EXT_SCENE, Transform3D(Basis(), Vector3(43.0, 0.0, -46.0)))
+	for k in 5:
+		_map.add_scene(
+			ROAD_EXT_SCENE, Transform3D(Basis(), Vector3(43.0 + float(k) * 113.0, 0.0, -46.0))
+		)
 	var at := LandsidePlaces.lot_transform(_spot)
 	_map.add_scene(LOT_SCENE, at)
 	var lot: Node3D = LOT_SCENE.instantiate()

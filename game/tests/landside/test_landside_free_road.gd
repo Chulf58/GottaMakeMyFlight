@@ -55,12 +55,57 @@ func test_a_lone_drop_off_gets_out_exactly_its_lead_after_entering_the_road() ->
 	var pull_in := sim.paths.berth_stand[0] - STARTER.curb.stop_mm
 	assert_int(pull_in).is_greater(0)
 	assert_int(lead).is_equal(
-		(
-			ceili(STARTER.curb.stop_mm / float(LandsideSim.SPEED_MM))
-			+ ceili(pull_in / float(LandsideSim.SPEED_MM))
-		)
+		sim._road_in_ticks(STARTER.curb.stop_mm) + ceili(pull_in / float(LandsideSim.SPEED_MM))
 	)
 	assert_int(at - 100).is_equal(lead)
+
+
+func test_outer_highway_step_down_and_bus_stop_lead_ticks_match_arrival() -> void:
+	var sim := _bare_sim()
+	assert_bool(sim.build_lot(1)).is_true()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var car_lead := sim.lead_ticks_for(LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.DROP)
+	var bus_lead := sim.lead_ticks_for(LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.DROP)
+	var lot2_lead := sim.lead_ticks_for(LandsideVehicle.Kind.CAR, LandsideVehicle.Intent.PARK)
+	assert_int(car_lead).is_between(635, 646)
+	assert_int(bus_lead).is_between(665, 680)
+	assert_int(lot2_lead).is_less(960)
+
+	# Measure actual BUS arrival at BUS_STOP stand and outer/inner speed transition.
+	sim.step(100, true, rng)
+	var bus_id := sim.add_vehicle(
+		LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.DROP, [2] as Array[int]
+	)
+	var outer_steps: Array[float] = []
+	var inner_steps: Array[float] = []
+	var bus_released := -1
+	var prev_pos := sim.world_position(sim.get_vehicle(bus_id))
+	for t in range(101, 2200):
+		var events := sim.step(t, true, rng)
+		if not events.is_empty() and bus_released < 0:
+			bus_released = t
+		var bv := sim.get_vehicle(bus_id)
+		if bv == null:
+			break
+		var cur_pos := sim.world_position(bv)
+		var dist := cur_pos.distance_to(prev_pos)
+		if (
+			bv.lane in [LandsideVehicle.Lane.ROAD_IN, LandsideVehicle.Lane.ROAD_OUT]
+			and absf(prev_pos.x) > LandsideSim.OUTER_ROAD_X
+			and absf(cur_pos.x) > LandsideSim.OUTER_ROAD_X
+		):
+			outer_steps.append(dist)
+		elif (
+			absf(prev_pos.x) < LandsideSim.OUTER_ROAD_X and bv.lane == LandsideVehicle.Lane.ROAD_IN
+		):
+			inner_steps.append(dist)
+		prev_pos = cur_pos
+	assert_int(abs(bus_released - 100 - bus_lead)).is_less_equal(1)
+	assert_int(outer_steps.size()).is_greater(100)
+	assert_int(inner_steps.size()).is_greater(50)
+	assert_float(outer_steps[0]).is_equal_approx(1.25, 0.01)
+	assert_float(inner_steps[0]).is_equal_approx(0.50, 0.01)
 
 
 func test_a_lone_parking_car_gets_out_in_the_lot_exactly_its_lead_after_entering() -> void:

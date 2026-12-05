@@ -145,12 +145,12 @@ func test_a_car_the_line_never_held_misses_for_the_road_with_the_line_full() -> 
 	_world.run_to(2330)
 	assert_bool(landside.line_held.has(_vehicle_of(parties[1][0]).id)).is_true()
 	_empty_line()
-	_world.run_to(2336)
+	_world.run_to(2340)
 	_fill_line()
 	var third: LandsideVehicle = null
 	var third_kept := 0
 	var third_marked := 0
-	for t in range(2337, CLOSE):
+	for t in range(2341, CLOSE):
 		_world.step()
 		if third == null:
 			third = _vehicle_of(parties[2][0])

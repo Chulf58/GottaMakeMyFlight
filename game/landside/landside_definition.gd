@@ -36,6 +36,8 @@ extends Resource
 @export var lots: Array[LandsideLotSpot] = []
 ## Places for more curb bays; a new game has none built.
 @export var curb_spots: Array[LandsideCurbSpot] = []
+## Dedicated kerbside Starter Bus Stop on the west forecourt.
+@export var bus_stop: LandsideCurbSpot
 
 var _lot_cache := {}
 
@@ -165,12 +167,19 @@ static func heading_at(points: PackedVector3Array, mm: int) -> Vector3:
 
 ## "" when the definition can be driven, otherwise what is wrong.
 func problem() -> String:
+	var msg := ""
 	if road_in.size() < 2 or road_out.size() < 2:
-		return "road_in and road_out need at least two points each"
-	if curb == null or curb.berths.is_empty() or curb.berths.size() != curb.get_out.size():
-		return "the curb needs berths, each with a get-out point"
-	if curb.stop_mm <= 0 or curb.stop_mm > length_mm(road_in):
-		return "the curb's stop is not on road_in"
+		msg = "road_in and road_out need at least two points each"
+	elif curb == null or curb.berths.is_empty() or curb.berths.size() != curb.get_out.size():
+		msg = "the curb needs berths, each with a get-out point"
+	elif curb.stop_mm <= 0 or curb.stop_mm > length_mm(road_in):
+		msg = "the curb's stop is not on road_in"
+	else:
+		msg = _spots_problem()
+	return msg if msg != "" else _keep_right_problem()
+
+
+func _spots_problem() -> String:
 	for i in lots.size():
 		var found := _lot_problem(lots[i])
 		if found != "":
@@ -179,7 +188,12 @@ func problem() -> String:
 		var spot := curb_spots[i]
 		if spot == null or spot.berths.is_empty() or spot.berths.size() != spot.get_out.size():
 			return "curb spot %d needs berths, each with a get-out point" % i
-	return _keep_right_problem()
+	if (
+		bus_stop != null
+		and (bus_stop.berths.is_empty() or bus_stop.berths.size() != bus_stop.get_out.size())
+	):
+		return "bus_stop needs berths, each with a get-out point"
+	return ""
 
 
 func _lot_problem(lot: LandsideLotSpot) -> String:

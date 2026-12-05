@@ -248,8 +248,109 @@ func test_pickup_in_lot_and_early_boarding_are_refused() -> void:
 				"bookings": [],
 				"claimants": [],
 				"pickup_ready": false,
+				"to_bus_stop": false,
 			}
 		)
 	)
 	var clash_res := LandsideSnapshot.load(sibling_clash, LandsideTestWorld.STARTER)
 	assert_str(str(clash_res.get("error", ""))).contains("taken twice")
+
+
+func test_bus_stop_snapshot_round_trip_and_validation() -> void:
+	var sim: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(sim.use_definition(LandsideTestWorld.STARTER)).is_true()
+	var bookings := ArrivalBookings.new()
+	var drop_b := ArrivalBooking.new()
+	drop_b.id = 1
+	drop_b.party = 1
+	drop_b.flight_id = PassengerTestWorld.FLIGHT
+	drop_b.unload_tick = 700
+	drop_b.kind = LandsideVehicle.Kind.BUS
+	drop_b.intent = LandsideVehicle.Intent.DROP
+	drop_b.state = ArrivalBooking.State.IN_VEHICLE
+	bookings._bookings.append(drop_b)
+	bookings._by_id[1] = drop_b
+	bookings._next_id = 2
+
+	var bus_id := sim.add_vehicle(
+		LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.DROP, [1] as Array[int]
+	)
+	drop_b.vehicle = bus_id
+	var v := sim.get_vehicle(bus_id)
+	v.lane = LandsideVehicle.Lane.BUS_STOP
+	v.pos_mm = sim.paths.bus_stop_stand
+	v.stage = LandsideVehicle.Stage.DWELL
+	sim._rederive()
+	assert_int(sim._bus_stop_holder).is_equal(bus_id)
+
+	var snap: Dictionary = JSON.parse_string(JSON.stringify(sim.to_snapshot(bookings, 700)))
+	var restored: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(restored.use_definition(LandsideTestWorld.STARTER)).is_true()
+	var r_bookings := ArrivalBookings.new()
+	assert_bool(restored.from_snapshot(snap, r_bookings)).is_true()
+	assert_int(restored._bus_stop_holder).is_equal(bus_id)
+	assert_bool(restored.get_vehicle(bus_id).to_bus_stop).is_true()
+
+	# Duplicate bus_stop holder must be refused.
+	var dup_snap: Dictionary = snap.duplicate(true)
+	dup_snap["next_vehicle_id"] = bus_id + 2
+	(
+		dup_snap["vehicles"]
+		. append(
+			{
+				"id": bus_id + 1,
+				"kind": LandsideVehicle.Kind.BUS,
+				"intent": LandsideVehicle.Intent.PICKUP,
+				"lane": LandsideVehicle.Lane.BUS_STOP,
+				"pos_mm": sim.paths.bus_stop_stand - 1000,
+				"stage": LandsideVehicle.Stage.DRIVE,
+				"stop": -1,
+				"lot": -1,
+				"stage_tick": 700,
+				"leave_tick": 0,
+				"release_wait": 0,
+				"pickup_boarded": 0,
+				"bookings": [],
+				"claimants": [],
+				"pickup_ready": false,
+				"to_bus_stop": true,
+			}
+		)
+	)
+	var dup_res := LandsideSnapshot.load(dup_snap, LandsideTestWorld.STARTER)
+	assert_str(str(dup_res.get("error", ""))).contains("bus_stop")
+
+	# Car claiming to_bus_stop must be refused.
+	var car_bus: Dictionary = snap.duplicate(true)
+	car_bus["vehicles"][0]["kind"] = LandsideVehicle.Kind.CAR
+	var car_res := LandsideSnapshot.load(car_bus, LandsideTestWorld.STARTER)
+	assert_str(str(car_res.get("error", ""))).contains("only a bus")
+
+	# Leaving bus waiting at pos_mm == bus_stop_end still holds bus_stop across save/load.
+	var end_sim: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(end_sim.use_definition(LandsideTestWorld.STARTER)).is_true()
+	var end_bus_id := end_sim.add_vehicle(
+		LandsideVehicle.Kind.BUS, LandsideVehicle.Intent.PICKUP, [] as Array[int], true
+	)
+	var end_bus := end_sim.get_vehicle(end_bus_id)
+	end_bus.lane = LandsideVehicle.Lane.BUS_STOP
+	end_bus.pos_mm = end_sim.paths.bus_stop_end
+	end_bus.stage = LandsideVehicle.Stage.LEAVE
+	end_sim._rederive()
+	assert_int(end_sim._bus_stop_holder).is_equal(end_bus_id)
+	var end_snap: Dictionary = JSON.parse_string(
+		JSON.stringify(end_sim.to_snapshot(ArrivalBookings.new(), 700))
+	)
+	var end_restored: LandsideSim = auto_free(LandsideSim.new())
+	assert_bool(end_restored.use_definition(LandsideTestWorld.STARTER)).is_true()
+	assert_bool(end_restored.from_snapshot(end_snap, ArrivalBookings.new())).is_true()
+	assert_int(end_restored._bus_stop_holder).is_equal(end_bus_id)
+	var end_dup: Dictionary = end_snap.duplicate(true)
+	end_dup["next_vehicle_id"] = end_bus_id + 2
+	var dup_entry: Dictionary = end_snap["vehicles"][0].duplicate(true)
+	dup_entry["id"] = end_bus_id + 1
+	dup_entry["pos_mm"] = end_sim.paths.bus_stop_stand
+	dup_entry["stage"] = LandsideVehicle.Stage.DWELL
+	end_dup["vehicles"].append(dup_entry)
+	var end_dup_res := LandsideSnapshot.load(end_dup, LandsideTestWorld.STARTER)
+	assert_str(str(end_dup_res.get("error", ""))).contains("bus_stop")

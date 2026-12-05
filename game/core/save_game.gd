@@ -190,7 +190,9 @@ signal loaded(ok: bool)
 ## version 54 saves are refused (no migration).
 ## 56: LandsideSnapshot v14 (4-way curb pickup: family Cars + Airport Bus
 ## reserving paired curb bay berths); version 55 saves are refused (no migration).
-const SAVE_VERSION := 56
+## 57: LandsideSnapshot v15 + PassengerSim v46 (+/-560 m highway, 2.5x outer speed,
+## dedicated Starter Bus Stop); version 56 saves are refused (no migration).
+const SAVE_VERSION := 57
 ## Parts a version 2 save may lack: "day_ledger" came after the version.
 const OPTIONAL_PARTS := ["day_ledger"]
 const SAVE_DIR := "user://saves"

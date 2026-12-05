@@ -48,7 +48,7 @@ const BUS_APPROACH_M := 15.0
 const BUS_FORECOURT_SPLIT_X := 41.0
 const BUS_FORECOURT_PASS_X := 31.0
 const BUS_FORECOURT_JOIN_X := -26.0
-const BUS_FORECOURT_OUT_X := -36.0
+const BUS_FORECOURT_OUT_X := -40.0
 const BUS_STAND_HALF_M := 0.2
 const BUS_AXIS_RAMP_MM := 11000
 ## A slot is on the deck whose aisle height is this close to its own.
@@ -87,7 +87,15 @@ var bay_join_mm: Array[int] = []
 var bay_join_axis: Array[int] = []
 var bay_slack: Array[int] = []
 var bay_mm: Array[int] = []
-## Per lot spot, per slot: its path, the path's length, where the car stands
+## Dedicated Starter Bus Stop path and metrics.
+var bus_stop_path := PackedVector3Array()
+var bus_stop_end := 0
+var bus_stop_stand := 0
+var bus_stop_split := 0
+var bus_stop_join := 0
+var bus_stop_join_axis := 0
+var bus_stop_slack := 0
+var bus_stop_mm := 0
 ## and where backing out of the stall ends.
 var slot_path: Array = []
 var slot_end: Array = []
@@ -110,6 +118,7 @@ func _init(with_definition: LandsideDefinition) -> void:
 	definition = with_definition
 	out_mm = LandsideDefinition.mm_along(definition.road_in, definition.road_out[0])
 	_build_bus_roads()
+	_build_bus_stop()
 	for i in definition.berth_count():
 		_add_berth(i)
 	@warning_ignore("integer_division")
@@ -147,19 +156,30 @@ static func deck_of(lot: LandsideLotSpot, slot: Vector3) -> int:
 ## The polyline a car on `lane` follows (lot spot `lot`, berth or slot
 ## `stop`; a car on a lot's slot lane with no slot is turning round).
 func path(lane: LandsideVehicle.Lane, lot: int, stop: int, is_bus := false) -> PackedVector3Array:
+	var out := bus_road_in if is_bus else definition.road_in
 	match lane:
 		LandsideVehicle.Lane.ROAD_OUT:
-			return bus_road_out if is_bus else definition.road_out
+			out = bus_road_out if is_bus else definition.road_out
 		LandsideVehicle.Lane.ACCESS:
-			return lots[lot].access
+			out = lots[lot].access
 		LandsideVehicle.Lane.LOT_EXIT:
-			return lots[lot].exit
+			out = lots[lot].exit
 		LandsideVehicle.Lane.BERTH:
 			@warning_ignore("integer_division")
-			return bay_path[stop / 2] if is_bus else berth_path[stop]
+			out = bay_path[stop / 2] if is_bus else berth_path[stop]
 		LandsideVehicle.Lane.SLOT:
-			return slot_path[lot][stop] if stop >= 0 else turn_path[lot]
-	return bus_road_in if is_bus else definition.road_in
+			out = slot_path[lot][stop] if stop >= 0 else turn_path[lot]
+		LandsideVehicle.Lane.BUS_STOP:
+			out = bus_stop_path
+	return out
+
+
+func has_parallel_forecourt() -> bool:
+	return _bus_axis_delta_mm != 0
+
+
+func forecourt_pass_axis_mm() -> int:
+	return bus_in_to_axis(_bus_curve_end_mm)
 
 
 func bus_in_to_axis(mm: int) -> int:
@@ -211,6 +231,8 @@ func end_of(lane: LandsideVehicle.Lane, lot: int, stop: int, is_bus := false) ->
 	if lane == LandsideVehicle.Lane.BERTH:
 		@warning_ignore("integer_division")
 		return bay_end[stop / 2] if is_bus else berth_end[stop]
+	if lane == LandsideVehicle.Lane.BUS_STOP:
+		return bus_stop_end
 	if stop < 0:
 		return turn_end[lot]
 	return slot_end[lot][stop]
@@ -221,6 +243,8 @@ func stand_of(lane: LandsideVehicle.Lane, lot: int, stop: int, is_bus := false) 
 	if lane == LandsideVehicle.Lane.BERTH:
 		@warning_ignore("integer_division")
 		return bay_stand[stop / 2] if is_bus else berth_stand[stop]
+	if lane == LandsideVehicle.Lane.BUS_STOP:
+		return bus_stop_stand
 	if stop < 0:
 		return -1
 	return slot_stand[lot][stop]
@@ -270,6 +294,10 @@ func handover(before: Array, now: Array) -> int:
 		var is_bus: bool = before.size() >= 4 and bool(before[3])
 		@warning_ignore("integer_division")
 		off = bay_end[before[2] / 2] if is_bus else berth_end[before[2]]
+	elif lane_before == LandsideVehicle.Lane.ROAD_IN and lane_now == LandsideVehicle.Lane.BUS_STOP:
+		off = 0
+	elif lane_before == LandsideVehicle.Lane.BUS_STOP and lane_now == LandsideVehicle.Lane.ROAD_OUT:
+		off = bus_stop_end
 	elif lane_before == LandsideVehicle.Lane.SLOT and lane_now == LandsideVehicle.Lane.LOT_EXIT:
 		off = end_of(lane_before, before[1], before[2]) if same_lot else -1
 	return off
@@ -325,9 +353,16 @@ func _add_berth(index: int) -> void:
 	var stand := LandsideDefinition.length_mm(points)
 	_append(points, at + straight)
 	_append_all(points, _taper(road, sideways, b + BERTH_STRAIGHT_MM, taper_out, true))
-	_append(points, LandsideDefinition.point_on(road, join_mm))
+	var join_pt := LandsideDefinition.point_on(road, join_mm)
+	_append(points, join_pt)
 	var join := LandsideDefinition.length_mm(points)
-	_append(points, definition.road_out[0])
+	var out_start := definition.road_out[0]
+	if absf(out_start.z - join_pt.z) > 1.0:
+		if join_pt.x > -13.5:
+			_append(points, Vector3(-13.5, join_pt.y, join_pt.z))
+		if join_pt.x > -18.0:
+			_append(points, Vector3(-18.0, join_pt.y, out_start.z))
+	_append(points, out_start)
 	berth_path.append(points)
 	berth_end.append(LandsideDefinition.length_mm(points))
 	berth_stand.append(stand)
@@ -379,6 +414,72 @@ func _build_bus_roads() -> void:
 		_bus_out_curve_end_mm = LandsideDefinition.mm_along(bus_road_out, out_straight)
 		var road_out_straight_mm := LandsideDefinition.mm_along(road_out, out_straight)
 		_bus_out_delta_mm = road_out_straight_mm - _bus_out_curve_end_mm
+
+
+func _build_bus_stop() -> void:
+	var stop := definition.bus_stop
+	if stop == null or stop.berths.is_empty():
+		bus_stop_path = PackedVector3Array()
+		bus_stop_end = 0
+		bus_stop_stand = 0
+		bus_stop_split = 0
+		bus_stop_join = 0
+		bus_stop_join_axis = 0
+		bus_stop_slack = 0
+		bus_stop_mm = 0
+		return
+	var road := definition.road_in
+	var stand_pt := stop.berths[0]
+	var b := LandsideDefinition.mm_along(road, stand_pt)
+	if _bus_axis_delta_mm == 0:
+		var split_flat := maxi(b - 8000, 0)
+		var join_mm_flat := mini(b + 8000, out_mm)
+		var points_flat := _prefix(road, split_flat)
+		_append(points_flat, stand_pt)
+		var stand_flat := LandsideDefinition.length_mm(points_flat)
+		_append(points_flat, LandsideDefinition.point_on(road, join_mm_flat))
+		var join_flat := LandsideDefinition.length_mm(points_flat)
+		_append(points_flat, definition.road_out[0])
+		bus_stop_path = points_flat
+		bus_stop_end = LandsideDefinition.length_mm(points_flat)
+		bus_stop_stand = stand_flat
+		bus_stop_split = split_flat
+		bus_stop_join = join_flat
+		bus_stop_join_axis = join_mm_flat
+		bus_stop_slack = maxi((join_flat - stand_flat) - (join_mm_flat - b), 0)
+		bus_stop_mm = b
+		return
+	var y := stand_pt.y
+	var start_pass := Vector3(stand_pt.x + 13.0, y, BUS_PASS_Z)
+	var split := LandsideDefinition.mm_along(bus_road_in, start_pass)
+	var points := _prefix(bus_road_in, split)
+	_append_scurve(
+		points, start_pass, Vector3(stand_pt.x + BUS_STAND_HALF_M, y, stand_pt.z), BUS_CURVE_STEPS
+	)
+	_append(points, stand_pt)
+	var stand := LandsideDefinition.length_mm(points)
+	var leave_pt := Vector3(stand_pt.x - BUS_STAND_HALF_M, y, stand_pt.z)
+	_append(points, leave_pt)
+	var p1 := Vector3(stand_pt.x - 2.0, y, stand_pt.z + 0.5)
+	var p2 := Vector3(stand_pt.x - 5.5, y, stand_pt.z + 0.5)
+	var p3 := Vector3(bus_road_out[0].x, y, bus_road_out[0].z)
+	for i in range(1, 17):
+		var t := float(i) / 16.0
+		var u := 1.0 - t
+		var pt := (
+			u * u * u * leave_pt + 3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t * p3
+		)
+		_append(points, pt)
+	var join := LandsideDefinition.length_mm(points)
+	var join_axis := out_mm + _bus_out_delta_mm
+	bus_stop_path = points
+	bus_stop_end = join
+	bus_stop_stand = stand
+	bus_stop_split = split
+	bus_stop_join = join
+	bus_stop_join_axis = join_axis
+	bus_stop_slack = maxi((join - stand) - (join_axis - b), 0)
+	bus_stop_mm = b
 
 
 func _add_bay(bay_index: int) -> void:

@@ -437,7 +437,7 @@ func test_arriving_on_bus_isolated_from_late_count_flight_result_rescue_and_fore
 
 func test_save_game_v50_round_trip_mid_inbound_driving_back_and_validation() -> void:
 	_pax.auto_schedule = false
-	assert_int(SaveGame.SAVE_VERSION).is_equal(56)
+	assert_int(SaveGame.SAVE_VERSION).is_equal(57)
 	assert_int(BusShuttleSnapshot.SNAPSHOT_VERSION).is_equal(2)
 
 	var a_max := String(_flights.gate_grounds().get("A", {}).get("max_class", ""))

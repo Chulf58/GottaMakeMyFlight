@@ -81,6 +81,8 @@ const KINDS := {
 	Passenger.Stage.WAIT_CURB_PICKUP: [Facility.NONE, Location.FLOOR, Pose.UPRIGHT],
 	Passenger.Stage.TO_CLAIM: [Facility.NONE, Location.FLOOR, Pose.UPRIGHT],
 	Passenger.Stage.AT_CLAIM: [Facility.NONE, Location.FLOOR, Pose.UPRIGHT],
+	Passenger.Stage.TO_BUS_PICKUP: [Facility.NONE, Location.FLOOR, Pose.UPRIGHT],
+	Passenger.Stage.WAIT_BUS_PICKUP: [Facility.NONE, Location.FLOOR, Pose.UPRIGHT],
 }
 ## Stage -> Leg.
 const LEGS := {
@@ -124,6 +126,8 @@ const LEGS := {
 	Passenger.Stage.WAIT_CURB_PICKUP: Leg.ARRIVAL,
 	Passenger.Stage.TO_CLAIM: Leg.ARRIVAL,
 	Passenger.Stage.AT_CLAIM: Leg.ARRIVAL,
+	Passenger.Stage.TO_BUS_PICKUP: Leg.ARRIVAL,
+	Passenger.Stage.WAIT_BUS_PICKUP: Leg.ARRIVAL,
 }
 
 
@@ -159,6 +163,10 @@ static func is_outside(stage: Passenger.Stage) -> bool:
 ## the entrance cell).
 static func on_grid(stage: Passenger.Stage) -> bool:
 	return not location(stage) in [Location.APRON, Location.SETTLED]
+
+
+static func is_pickup_wait(stage: Passenger.Stage) -> bool:
+	return stage in [Passenger.Stage.WAIT_CURB_PICKUP, Passenger.Stage.WAIT_BUS_PICKUP]
 
 
 ## The facility holding `p`'s active visit, NONE when it has none. A

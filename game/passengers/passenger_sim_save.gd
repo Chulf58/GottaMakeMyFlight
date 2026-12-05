@@ -96,6 +96,8 @@ extends RefCounted
 ## PARKED_CAR / CURB_TIMEOUT thoughts; version 43 saves are refused.
 ## 45: arrivals baggage claim stages (TO_CLAIM, AT_CLAIM), claim_bag_id,
 ## claim_carousel, has_claimed_bag, and CLAIMED_BAG thoughts; v44 refused.
+## 46: Starter Bus Stop pickup stages (TO_BUS_PICKUP, WAIT_BUS_PICKUP) and
+## wants_bus_pickup; v45 refused.
 
 
 ## JSON-safe state for a save (PassengerSim.to_snapshot()). Reads only: it

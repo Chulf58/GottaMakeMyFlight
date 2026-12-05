@@ -47,6 +47,7 @@ const OUTDOOR_STAGES: Array[Passenger.Stage] = [
 	Passenger.Stage.SPAWNED,
 	Passenger.Stage.TO_ROAD_EXIT,
 	Passenger.Stage.TO_CURB_PICKUP,
+	Passenger.Stage.TO_BUS_PICKUP,
 	Passenger.Stage.TO_PARKED_CAR,
 ]
 
@@ -266,7 +267,10 @@ static func outdoor_offset(
 					if not other.moving:
 						var cap_m := (
 							OUTDOOR_CURB_WAIT_DODGE_M
-							if other.stage == Passenger.Stage.WAIT_CURB_PICKUP
+							if (
+								other.stage == Passenger.Stage.WAIT_CURB_PICKUP
+								or other.stage == Passenger.Stage.WAIT_BUS_PICKUP
+							)
 							else 0.25
 						)
 						var stop_tick := _stop_tick(other)

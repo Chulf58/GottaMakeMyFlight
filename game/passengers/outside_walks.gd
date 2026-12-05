@@ -245,7 +245,14 @@ static func revalidate(sim: PassengerSim) -> void:
 				else:
 					PassengerArrivals.finish(sim, p)
 		elif (
-			(p.stage == Passenger.Stage.TO_PARKED_CAR or p.stage == Passenger.Stage.TO_CURB_PICKUP)
+			(
+				p.stage
+				in [
+					Passenger.Stage.TO_PARKED_CAR,
+					Passenger.Stage.TO_CURB_PICKUP,
+					Passenger.Stage.TO_BUS_PICKUP,
+				]
+			)
 			and p.walking_outside()
 		):
 			if p.apron.size() > 1 and not _clear_ahead(sim, p, p.at):

@@ -132,6 +132,7 @@ static func _valid_path_member(q: Passenger, is_airside: bool) -> bool:
 				Passenger.Stage.TO_ROAD_EXIT,
 				Passenger.Stage.TO_PARKED_CAR,
 				Passenger.Stage.TO_CURB_PICKUP,
+				Passenger.Stage.TO_BUS_PICKUP,
 			]
 		)
 		and q.walking_outside()
@@ -228,6 +229,7 @@ func _ensure(sim: PassengerSim) -> void:
 					Passenger.Stage.TO_ROAD_EXIT,
 					Passenger.Stage.TO_PARKED_CAR,
 					Passenger.Stage.TO_CURB_PICKUP,
+					Passenger.Stage.TO_BUS_PICKUP,
 				]
 			)
 			and p.walking_outside()
