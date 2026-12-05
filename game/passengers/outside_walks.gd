@@ -578,10 +578,20 @@ static func _step_against_entry(
 		return step
 	var other_out := bool(entry["out"])
 	var gap_mm := int(entry["gap_mm"])
+	var other_pax: Passenger = entry.get("pax")
 	if my_out and other_out and _same_apron_entry(p, entry):
-		var other_mm := int(entry["apron_mm"])
+		if (
+			other_pax == null
+			or other_pax.is_done()
+			or not _is_outside_walk(other_pax)
+			or not _same_apron_entry(other_pax, entry)
+		):
+			return step
+		var other_mm := other_pax.apron_mm
 		if other_mm > p.apron_mm or (other_mm == p.apron_mm and other_id < p.id):
 			return mini(step, maxi(0, other_mm - p.apron_mm - gap_mm))
+		return step
+	if other_pax != null and other_pax.is_done():
 		return step
 	if not my_out and not other_out and not bool(entry["is_apron"]):
 		var cell: Vector2i = entry["cell"]
@@ -637,13 +647,13 @@ static func _ensure_follow_cache(sim: PassengerSim) -> Dictionary:
 			. append(
 				{
 					"id": other.id,
+					"pax": other,
 					"out": other_out,
 					"is_apron": other.stage == Passenger.Stage.APRON,
 					"cell": other.at,
 					"pos": pos,
 					"dir": pose["dir"],
 					"gap_mm": _follow_gap(other),
-					"apron_mm": other.apron_mm,
 					"apron_size": apron_size,
 					"apron_first": other.apron[0] if apron_size > 0 else Vector3.ZERO,
 					"apron_last": other.apron[apron_size - 1] if apron_size > 0 else Vector3.ZERO,
@@ -658,6 +668,11 @@ static func _follow_bucket(pos: Vector2) -> Vector2i:
 
 
 static func _follow_gap(leader: Passenger) -> int:
+	# Uniform 700 mm across DEPLANING/TO_AIRSIDE_EXIT/TO_ROAD_EXIT prevents
+	# entrance-door backpressure from exceeding DEBOARD_HOLD_CAP_TICKS = 240 on
+	# 108-pax Large turnarounds (decision 9400d694).
+	if leader.stage == Passenger.Stage.TO_ROAD_EXIT:
+		return ArrivalFiles.GAP_MM
 	if QueueRipple.pulls_roller(leader):
 		return FOLLOW_ROLLER_GAP_MM
 	if leader.stage == Passenger.Stage.DEPLANING:

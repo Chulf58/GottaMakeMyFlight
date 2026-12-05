@@ -59,7 +59,6 @@ const STAND_UP_TICKS := 24
 const DEFAULT_PASSENGERS := 24
 const FOLLOW_WALK_STAGES := [
 	Passenger.Stage.TO_GATE,
-	Passenger.Stage.TO_ROAD_EXIT,
 	Passenger.Stage.TO_PARKED_CAR,
 	Passenger.Stage.TO_CURB_PICKUP,
 	Passenger.Stage.TO_CLAIM,
@@ -179,8 +178,8 @@ var gates := GateCapacity.new()
 ## The ordered files walkers keep to on the way out to the plane, so they do
 ## not walk through each other (BoardingFiles).
 var files := BoardingFiles.new()
-## Derived-only 1D ordered files for arriving passengers (DEPLANING and
-## TO_AIRSIDE_EXIT), never persisted in saves.
+## Derived-only 1D ordered files for arriving passengers (DEPLANING,
+## TO_AIRSIDE_EXIT, and indoor TO_ROAD_EXIT), never persisted in saves.
 var arrival_files := ArrivalFiles.new()
 ## The line arrivals wait in outside the entrance while check-in is full, and
 ## the claims of those admitted and walking in (EntranceLine).
@@ -887,7 +886,11 @@ func _move(p: Passenger) -> void:
 		speed = maxi(speed, DEPLANE_MM)
 	if files.holds(p.id) or files.waiters.back_mm(p.id) > 0:
 		speed = files.step_of(self, p, speed)
-	elif p.stage == Passenger.Stage.DEPLANING or p.stage == Passenger.Stage.TO_AIRSIDE_EXIT:
+	elif (
+		p.stage == Passenger.Stage.DEPLANING
+		or p.stage == Passenger.Stage.TO_AIRSIDE_EXIT
+		or (p.stage == Passenger.Stage.TO_ROAD_EXIT and not p.walking_outside())
+	):
 		speed = arrival_files.step_of(self, p, speed)
 	# The line outside moves up together at a walk, so it keeps its spacing.
 	if entrance.waiting(p.id):
@@ -915,7 +918,30 @@ func _move(p: Passenger) -> void:
 		elif p.stage == Passenger.Stage.APRON:
 			files.moved(p)
 	elif p.is_moving():
+		var used := mini(speed, p.remaining_mm())
 		QueueRipple.walk(p, speed, tick)
+		var carry := speed - used
+		if (
+			carry > 0
+			and not p.is_moving()
+			and (
+				p.stage == Passenger.Stage.TO_AIRSIDE_EXIT
+				or p.stage == Passenger.Stage.TO_ROAD_EXIT
+			)
+		):
+			PassengerArrivals.advance(self, p)
+			if not p.is_done() and p.stuck == Passenger.Stuck.NONE:
+				if p.walking_outside():
+					var out_step := OutsideWalks.follow_step(self, p, carry)
+					PassengerArrivals.step_outside(self, p, out_step)
+				elif p.is_moving():
+					var in_step := (
+						arrival_files.step_of(self, p, carry)
+						if p.stage == Passenger.Stage.TO_ROAD_EXIT
+						else OutsideWalks.follow_step(self, p, carry)
+					)
+					if in_step > 0:
+						QueueRipple.walk(p, in_step, tick)
 	# A spot kept on setting off is given up once the walker is off its cell.
 	var spot := standing.spot_of(p.id)
 	if p.stage == Passenger.Stage.TO_EXIT and spot != StandingSpots.NO_SPOT:

@@ -61,6 +61,8 @@ static func replan(sim: PassengerSim, p: Passenger) -> void:
 		path.push_front(next)
 	if path.size() < 2:
 		p.clear_path()
+		if p.is_arriving():
+			sim.arrival_files.clear_derived()
 		# No way on to its door: the walker chooses an exit again.
 		if p.stage == Passenger.Stage.TO_EXIT and p.exit_object != 0:
 			if p.at == sim.layout.door_cell(sim.grid, p.exit_object):
@@ -71,6 +73,8 @@ static func replan(sim: PassengerSim, p: Passenger) -> void:
 		return
 	p.set_path(path)
 	p.seg_mm = keep
+	if p.is_arriving():
+		sim.arrival_files.clear_derived()
 	if p.stage != Passenger.Stage.TO_EXIT or p.exit_object == 0:
 		return
 	# No way on to its door: it chooses an exit again (PassengerGates.to_exit()).
@@ -156,6 +160,8 @@ static func _relocate_stationary(sim: PassengerSim, p: Passenger) -> void:
 		return
 	_move_to_cell(sim, p, dest)
 	p.clear_path()
+	if p.is_arriving():
+		sim.arrival_files.clear_derived()
 	if p.stage == Passenger.Stage.TO_EXIT and p.exit_object != 0:
 		PassengerGates.drop_exit(sim, p)
 		sim.files.waiters.forget(p.id)
@@ -306,6 +312,7 @@ static func graph_changed(sim: PassengerSim, cells: Array[Vector2i]) -> void:
 	var before := sim.layout.security_lanes
 	sim.layout.rebuild(sim.grid)
 	sim.files.clear_derived()
+	sim.arrival_files.clear_derived()
 	# Rebuilt on the next tick (PassengerSim._reconcile), once however many edits came.
 	sim.standing.stale = true
 	# A lane that broke or changed (SecurityLanes.broken()) ends its service at
@@ -353,3 +360,4 @@ static func edit_applied(sim: PassengerSim) -> void:
 	# A desk placed or taken away: the line's check-in room is found again.
 	sim.entrance.invalidate()
 	sim.files.clear_derived()
+	sim.arrival_files.clear_derived()
