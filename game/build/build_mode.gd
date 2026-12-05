@@ -394,6 +394,7 @@ var _drag_moved := false
 var _status_note := ""
 var _status_note_is_refusal := false
 var _note_cell := Vector2i.ZERO
+var _ui_refusal_note := ""
 ## The Belt line the ghost shows (the drag, or the cell under the pointer).
 var _belt_plan: BeltShaper.Plan
 ## True while the grid holds a change the view has not drawn: an edit made
@@ -647,8 +648,17 @@ func deselect_tool() -> void:
 func set_tool(new_tool: Tool) -> void:
 	var locked := tool_lock_text(new_tool)
 	if locked != "":
-		_status_note = locked
-		_status_note_is_refusal = true
+		var over_ui := is_inside_tree() and _pointer_over_ui()
+		var point: Variant = null if (over_ui or not is_inside_tree()) else _mouse_ground()
+		if point == null:
+			_ui_refusal_note = locked
+			_status_note = ""
+			_status_note_is_refusal = false
+		else:
+			_ui_refusal_note = ""
+			_status_note = locked
+			_status_note_is_refusal = true
+			_note_cell = grid.world_to_cell(point)
 		_show_status(null)
 		_status_note_is_refusal = false
 		notify_refusal(locked)
@@ -676,6 +686,9 @@ func set_tool_for_move(new_tool: Tool) -> void:
 
 func _enter_tool(new_tool: Tool) -> void:
 	cancel_area()
+	_ui_refusal_note = ""
+	_status_note = ""
+	_status_note_is_refusal = false
 	tool = new_tool
 	_auto_facing = true
 	_hover_key = ""
@@ -758,6 +771,7 @@ func _door_wall_edit(point: Vector3) -> BuildEdit:
 ## and redraws on success. Returns null when nothing was attempted. One undo
 ## step.
 func apply_at(point: Vector3) -> BuildResult:
+	_ui_refusal_note = ""
 	# A landside action is not a grid action: it keeps its own undo record.
 	if tool == Tool.BUY_LAND:
 		var land_result := land_tool.buy_at(point) if land_tool.land != null else null
@@ -803,7 +817,9 @@ func _apply_at(point: Vector3) -> BuildResult:
 ## the status note stays on until the pointer leaves it.
 func _commit_edit(edit: BuildEdit, note_cell: Vector2i) -> BuildResult:
 	# An earlier action's note must not hide this one's result.
+	_ui_refusal_note = ""
 	_status_note = ""
+	_status_note_is_refusal = false
 	var warning := front_warning(grid, edit)
 	var result := check(edit)
 	var refused_by_check := not result.ok
@@ -914,7 +930,9 @@ func begin_selected_resize(point: Vector3, room_id: int) -> bool:
 		return false
 	_press_screen = _pointer_position()
 	_drag_moved = false
+	_ui_refusal_note = ""
 	_status_note = ""
+	_status_note_is_refusal = false
 	_hover_key = ""
 	return true
 
@@ -1036,6 +1054,21 @@ func drag_held_by_ui() -> bool:
 	return _area_over_ui and is_dragging()
 
 
+## True while a locked-tool refusal from the UI stays shown until the pointer
+## reaches the world or another tool / Esc clears it.
+func has_ui_refusal() -> bool:
+	return _ui_refusal_note != ""
+
+
+## Clears a pending locked-tool refusal from the UI.
+func clear_ui_refusal() -> void:
+	if _ui_refusal_note == "":
+		return
+	_ui_refusal_note = ""
+	_hover_key = ""
+	_show_status(null)
+
+
 ## The rectangle being dragged, or an empty Rect2i when no rectangle drag is on
 ## (BuildMenu prices it for the cost line).
 func dragged_area() -> Rect2i:
@@ -1077,6 +1110,7 @@ func lay_belt(from: Vector2i, to: Vector2i) -> BuildResult:
 ## the pointer leaves its cell. Returns the result, or null with no history.
 func undo() -> BuildResult:
 	cancel_area()
+	_ui_refusal_note = ""
 	var landside_first := landside_placement().has_undo_for(_history.peek())
 	var result := _landside_placement.undo() if landside_first else _history.undo()
 	if result == null:
@@ -1210,6 +1244,7 @@ func load_snapshot(data: Dictionary) -> bool:
 	if not grid.from_snapshot(data):
 		return false
 	clear_undo()
+	_ui_refusal_note = ""
 	_redraw()
 	_hover_key = ""
 	grid_changed.emit()
@@ -1344,6 +1379,18 @@ func _over_grid_area(point: Vector3) -> bool:
 func _update_ghost(point: Variant) -> void:
 	_hover_point = point
 	_pointer_on_grid = point != null and _over_grid_area(point)
+	if _ui_refusal_note != "":
+		if point == null:
+			_ghost.visible = false
+			_hover_edit = null
+			_landside_plan = null
+			return
+		_ui_refusal_note = ""
+		_hover_key = "__ui_refusal__"
+	_update_ghost_at(point)
+
+
+func _update_ghost_at(point: Variant) -> void:
 	_landside_plan = null if is_dragging() else landside_plan_at(point)
 	if _landside_plan != null or BuildModeLandside.is_landside_tool(self) or tool == Tool.BUY_LAND:
 		BuildModeLandside.hover_off_grid_tool(self, point)

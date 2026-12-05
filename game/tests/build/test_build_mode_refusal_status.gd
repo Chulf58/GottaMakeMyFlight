@@ -58,3 +58,30 @@ func test_an_item_that_can_be_placed_still_shows_its_facing() -> void:
 	_mode.rotate_facing()
 	_mode._update_ghost(point)
 	assert_str(_mode.status_text()).is_equal("Facing 1")
+
+
+func test_locked_tool_refusal_persists_over_ui_until_new_tool_or_grid_hover() -> void:
+	var unlocks: BuildUnlocks = auto_free(BuildUnlocks.new())
+	_mode.unlocks = unlocks
+	_mode.require_unlocks = true
+	_mode.set_tool(BuildMode.Tool.TREE)
+	var locked_text := _mode.tool_lock_text(BuildMode.Tool.TREE)
+	assert_str(locked_text).is_not_empty()
+	assert_str(_mode.status_text()).is_equal(locked_text)
+	assert_bool(_mode.status_is_refusal).is_true()
+
+	for i in 4:
+		_mode._update_ghost(null)
+	assert_str(_mode.status_text()).is_equal(locked_text)
+	assert_bool(_mode.status_is_refusal).is_true()
+
+	_mode._update_ghost(_bare_cell())
+	assert_str(_mode.status_text()).is_not_equal(locked_text)
+
+	_mode.set_tool(BuildMode.Tool.TREE)
+	_mode._update_ghost(null)
+	assert_str(_mode.status_text()).is_equal(locked_text)
+	_mode.set_tool(BuildMode.Tool.FLOOR)
+	_mode._update_ghost(null)
+	assert_str(_mode.status_text()).is_empty()
+	assert_bool(_mode.status_is_refusal).is_false()

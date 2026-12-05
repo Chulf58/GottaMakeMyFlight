@@ -567,6 +567,9 @@ func press_staff() -> void:
 func press_card(tool: BuildMode.Tool) -> void:
 	_stop_pulse()
 	build_mode.set_tool(tool)
+	if build_mode.tool != tool:
+		_sync()
+		refresh_preview()
 
 
 func starter_kit_card(kit_id: StringName) -> Button:
@@ -816,10 +819,17 @@ func preview_text() -> String:
 func refresh_preview() -> void:
 	_cost.text = preview_text()
 	_cost.visible = _cost.text != ""
+	var ui_refusal := build_mode != null and build_mode.has_ui_refusal()
 	_status.visible = (
-		_holding or build_mode == null or _pointer_on_grid() or build_mode.drag_held_by_ui()
+		_holding
+		or build_mode == null
+		or _pointer_on_grid()
+		or build_mode.drag_held_by_ui()
+		or ui_refusal
 	)
-	_rotate_hint.visible = (_status.visible and not _holding and RotateHint.applies(build_mode))
+	_rotate_hint.visible = (
+		_status.visible and not _holding and not ui_refusal and RotateHint.applies(build_mode)
+	)
 	_status_card.visible = (
 		(_status.visible and _status.text != "") or _rotate_hint.visible or _cost.visible
 	)
@@ -1336,7 +1346,10 @@ func _show_status() -> void:
 	if not _holding:
 		_status.text = _raw_status
 		_wrap_status(false)
-		_rotate_hint.visible = _status.visible and RotateHint.applies(build_mode)
+		var ui_refusal := build_mode != null and build_mode.has_ui_refusal()
+		_rotate_hint.visible = (
+			_status.visible and not ui_refusal and RotateHint.applies(build_mode)
+		)
 
 
 ## Wraps the status text onto up to HELD_LINES lines, whole (a held message), or
@@ -1808,16 +1821,22 @@ func _on_built_selection_changed() -> void:
 
 
 func _on_templates_armed_changed() -> void:
+	if build_mode != null and build_mode.templates.is_active():
+		build_mode.clear_ui_refusal()
 	_sync()
 	_show_status()
 
 
 func _on_room_mover_active_changed() -> void:
+	if build_mode != null and build_mode.room_mover.active:
+		build_mode.clear_ui_refusal()
 	_sync()
 	_show_status()
 
 
 func _on_object_mover_active_changed() -> void:
+	if build_mode != null and build_mode.object_mover.active:
+		build_mode.clear_ui_refusal()
 	_sync()
 	_show_status()
 
@@ -1828,6 +1847,8 @@ func _on_starter_kit_armed_changed() -> void:
 		if build_mode != null and build_mode.starter_kit != null
 		else &""
 	)
+	if armed_kit != &"" and build_mode != null:
+		build_mode.clear_ui_refusal()
 	for kit_id: StringName in _starter_kit_cards:
 		_starter_kit_cards[kit_id].set_pressed_no_signal(kit_id == armed_kit)
 	_sync()
