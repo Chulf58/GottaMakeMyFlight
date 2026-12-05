@@ -1,9 +1,9 @@
 extends RefCounted
 ## The outdoor surfaces the bird tests measure against, placed as main.tscn
 ## and LandsidePlaces place them: the ground plane (y -0.1), the airport site
-## (Airside/Terminal at z -80), the starter curb bays, both car parks of the
-## starter landside (built), and LandsideStreetDressing (road extensions,
-## tunnel portals, streetlights, benches, greenery). Each entry:
+## (Airside/Terminal at z -80), the starter curb bays, starter bus bay and shelter,
+## both car parks of the starter landside (built), and LandsideStreetDressing
+## (extended highway dressing, streetlights, benches, greenery). Each entry:
 ## {"name", "mesh": TriangleMesh, "inv": world to mesh Transform3D,
 ## "xform": mesh to world, "box": world AABB}.
 
@@ -33,6 +33,16 @@ static func build(parent: Node) -> Array[Dictionary]:
 		var bay: Node3D = LandsidePlaces.BAY.instantiate()
 		bay.position = origin
 		holder.add_child(bay)
+	if definition.bus_stop != null:
+		var centre := definition.bus_stop.centre
+		var bus_bay: Node3D = LandsidePlaces.BUS_BAY.instantiate()
+		bus_bay.position = Vector3(centre.x, road_top, centre.z)
+		holder.add_child(bus_bay)
+		var shelter: Node3D = LandsidePlaces.BUS_SHELTER.instantiate()
+		shelter.position = Vector3(
+			centre.x, LandsidePlaces.SIDEWALK_TOP_Y, LandsidePlaces.BUS_SHELTER_Z
+		)
+		holder.add_child(shelter)
 	for spot in definition.lots.size():
 		var lot_spot := definition.lots[spot]
 		var multi := lot_spot.kind == LandsideLotSpot.Kind.MULTI_STOREY

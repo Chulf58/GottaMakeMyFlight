@@ -141,7 +141,7 @@ script = ExtResource("4_bay")
 centre = Vector3(-27, 0.1, -56.9)
 footprint = Vector2(15.0, 3.2)
 berths = PackedVector3Array(-27, 0.1, -55.6)
-get_out = PackedVector3Array(-27, 0.2, -59.25)
+get_out = PackedVector3Array(-23.8, 0.2, -59.1)
 
 [resource]
 script = ExtResource("1_def")

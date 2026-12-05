@@ -25,10 +25,10 @@ const CURB_WAIT_X_OFFSETS := [0.0, -0.75, 0.75, -1.50, 1.50]
 const CURB_WAIT_ROW_STEP_Z := 0.75
 const CURB_WAIT_ROW1_Z := -60.56
 const CURB_WAIT_MIN_SEP_SQ := 0.25
-const BUS_WAIT_ROW0_OFFSETS := [0.0, -0.90, 0.90, -1.80, 1.80]
-const BUS_WAIT_ROW1_OFFSETS := [-0.45, 0.45, -1.35, 1.35, -2.25]
-const BUS_WAIT_ROW0_Z := -59.16
-const BUS_WAIT_ROW1_Z := -59.44
+const BUS_WAIT_ROW0_OFFSETS := [0.0, 0.90, 1.80, 2.70, 3.60]
+const BUS_WAIT_ROW1_OFFSETS := [-0.40, 0.45, 1.35, 2.25, 3.15]
+const BUS_WAIT_ROW0_Z := -59.05
+const BUS_WAIT_ROW1_Z := -59.45
 
 
 static func schedule_deboarding(sim: PassengerSim, flight_id: String, count: int) -> void:

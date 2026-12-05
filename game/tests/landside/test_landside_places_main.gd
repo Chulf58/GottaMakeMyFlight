@@ -85,6 +85,19 @@ func test_built_facilities_come_and_go_with_the_frames_and_return_after_a_load()
 	assert_dict(before).is_equal(
 		{"bays": 1, "curb_0": "", "lot_0": "", "lot_1": "", "sign_0": false, "sign_1": false}
 	)
+	var places := (_main.get_node("LandsideViews") as LandsideViews).places()
+	assert_object(places.bus_stop_bay()).is_not_null()
+	assert_object(places.bus_stop_shelter()).is_not_null()
+	assert_str(places.bus_stop_bay().scene_file_path).is_equal(
+		"res://assets/landside/landside_bus_bay.glb"
+	)
+	assert_str(places.bus_stop_shelter().scene_file_path).is_equal(
+		"res://assets/landside/landside_bus_shelter.glb"
+	)
+	(
+		assert_array(places.street_dressing().find_children("TunnelPortal*", "", true, false))
+		. is_empty()
+	)
 	assert_dict(built).is_equal(BUILT)
 	# Opened again, the surface lot stands without its sign; removed, it is gone.
 	(
