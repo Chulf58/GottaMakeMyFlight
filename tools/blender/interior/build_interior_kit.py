@@ -43,6 +43,12 @@ POST_IMPORT = "res://assets/toon_post_import.gd"
 WALL_H = 2.5
 WALL_T = 0.12
 TRIM_T = 0.14
+WAINSCOT_T = 0.132
+SKIRTING_H = 0.08
+WAINSCOT_TOP = 0.27
+WAINSCOT_RAIL_TOP = 0.30
+POST_HALF = 0.08
+POST_INSET_HALF = 0.075
 DOOR_W = 0.8
 DOOR_H = 2.2
 
@@ -159,7 +165,7 @@ def _finish_mesh(name, bm, pal, parent, coll):
     return ob
 
 
-def box(name, lo, hi, pal, parent, coll, bevel=0.0, rot_x=0.0, pivot=None):
+def box(name, lo, hi, pal, parent, coll, bevel=0.0, rot_x=0.0, pivot=None, bevel_edges="ALL"):
     """An axis box from lo to hi (Blender metres), optionally tilted about X at pivot."""
     lo, hi = Vector(lo), Vector(hi)
     bm = bmesh.new()
@@ -168,8 +174,18 @@ def box(name, lo, hi, pal, parent, coll, bevel=0.0, rot_x=0.0, pivot=None):
     centre = (lo + hi) / 2.0
     bmesh.ops.scale(bm, vec=size, verts=bm.verts)
     if bevel > 0.0:
+        if bevel_edges == "VERTICAL":
+            geom = [e for e in bm.edges if abs(e.verts[0].co.z - e.verts[1].co.z) > 1e-4]
+        elif bevel_edges == "VERTICAL_TOP":
+            geom = [
+                e for e in bm.edges
+                if abs(e.verts[0].co.z - e.verts[1].co.z) > 1e-4
+                or all(v.co.z > 0.0 for v in e.verts)
+            ]
+        else:
+            geom = list(bm.edges)
         bmesh.ops.bevel(
-            bm, geom=list(bm.edges), offset=min(bevel, min(size) * 0.45),
+            bm, geom=geom, offset=min(bevel, min(size) * 0.45),
             segments=1, affect="EDGES", profile=0.5,
         )
     bmesh.ops.translate(bm, vec=centre, verts=bm.verts)
@@ -204,7 +220,23 @@ def bevel_top_slab(name, half, z0, z1, chamfer, pal, parent, coll):
 
 
 def wall_shell(root, c, length_lo=-0.5, length_hi=0.5):
-    box("Wall_Skirting", (length_lo, -TRIM_T / 2, 0), (length_hi, TRIM_T / 2, 0.12), "trim", root, c)
+    box("Wall_Skirting", (length_lo, -TRIM_T / 2, 0), (length_hi, TRIM_T / 2, SKIRTING_H), "trim", root, c)
+    box(
+        "Wall_Wainscot",
+        (length_lo, -WAINSCOT_T / 2, SKIRTING_H),
+        (length_hi, WAINSCOT_T / 2, WAINSCOT_TOP),
+        "wood",
+        root,
+        c,
+    )
+    box(
+        "Wall_Rail",
+        (length_lo, -TRIM_T / 2, WAINSCOT_TOP),
+        (length_hi, TRIM_T / 2, WAINSCOT_RAIL_TOP),
+        "trim",
+        root,
+        c,
+    )
     box("Wall_Cap", (length_lo, -TRIM_T / 2, WALL_H - 0.06), (length_hi, TRIM_T / 2, WALL_H), "trim", root, c)
 
 
@@ -213,12 +245,61 @@ def build_floor_tile(root, c):
 
 
 def build_wall(root, c):
-    box("Wall_Panel", (-0.5, -WALL_T / 2, 0.12), (0.5, WALL_T / 2, WALL_H - 0.06), "wall", root, c)
+    box("Wall_Panel", (-0.5, -WALL_T / 2, WAINSCOT_RAIL_TOP), (0.5, WALL_T / 2, WALL_H - 0.06), "wall", root, c)
     wall_shell(root, c)
 
 
 def build_wall_post(root, c):
-    box("Post", (-0.08, -0.08, 0), (0.08, 0.08, WALL_H + 0.04), "trim", root, c, bevel=0.015)
+    box(
+        "Post_Skirting",
+        (-POST_HALF, -POST_HALF, 0.0),
+        (POST_HALF, POST_HALF, SKIRTING_H),
+        "trim",
+        root,
+        c,
+        bevel=0.015,
+        bevel_edges="VERTICAL",
+    )
+    box(
+        "Post_Wainscot",
+        (-POST_INSET_HALF, -POST_INSET_HALF, SKIRTING_H),
+        (POST_INSET_HALF, POST_INSET_HALF, WAINSCOT_TOP),
+        "wood",
+        root,
+        c,
+        bevel=0.012,
+        bevel_edges="VERTICAL",
+    )
+    box(
+        "Post_Rail",
+        (-POST_HALF, -POST_HALF, WAINSCOT_TOP),
+        (POST_HALF, POST_HALF, WAINSCOT_RAIL_TOP),
+        "trim",
+        root,
+        c,
+        bevel=0.015,
+        bevel_edges="VERTICAL",
+    )
+    box(
+        "Post_Shaft",
+        (-POST_INSET_HALF, -POST_INSET_HALF, WAINSCOT_RAIL_TOP),
+        (POST_INSET_HALF, POST_INSET_HALF, WALL_H - 0.06),
+        "trim",
+        root,
+        c,
+        bevel=0.012,
+        bevel_edges="VERTICAL",
+    )
+    box(
+        "Post_Cap",
+        (-POST_HALF, -POST_HALF, WALL_H - 0.06),
+        (POST_HALF, POST_HALF, WALL_H + 0.04),
+        "trim",
+        root,
+        c,
+        bevel=0.015,
+        bevel_edges="VERTICAL_TOP",
+    )
 
 
 def build_wall_glass(root, c):
