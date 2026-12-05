@@ -1234,9 +1234,12 @@ func _compute_pose(node: Node3D, p: Passenger) -> Array:
 	var seat_pose := StageKinds.pose(p.stage)
 	if activity != ActivityPoses.Kind.NONE:
 		seat_pose = ActivityPoses.pose(sim, p)
-	var at_cafe_stop := p.stage == Passenger.Stage.CAFE_TO_SEAT and not p.is_moving()
-	if not moving and seat_pose == StageKinds.Pose.UPRIGHT and not _snapping and not at_cafe_stop:
-		var drawn_mm := roundi((_cur[p.id] - _prev[p.id]).length() * 1000.0)
+	var stop := p.stage == Passenger.Stage.CAFE_TO_SEAT and not p.is_moving()
+	if p.stage == Passenger.Stage.MISSED and p.missed_phase == Passenger.MissedPhase.PAUSE:
+		stop = true
+	if not moving and seat_pose == StageKinds.Pose.UPRIGHT and not _snapping and not stop:
+		var ld: Vector3 = _lanes.get(p.id, Vector3.ZERO) - _prev_lanes.get(p.id, Vector3.ZERO)
+		var drawn_mm := roundi((_cur[p.id] - _prev[p.id] - ld).length() * 1000.0)
 		if drawn_mm >= 15 and activity == ActivityPoses.Kind.NONE:
 			mm = drawn_mm
 			moving = true

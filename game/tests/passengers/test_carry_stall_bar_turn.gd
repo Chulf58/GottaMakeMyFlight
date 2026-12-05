@@ -180,8 +180,8 @@ func _frame() -> void:
 ## {"walk": side-carried frames on the walk WALK_MIN_MM or more from the
 ## stall, "walk_turns": the holding arm's turn on each, "narrow": frames after
 ## the visit with the bag held by its bar at the side beside the stalls,
-## "narrowest" and "last": the holding arm's least turn after the visit and
-## its turn on the last frame, "worst": the most either arm's turn moved
+## "narrowest": the holding arm's least turn in those narrow side frames,
+## "last": its turn on the last frame, "worst": the most either arm's turn moved
 ## between two frames after the visit}.
 func _run(p: Passenger) -> Dictionary:
 	var props := _views.carry_on_props()
@@ -218,12 +218,14 @@ func _run(p: Passenger) -> Dictionary:
 			for s in 2:
 				out["worst"] = maxf(out["worst"], absf(turns[s] - last[s]))
 		last = turns
-		out["narrowest"] = minf(out["narrowest"], turn)
 		out["last"] = turn
 		if bag.get("by_bar", false) and side and StallCarry.beside_row(_world.sim, p):
+			out["narrowest"] = minf(out["narrowest"], turn)
 			out["narrow"] += 1
 		if not Passenger.in_toilet(p.stage):
 			var away := body.global_position - approach
-			if Vector2(away.x, away.z).length() > AFTER_M:
+			var now := _world.clock.tick + _world.clock.alpha
+			var swapping := float(CarrySwap.arm_shares(held, now)[hand]) >= 0.0
+			if Vector2(away.x, away.z).length() > AFTER_M and not swapping:
 				break
 	return out

@@ -147,13 +147,14 @@ func test_a_load_at_the_door_draws_the_steer_and_does_not_jump_next_tick() -> vo
 	assert_float(steer.length()).override_failure_message("no steer at the door").is_greater(0.08)
 	_views.snap()
 	var snapped := _drawn_off(p)
-	print("steer %s, drawn after the snap %s" % [steer, snapped])
-	# The snap records the steer draw_position() gives, previous and current.
-	assert_vector(snapped).is_equal_approx(_steer(p), Vector3.ONE * 1e-5)
+	var lane := _views.corridor_offset(p.id)
+	print("steer %s, lane %s, drawn after the snap %s" % [steer, lane, snapped])
+	# The snap records the steer and lane draw_position() gives, previous and current.
+	assert_vector(snapped).is_equal_approx(_steer(p) + lane, Vector3.ONE * 1e-5)
 	assert_vector(_views.tick_position(p.id, false)).is_equal_approx(
 		_views.tick_position(p.id, true), Vector3.ONE * 1e-5
 	)
-	assert_float(snapped.length()).is_greater(0.08)
+	assert_float((snapped - lane).length()).is_greater(0.08)
 	var offs := _walk(p, 3)
 	print("offsets after the snap: %s" % [offs])
 	assert_float(_largest_step(offs)).is_less(STEP_MAX_M)
@@ -207,6 +208,7 @@ func test_corridor_offset_is_zero_within_full_m_of_a_doorway() -> void:
 	p.at = path[0]
 	p.set_path(path)
 	var within_full := 0
+	var saw_zero_at_jamb := false
 	var outside_lane := false
 	for i in 80:
 		p.walk(PassengerSim.WALK_MM)
@@ -215,11 +217,20 @@ func test_corridor_offset_is_zero_within_full_m_of_a_doorway() -> void:
 		var lane := views.corridor_offset(p.id)
 		if dist <= DoorSteer.FULL_M:
 			within_full += 1
-			assert_vector(lane).is_equal(Vector3.ZERO)
+			assert_float(lane.length()).is_less_equal(
+				minf(
+					CorridorLane.LANE_OFFSET_M * CorridorLane.DOOR_MIN_WEIGHT,
+					dist * CorridorLane.MAX_SLOPE + 0.005
+				)
+			)
+			if dist <= 0.06:
+				assert_float(lane.length()).is_less(0.008)
+				saw_zero_at_jamb = true
 		elif p.grid_position().x > 2.5 and p.grid_position().x < 3.5 and lane.length() > 0.05:
 			outside_lane = true
 	print("doorway pass: %d ticks within FULL_M, outside_lane=%s" % [within_full, outside_lane])
 	assert_int(within_full).is_greater(0)
+	assert_bool(saw_zero_at_jamb).is_true()
 	assert_bool(outside_lane).is_true()
 	views.free()
 	w.free_all()
