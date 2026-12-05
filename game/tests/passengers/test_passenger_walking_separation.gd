@@ -85,17 +85,24 @@ func test_right_hand_wall_and_obstacle_clamp_offset_to_walkable_clearance() -> v
 	east.at = east_path[4]
 	east.set_path(east_path)
 	east.path_index = 4
-	# Opposite walker has open floor on its right (north, y = 2), so it still takes its lane.
+	# Opposite walker has open floor on its right (north, y = 2): solo takes -0.24, and
+	# when opposite a wall-clamped walker beside it expands further north past -0.24.
 	var west := w_world.passenger(w_world.sim.spawn_now(PassengerTestWorld.FLIGHT))
 	west.stage = Passenger.Stage.TO_CHECKIN
 	west.at = west_path[5]
 	west.set_path(west_path)
 	west.path_index = 5
+	east.stage = Passenger.Stage.MADE
+	w_world.sim.mark_changed()
+	var solo_open := CorridorLane.target_offset(w_world.sim, west)
+	assert_float(solo_open.z).is_equal_approx(-CorridorLane.LANE_OFFSET_M, 0.005)
+	east.stage = Passenger.Stage.TO_GATE
+	w_world.sim.mark_changed()
 	var clamped := CorridorLane.target_offset(w_world.sim, east)
 	var open_side := CorridorLane.target_offset(w_world.sim, west)
-	print("beside south wall: east=%s, west=%s" % [clamped, open_side])
+	print("beside south wall: east=%s, west=%s (solo=%s)" % [clamped, open_side, solo_open])
 	assert_vector(clamped).is_equal(Vector3.ZERO)
-	assert_float(open_side.z).is_equal_approx(-CorridorLane.LANE_OFFSET_M, 0.005)
+	assert_float(open_side.z).is_less_equal(-0.40)
 	# Passing directly beside the solid desk footprint at (8, 1) heading west along y = 2 clamps to 0.
 	var by_desk_path: Array[Vector2i] = []
 	for x in range(11, 1, -1):
