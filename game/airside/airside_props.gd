@@ -12,16 +12,16 @@ extends Node3D
 ## whose plane stands at the gate (AT_STAND, BOARDING, DOORS_CLOSED) reports
 ## the model it draws, its flight's model (PlaneClasses.flight_model()), through
 ## dock_plane() (PlaneProps does it every frame); the bridge docks at that
-## model's door when the model docks (04 to 07) and the door is in reach
+## model's door when the model docks (05 to 07) and the door is in reach
 ## (JetBridgePose.reaches()). The passenger sim decides its walk out from the
 ## same flight model (OutsideWalks.departure(), decision bridge-boarding-sim-
 ## route-chosen-at-departure-from-the-fligh), so the drawn bridge and the walk
 ## agree.
-## Model 03 does not dock: its passengers walk out of the apron door (ruling
-## plane-03-boards-on-foot-from-the-apron-plane-04-docks-the-no), and the
-## bridge is drawn folded, its walkway retracted into the vestibule (Jet-
-## BridgePose.folds(), board b564cda3, ruling small-planes-the-jet-bridge-
-## folds-back-against-the-terminal). Once no view reports the gate it folds
+## Models 03 and 04 do not dock: their passengers walk out of the apron door
+## (decision 459cdd22), and the bridge is drawn folded, its walkway retracted
+## into the vestibule (JetBridgePose.folds(), board b564cda3, ruling small-
+## planes-the-jet-bridge-folds-back-against-the-terminal). Once no view
+## reports the gate it folds
 ## too, so a plane never has the walkway appear over it as it pushes back or
 ## taxis in; a docking model whose door is out of reach leaves it parked. The
 ## towbarless tug is the plane's own prop (PlaneProps).

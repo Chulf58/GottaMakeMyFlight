@@ -38,7 +38,7 @@ static func ground_y(stand: Dictionary) -> float:
 
 ## Whether `model` uses airstairs.glb (04a-07a; false for 03a and unknown).
 static func docks(model: String) -> bool:
-	return JetBridgePose.docks(model)
+	return PlaneModels.PLANES.has(model) and not PlaneClasses.self_taxis(model)
 
 
 ## Interpolated telescopic upper-stair slide for sill height `height` (m).

@@ -2,13 +2,13 @@ class_name TestAirsidePropsBridges
 extends GdUnitTestSuite
 ## The nose-loader jet bridges (board 0adca5c6; rulings jet-bridges-are-nose-
 ## loader-pedestal-bridges-an-enclosed-wal, nose-loader-bridge-design-stair-
-## landing-and-cab-share-one-fl, plane-03-boards-on-foot-from-the-apron-plane-
-## 04-docks-the-no): one per gate stand, rooted exactly on the gate's exit door
-## sill; docked with Mount_Door on the drawn plane's front port door for models
-## 04 to 07, parked for 03 and when no plane reports; and the pure
-## JetBridgePose.pose_for() names the same pose and mounts the drawn bridge
-## shows. The parked plane is drawn as PlaneView draws it (FlightPose.
-## model_position() on the stand point) and reports through PlaneProps.follow().
+## landing-and-cab-share-one-fl, and 459cdd22): one per gate stand, rooted
+## exactly on the gate's exit door sill; docked with Mount_Door on the drawn
+## plane's front port door for models 05 to 07, parked for 03, 04 and when no
+## plane reports; and the pure JetBridgePose.pose_for() names the same pose
+## and mounts the drawn bridge shows. The parked plane is drawn as PlaneView
+## draws it (FlightPose.model_position() on the stand point) and reports
+## through PlaneProps.follow().
 
 const Kit := preload("res://tests/airside/airside_props_kit.gd")
 const BRIDGE_SCENE := preload("res://assets/airside/props/jet_bridge.glb")
@@ -16,8 +16,8 @@ const BRIDGE_SCENE := preload("res://assets/airside/props/jet_bridge.glb")
 ## mount may sit from pose_for()'s, in metres.
 const DOCK_TOLERANCE_M := 0.01
 const MOUNT_TOLERANCE_M := 0.001
-const DOCKING: Array[String] = ["tp_plane_04a", "tp_plane_05a", "tp_plane_06a", "tp_plane_07a"]
-const ON_FOOT: Array[String] = ["tp_plane_03a"]
+const DOCKING: Array[String] = ["tp_plane_05a", "tp_plane_06a", "tp_plane_07a"]
+const ON_FOOT: Array[String] = ["tp_plane_03a", "tp_plane_04a"]
 
 var _airside: Airside
 var _stand := StandPlacement.make(1, 20.0, -230.0)
