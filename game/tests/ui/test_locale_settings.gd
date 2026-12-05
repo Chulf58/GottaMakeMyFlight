@@ -226,12 +226,14 @@ func test_title_screen_updates_live_across_locales_without_overlap() -> void:
 	await get_tree().process_frame
 	assert_object(title.language_picker).is_not_null()
 	assert_bool(title.language_picker.is_visible_in_tree()).is_true()
-	var audio_rect := title.button("Audio").get_global_rect()
-	var picker_rect := title.language_picker.get_global_rect()
-	assert_bool(audio_rect.intersects(picker_rect)).is_false()
+	var bar_panel := title.audio_bar_panel()
+	assert_object(bar_panel).is_not_null()
+	var main_panel := title.get_node("Column/Panel") as PanelContainer
+	var viewport_rect := Rect2(Vector2.ZERO, Vector2(port.size))
 	var settings := _settings()
-	for code in ["ja", "zh_CN", "ko", "ru", "pl", "en"]:
+	for code in LOCALE_SETTINGS.codes():
 		settings.apply_locale(code, false)
+		await get_tree().process_frame
 		assert_str(title.button("NewAirport").text).is_equal(
 			TranslationServer.translate("New Airport", "menu")
 		)
@@ -239,6 +241,17 @@ func test_title_screen_updates_live_across_locales_without_overlap() -> void:
 		assert_str(title.language_picker.label().text).is_equal(
 			TranslationServer.translate("Language")
 		)
+		var bar_rect := bar_panel.get_global_rect()
+		var audio_rect := title.button("Audio").get_global_rect()
+		var picker_rect := title.language_picker.get_global_rect()
+		var label_rect := title.language_picker.label().get_global_rect()
+		var option_rect := title.language_picker.option_button().get_global_rect()
+		assert_bool(viewport_rect.encloses(bar_rect)).is_true()
+		assert_bool(bar_rect.encloses(audio_rect)).is_true()
+		assert_bool(bar_rect.encloses(picker_rect)).is_true()
+		assert_bool(bar_rect.intersects(main_panel.get_global_rect())).is_false()
+		assert_bool(audio_rect.intersects(picker_rect)).is_false()
+		assert_bool(label_rect.intersects(option_rect)).is_false()
 
 
 func test_game_menu_updates_in_place_preserving_settings_page_and_hold() -> void:
