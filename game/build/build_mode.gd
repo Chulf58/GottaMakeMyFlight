@@ -435,6 +435,7 @@ func _ready() -> void:
 		push_error("BuildMode: the starter shell does not fit this grid; it starts empty")
 	grid.graph_changed.connect(_on_lane_graph_changed)
 	grid.graph_changed.connect(_on_grid_drawn_cells_changed)
+	grid.edit_applied.connect(_on_grid_edit_applied)
 	_view.name = "BuildView"
 	add_child(_view)
 	_redraw()
@@ -1468,6 +1469,11 @@ static func front_warning(on_grid: BuildGrid, edit: BuildEdit) -> String:
 
 func _on_lane_graph_changed(_cells: Array[Vector2i]) -> void:
 	_hint_cached = false
+
+
+func _on_grid_edit_applied(_edit: BuildEdit, result: BuildResult) -> void:
+	if result.ok and result.dirty_cells.is_empty():
+		_on_grid_drawn_cells_changed([] as Array[Vector2i])
 
 
 ## Every grid change reaches the view: one not drawn yet by the tool that made
