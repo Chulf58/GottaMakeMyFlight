@@ -115,5 +115,37 @@ func test_the_delay_reads_in_whole_game_minutes_and_never_on_time_once_late() ->
 	)
 
 
+func test_bus_stop_buses_report_plain_bus_stop_wording() -> void:
+	var bus := LandsideVehicle.new()
+	bus.id = 15
+	bus.kind = LandsideVehicle.Kind.BUS
+	bus.to_bus_stop = true
+	bus.bookings.append(1)
+	bus.stage = LandsideVehicle.Stage.DRIVE
+	assert_str(VehicleInspect.doing_text(bus)).is_equal("Driving to the bus stop")
+	bus.stage = LandsideVehicle.Stage.QUEUE
+	assert_str(VehicleInspect.doing_text(bus)).is_equal("Queuing for the bus stop")
+	bus.lane = LandsideVehicle.Lane.BUS_STOP
+	bus.stage = LandsideVehicle.Stage.DWELL
+	assert_str(VehicleInspect.doing_text(bus)).is_equal("Dropping off at bus stop")
+	bus.bookings.clear()
+	assert_str(VehicleInspect.doing_text(bus)).is_equal("Empty, at bus stop")
+
+	var pickup_bus := LandsideVehicle.new()
+	pickup_bus.id = 16
+	pickup_bus.kind = LandsideVehicle.Kind.BUS
+	pickup_bus.intent = LandsideVehicle.Intent.PICKUP
+	pickup_bus.to_bus_stop = true
+	pickup_bus.stage = LandsideVehicle.Stage.DRIVE
+	assert_str(VehicleInspect.doing_text(pickup_bus)).is_equal("Heading to bus stop")
+	pickup_bus.stage = LandsideVehicle.Stage.QUEUE
+	assert_str(VehicleInspect.doing_text(pickup_bus)).is_equal("Queuing for bus stop")
+	pickup_bus.lane = LandsideVehicle.Lane.BUS_STOP
+	pickup_bus.stage = LandsideVehicle.Stage.DWELL
+	assert_str(VehicleInspect.doing_text(pickup_bus)).is_equal("At bus stop")
+	pickup_bus.pickup_boarded = 4
+	assert_str(VehicleInspect.doing_text(pickup_bus)).is_equal("Picking up at bus stop")
+
+
 func _unload(v: LandsideVehicle) -> int:
 	return _land.sim.arrivals.get_booking(v.bookings[0]).unload_tick

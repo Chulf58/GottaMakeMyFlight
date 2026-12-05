@@ -127,7 +127,7 @@ func test_every_curb_is_a_whole_number_of_bays_with_berths_on_the_asset_markers(
 	)
 	assert_array(STARTER.bus_stop.berths).is_equal(PackedVector3Array([Vector3(-27.0, 0.1, -55.6)]))
 	assert_array(STARTER.bus_stop.get_out).is_equal(
-		PackedVector3Array([Vector3(-27.0, 0.2, -59.25)])
+		PackedVector3Array([Vector3(-23.8, 0.2, -59.10)])
 	)
 
 

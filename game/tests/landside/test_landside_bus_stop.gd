@@ -194,8 +194,8 @@ func test_arriving_bus_pickup_waiters_collected_while_curb_berths_blocked() -> v
 	for p in waiters:
 		assert_int(p.stage).is_equal(Passenger.Stage.WAIT_BUS_PICKUP)
 		var pt := p.apron_position()
-		assert_float(pt.x).is_between(-29.3, -25.1)
-		assert_float(pt.z).is_between(-59.45, -59.15)
+		assert_float(pt.x).is_between(-24.25, -20.15)
+		assert_float(pt.z).is_between(-59.48, -59.02)
 		assert_str(StageWords.Words.new().stage(p.stage)).is_equal("Waiting for bus")
 
 	var saw_pickup_bus := false

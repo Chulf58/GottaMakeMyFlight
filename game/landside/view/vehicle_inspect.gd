@@ -45,11 +45,14 @@ static func text(
 ## What the vehicle is doing, from its lane, stage and intent; an empty one
 ## says so.
 static func doing_text(v: LandsideVehicle) -> String:
+	var bus_stop := v.lane == LandsideVehicle.Lane.BUS_STOP or v.to_bus_stop
 	if v.intent == LandsideVehicle.Intent.PICKUP:
-		return _pickup_doing_text(v)
+		return _pickup_doing_text(v, bus_stop)
 	var empty := v.bookings.is_empty()
 	match v.stage:
 		LandsideVehicle.Stage.DWELL:
+			if bus_stop:
+				return _t("Empty, at bus stop") if empty else _t("Dropping off at bus stop")
 			return _t("Empty, at the curb") if empty else _t("At the curb")
 		LandsideVehicle.Stage.PARKED:
 			if not v.claimants.is_empty():
@@ -64,18 +67,22 @@ static func doing_text(v: LandsideVehicle) -> String:
 	var queued := v.stage == LandsideVehicle.Stage.QUEUE
 	if v.intent == LandsideVehicle.Intent.PARK:
 		return _t("Waiting to turn into the car park") if queued else _t("Driving to the car park")
+	if bus_stop:
+		return _t("Queuing for the bus stop") if queued else _t("Driving to the bus stop")
 	return _t("Queuing for the curb") if queued else _t("Driving to the curb")
 
 
-static func _pickup_doing_text(v: LandsideVehicle) -> String:
+static func _pickup_doing_text(v: LandsideVehicle, bus_stop: bool) -> String:
 	match v.stage:
 		LandsideVehicle.Stage.DWELL:
+			if bus_stop:
+				return _t("Picking up at bus stop") if v.pickup_boarded > 0 else _t("At bus stop")
 			return _t("Picking up passenger") if v.pickup_boarded > 0 else _t("At the curb")
 		LandsideVehicle.Stage.LEAVE:
 			return _t("Leaving with passenger") if v.pickup_boarded > 0 else _t("Empty, leaving")
 		LandsideVehicle.Stage.QUEUE:
-			return _t("Queuing for curb pickup")
-	return _t("Driving to curb pickup")
+			return _t("Queuing for bus stop") if bus_stop else _t("Queuing for curb pickup")
+	return _t("Heading to bus stop") if bus_stop else _t("Driving to curb pickup")
 
 
 ## The drop-off delay so far, from the ticks past the tick the party meant to

@@ -22,8 +22,8 @@ enum Zone { UNDER_CANOPY, WEST, EAST }
 
 ## Ground patch centres, on the surface top (must stay clear of street props).
 const SPOTS: Array[Vector3] = [
-	Vector3(-31.3, 0.1, -57.6),
-	Vector3(-24.8, 0.1, -57.6),
+	Vector3(-45.0, -0.1, -57.6),
+	Vector3(49.5, -0.1, -57.6),
 	Vector3(-40.0, 0.2, -40.6),
 	Vector3(-28.7, 0.2, -40.6),
 	Vector3(-17.8, 0.2, -40.6),
@@ -51,8 +51,8 @@ const SPOTS: Array[Vector3] = [
 ]
 ## How far each ground patch reaches from its centre along x and z.
 const HALVES: Array[Vector2] = [
-	Vector2(2.0, 0.45),
-	Vector2(2.0, 0.45),
+	Vector2(1.6, 0.9),
+	Vector2(1.8, 1.0),
 	Vector2(2.3, 0.22),
 	Vector2(2.6, 0.22),
 	Vector2(2.3, 0.22),
@@ -164,6 +164,19 @@ const PROP_BOXES := {
 	"bench": [Vector2(-0.29, -0.97), Vector2(0.39, 0.99), 0.96],
 	"trash": [Vector2(-0.35, -0.35), Vector2(0.35, 0.35), 0.91],
 	"bollard": [Vector2(-0.15, -0.15), Vector2(0.15, 0.15), 0.90],
+	"hwy_fence": [Vector2(-0.09, -4.50), Vector2(0.42, 4.50), 3.99],
+	"metal_fence": [Vector2(-0.11, -2.04), Vector2(0.11, 0.11), 1.65],
+	"barrier": [Vector2(-0.40, -0.95), Vector2(0.40, 0.95), 1.05],
+	"gantry_1a": [Vector2(-10.70, -1.34), Vector2(10.65, 1.28), 11.46],
+	"gantry_1b": [Vector2(-10.70, -1.34), Vector2(10.65, 1.28), 11.46],
+	"billboard_small": [Vector2(-0.81, -0.25), Vector2(0.81, 0.18), 3.25],
+	"billboard_large": [Vector2(-1.28, -5.20), Vector2(1.88, 5.20), 7.20],
+	"tree_1c": [Vector2(-4.12, -3.96), Vector2(3.26, 3.87), 9.83],
+	"tree_4a": [Vector2(-1.67, -1.67), Vector2(1.67, 1.66), 6.90],
+	"tree_5a": [Vector2(-2.55, -2.87), Vector2(2.61, 3.11), 8.83],
+	"tree_5d": [Vector2(-2.11, -2.04), Vector2(2.24, 2.12), 20.80],
+	"bush_1b": [Vector2(-0.94, -0.96), Vector2(1.05, 0.97), 2.92],
+	"bush_2b": [Vector2(-1.01, -1.01), Vector2(1.01, 1.01), 4.17],
 }
 const CLEARANCE_PAD := 0.12
 const BODY_RADIUS := 0.85
@@ -536,6 +549,8 @@ static func _obstacles() -> Array[Dictionary]:
 				max_p = max_p.max(Vector2(w.x, w.z))
 		var r := Rect2(min_p, max_p - min_p).grow(CLEARANCE_PAD)
 		out.append({"rect": r, "min_y": pos.y - 0.1, "max_y": pos.y + float(entry[2]) + 0.05})
+	var shelter_rect := Rect2(Vector2(-29.94, -59.44), Vector2(5.14, 0.79)).grow(CLEARANCE_PAD)
+	out.append({"rect": shelter_rect, "min_y": 0.10, "max_y": 2.90})
 	_obstacle_cache = out
 	return _obstacle_cache
 

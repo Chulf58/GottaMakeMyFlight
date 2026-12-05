@@ -20,8 +20,12 @@ extends Node3D
 ## aisle (parked_heading()).
 
 const BAY := preload("res://assets/landside/tp_curb_bay_01a.glb")
+const BUS_BAY := preload("res://assets/landside/landside_bus_bay.glb")
+const BUS_SHELTER := preload("res://assets/landside/landside_bus_shelter.glb")
 const SURFACE := preload("res://assets/landside/tp_parking_01a.glb")
 const MULTI := preload("res://assets/landside/tc_parking_2a.glb")
+const BUS_SHELTER_Z := -59.05
+const SIDEWALK_TOP_Y := 0.20
 ## The bay's two berths, centre to centre, and the berths' distance from the
 ## kerb line into the road (tools/blender/landside/curb_bay.py).
 const BAY_PITCH := 6.5
@@ -43,6 +47,9 @@ const SURFACE_FALLBACK_TOP := 3.1
 
 ## The starter curb's bays, drawn once.
 var _starter_bays: Array[Node3D] = []
+## Dedicated starter bus bay and shelter mounted from definition.bus_stop.
+var _bus_stop_bay: Node3D
+var _bus_stop_shelter: Node3D
 ## Curb spot -> its drawn bay.
 var _bays := {}
 ## Lot spot -> its drawn car park.
@@ -51,7 +58,7 @@ var _lots := {}
 var _badges := {}
 ## Lot spot -> its Closed sign.
 var _signs := {}
-## Road extensions, highway portals, and forecourt/boulevard street dressing.
+## Road extensions, highway/city/woodland dressing, and forecourt props.
 var _street_dressing: LandsideStreetDressing
 
 
@@ -64,6 +71,16 @@ func _ready() -> void:
 ## Returns the mounted LandsideStreetDressing node.
 func street_dressing() -> LandsideStreetDressing:
 	return _street_dressing
+
+
+## Returns the mounted starter bus stop bay node, or null if none defined.
+func bus_stop_bay() -> Node3D:
+	return _bus_stop_bay
+
+
+## Returns the mounted starter bus stop shelter node, or null if none defined.
+func bus_stop_shelter() -> Node3D:
+	return _bus_stop_shelter
 
 
 func _notification(what: int) -> void:
@@ -91,6 +108,18 @@ func refresh() -> void:
 			bay.position = origin
 			add_child(bay)
 			_starter_bays.append(bay)
+	if definition.bus_stop != null and _bus_stop_bay == null:
+		var centre := definition.bus_stop.centre
+		var bus_bay: Node3D = BUS_BAY.instantiate()
+		bus_bay.name = "StarterBusStopBay"
+		bus_bay.position = Vector3(centre.x, road_top, centre.z)
+		add_child(bus_bay)
+		_bus_stop_bay = bus_bay
+		var shelter: Node3D = BUS_SHELTER.instantiate()
+		shelter.name = "StarterBusStopShelter"
+		shelter.position = Vector3(centre.x, SIDEWALK_TOP_Y, BUS_SHELTER_Z)
+		add_child(shelter)
+		_bus_stop_shelter = shelter
 	for spot in landside.curbs_built.size():
 		_match(_bays, spot, landside.curbs_built[spot], _new_bay.bind(definition, spot))
 	for spot in landside.lots_built.size():
