@@ -44,6 +44,10 @@ static func start(bag: Dictionary, lifted: bool, body: Node3D, now: float) -> fl
 	var turning: bool = (
 		bag.get("swap", false) and bag.has("since") and not bag.get("led", true) and k < 1.0
 	)
+	if bag.get("swap", false) and lifted:
+		bag["swap_tuck"] = RollerPull.tuck_weight(bag, now)
+	else:
+		bag.erase("swap_tuck")
 	var trail := Vector3.INF
 	if turning:
 		trail = bag.get("axle_now", Vector3.INF) if lifted else hung_trail(bag, frame)
@@ -90,11 +94,15 @@ static func arm_shares(held: Dictionary, now: float) -> Array:
 ## goes from the one to the other with the roller's bar in it, instead of
 ## taking the end's pose at once.
 static func pose_arm(
-	arm: CarryArm, share: float, front: float, hand_out := HAND_OUT_DEGREES
+	arm: CarryArm,
+	share: float,
+	front: float,
+	hand_out := HAND_OUT_DEGREES,
+	pull_out := CarryArmPose.PULL_OUT_DEGREES
 ) -> void:
 	if share < 0.0:
 		return
-	arm.angle_degrees = lerpf(hand_out, CarryArmPose.PULL_OUT_DEGREES, share)
+	arm.angle_degrees = lerpf(hand_out, pull_out, share)
 	arm.swing_kept = lerpf(HAND_SWING_KEPT, CarryArmPose.PULL_SWING_KEPT, share)
 	arm.lean_back_degrees = lerpf(0.0, CarryArmPose.PULL_LEAN_DEGREES, share)
 	arm.front_weight = lerpf(front, 0.0, share)

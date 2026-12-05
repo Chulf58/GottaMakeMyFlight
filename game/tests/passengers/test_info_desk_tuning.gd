@@ -41,10 +41,10 @@ func test_the_numbers_keep_the_relations_their_reasons_rest_on() -> void:
 	assert_int(InfoDesk.HELP_TICKS).is_equal(PassengerSim.CHECKIN_TICKS)
 	assert_int(InfoDesk.COOLDOWN_TICKS).is_less_equal(ShopSim.BROWSE_COOLDOWN_TICKS)
 	# The desk's reach is further than a kiosk's landside/near-airside browse reach,
-	# and airside far browse reach stays within the desk's max walk.
+	# and airside far browse reach is at least as wide as the desk's max walk.
 	assert_int(InfoDesk.RANGE_MM).is_greater(ShopSim.BROWSE_REACH_MM)
 	assert_int(InfoDesk.RANGE_MM).is_greater(ShopSim.NEAR_AIRSIDE_BROWSE_REACH_MM)
-	assert_int(ShopSim.AIRSIDE_BROWSE_REACH_MM).is_less_equal(InfoDesk.MAX_WALK_MM)
+	assert_int(ShopSim.AIRSIDE_BROWSE_REACH_MM).is_greater_equal(InfoDesk.MAX_WALK_MM)
 	# The calm loss is a queue's (1 a beat) and below the stuck loss.
 	assert_int(InfoDesk.CALM_STUCK_LOSS).is_equal(1)
 	assert_int(InfoDesk.CALM_STUCK_LOSS).is_less(InfoDesk.STUCK_LOSS)

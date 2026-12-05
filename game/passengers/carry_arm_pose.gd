@@ -155,12 +155,14 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 	# The arms keep what was set until it changes (most frames nothing does).
 	var pull_tuck := [0.0, 0.0]
 	for i in homes.size():
-		if (
-			homes[i] == SecurityLooks.Home.HAND
-			and held["bags"][i].get("carry") == SecurityLooks.Carry.PULL
-		):
-			var side: int = held["hands"][i]
-			pull_tuck[side] = maxf(pull_tuck[side], RollerPull.tuck_weight(held["bags"][i], now))
+		if homes[i] != SecurityLooks.Home.HAND:
+			continue
+		var bag: Dictionary = held["bags"][i]
+		var side: int = held["hands"][i]
+		if bag.get("carry") == SecurityLooks.Carry.PULL:
+			pull_tuck[side] = maxf(pull_tuck[side], RollerPull.tuck_weight(bag, now))
+		elif bag.get("swap", false) and bag.get("swap_tuck", 0.0) > 0.0:
+			pull_tuck[side] = maxf(pull_tuck[side], float(bag["swap_tuck"]))
 	if checked_pulling:
 		var cbag: Dictionary = held.get("checked_bag", {})
 		if not cbag.is_empty():
@@ -255,16 +257,16 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 					var base_w := free_tuck * (1.0 - opp_w)
 					var total_w := base_w + opp_w
 					var share := opp_w / total_w
-					arm.front_upper_degrees = lerpf(20.0, -50.0, share)
-					arm.front_up_degrees = lerpf(-10.0, -122.0, share)
+					arm.front_upper_degrees = lerpf(20.0, -56.0, share)
+					arm.front_up_degrees = lerpf(-10.0, -126.0, share)
 					arm.front_half_width = lerpf(
-						BoothCarry.free_hand_width(false, free_tuck), 0.40, share
+						BoothCarry.free_hand_width(false, free_tuck), 0.36, share
 					)
 					arm.front_weight = total_w
 				else:
 					arm.front_half_width = BoothCarry.free_hand_width(free_beside > 0, free_tuck)
 					arm.front_weight = maxf(held["weight"] if free_beside > 0 else 0.0, free_tuck)
-		CarrySwap.pose_arm(arm, swaps[side], held["weight"], outs[side])
+		CarrySwap.pose_arm(arm, swaps[side], held["weight"], outs[side], pull_out)
 		# The set twist with the pull while walking, eased in and out with a
 		# swap's share and with the walk clip's crossfade.
 		var share: float = swaps[side]

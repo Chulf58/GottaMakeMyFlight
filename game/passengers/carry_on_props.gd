@@ -315,6 +315,16 @@ func sync() -> void:
 		BoothCarry.update_tuck(held, tuck_in, _released_at.get(id, -1.0) == _tick(), _tick())
 		# A roller held by its bar for a stall stays so (StallCarry.keeps_bar()).
 		var was: Array = held["bags"]
+		var fw := CarryHand.front_weight(held, _tick())
+		# A roller lifted at a booth stays in hand until the turn back has ended.
+		var kept := BoothCarry.kept_lifted(
+			held, kinds, lifts, fw, BoothCarry.tuck_weight(held, _tick()), booth_bags
+		)
+		for i in kinds.size():
+			lifts[i] = lifts[i] or kept[i]
+		for i in mini(was.size(), kinds.size()):
+			if StallCarry.keeps_bar(was[i], kinds[i], fw, near_row):
+				lifts[i] = true
 		if checked_hand >= 0:
 			for i in homes.size():
 				var worn_now: bool = (
@@ -384,16 +394,7 @@ func sync() -> void:
 			and not front
 			and views.tick_position(id, true).distance_to(views.tick_position(id, false)) < 0.001
 		)
-		var fw := CarryHand.front_weight(held, _tick())
-		# A roller lifted at a booth stays in hand until the turn back has ended.
-		var kept := BoothCarry.kept_lifted(
-			held, kinds, lifts, fw, BoothCarry.tuck_weight(held, _tick()), booth_bags
-		)
-		for i in kinds.size():
-			lifts[i] = lifts[i] or kept[i]
 		for i in mini(was.size(), kinds.size()):
-			if StallCarry.keeps_bar(was[i], kinds[i], fw, near_row):
-				lifts[i] = true
 			# A roller going between the hand and the pull by its bar keeps its
 			# hand until it is there, and one held by its bar keeps its hand while
 			# it is, so the pull starts in that hand (a change of hand would be a

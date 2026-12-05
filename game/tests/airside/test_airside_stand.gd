@@ -280,8 +280,10 @@ func test_plane_view_reads_its_paths_again_after_the_stand_moves() -> void:
 	var after_move: Transform3D = view.pose_at(starts, parked)["transform"]
 	print("parked before %s, after %s" % [before_move.origin, after_move.origin])
 	var starter := StandPlacement.stand_point(StandPlacement.starter_stand(_grid, SITE))
-	# Parked on the site's paving, so ground_height over the stand point.
-	var on_paving := Vector3.UP * SITE.ground_height
+	# Parked on the site's paving, so ground_height + wheel_y_offset over the stand point.
+	var default_model: String = PlaneClasses.CLASSES[PlaneClasses.MEDIUM]["models"][0]
+	var wheel_y := float(PlaneModels.PLANES[default_model]["wheel_y_offset"])
+	var on_paving := Vector3.UP * (SITE.ground_height + wheel_y)
 	assert_vector(before_move.origin).is_equal_approx(starter + on_paving, Vector3.ONE * 0.001)
 	assert_vector(after_move.origin).is_equal_approx(
 		StandPlacement.stand_point(stand) + on_paving, Vector3.ONE * 0.001
@@ -297,13 +299,15 @@ func test_the_plane_rides_on_the_paving_on_the_site_and_at_y_0_off_it() -> void:
 	view.airside = _airside
 	add_child(view)
 	auto_free(view)
+	var default_model: String = PlaneClasses.CLASSES[PlaneClasses.MEDIUM]["models"][0]
+	var wheel_y := float(PlaneModels.PLANES[default_model]["wheel_y_offset"])
 	var starts := FlightSim.schedule_starts(FIRST)
 	var parked: Transform3D = (
 		view.pose_at(starts, float(starts[FlightSim.State.AT_STAND]) + 5.0)["transform"]
 	)
 	var lane_time := float(starts[FlightSim.State.TAXI_IN]) + 1.0
 	var lane: Transform3D = view.pose_at(starts, lane_time)["transform"]
-	print("at the stand %s, on the lane %s" % [parked.origin, lane.origin])
+	print("at the stand %s, on the runway %s" % [parked.origin, lane.origin])
 	var starter := StandPlacement.stand_point(StandPlacement.starter_stand(_grid, SITE))
 	(
 		assert_float(
@@ -311,24 +315,37 @@ func test_the_plane_rides_on_the_paving_on_the_site_and_at_y_0_off_it() -> void:
 		)
 		. is_less(0.01)
 	)
-	assert_float(parked.origin.y).is_equal_approx(0.2, 0.0001)
-	assert_float(lane.origin.z).is_less(SITE.grid_origin.z - PlaneView.PAVING_RAMP_M)
-	assert_float(lane.origin.y).is_equal_approx(0.0, 0.0001)
+	assert_float(PlaneView.ground_height_at(parked.origin)).is_equal_approx(
+		SITE.ground_height, 0.0001
+	)
+	assert_float(parked.origin.y).is_equal_approx(SITE.ground_height + wheel_y, 0.0001)
+	assert_float(lane.origin.z).is_less(Airside.runway_south())
+	assert_float(lane.origin.y).is_equal_approx(Runway.TOP_Y + wheel_y, 0.0001)
 	# Every tick of the taxi in and out: the height climbs to the paving and
-	# back with no step bigger than the ramp allows at taxi speed.
+	# back with no step bigger than the ramp allows at taxi speed, and stays at
+	# wheel_y when clear of both site paving and runway.
+	var off_both_samples := 0
 	for state in [FlightSim.State.TAXI_IN, FlightSim.State.TAXI_OUT]:
 		var last := NAN
 		var biggest := 0.0
 		var high := 0.0
 		for t in range(starts[state], starts[state + 1] + 1):
-			var y: float = (view.pose_at(starts, float(t))["transform"] as Transform3D).origin.y
+			var pos: Vector3 = (view.pose_at(starts, float(t))["transform"] as Transform3D).origin
+			if (
+				pos.z > Airside.runway_south() + PlaneView.PAVING_RAMP_M + 10.0
+				and pos.z < SITE.grid_origin.z - PlaneView.PAVING_RAMP_M - 10.0
+			):
+				off_both_samples += 1
+				assert_float(PlaneView.ground_height_at(pos)).is_equal_approx(0.0, 0.0001)
+				assert_float(pos.y).is_equal_approx(wheel_y, 0.0001)
 			if not is_nan(last):
-				biggest = maxf(biggest, absf(y - last))
-			high = maxf(high, y)
-			last = y
+				biggest = maxf(biggest, absf(pos.y - last))
+			high = maxf(high, pos.y)
+			last = pos.y
 		print("state %d: highest %.3f, biggest step per tick %.4f m" % [state, high, biggest])
-		assert_float(high).is_equal_approx(0.2, 0.0001)
+		assert_float(high).is_equal_approx(SITE.ground_height + wheel_y, 0.0001)
 		assert_float(biggest).is_greater(0.0).is_less(0.05)
+	assert_int(off_both_samples).is_greater(0)
 
 
 ## The fastest the plane moves over `state`, in m/s, sampled every tick.
