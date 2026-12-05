@@ -77,9 +77,12 @@ const SPINE_BONE := "Spine_03"
 ## shoulder shelf, height of Strap_Top origin above Arm joint, and drop to
 ## tote top rim.
 const STRAP_OUT_M := 0.275
-const STRAP_HIP_CLEAR_M := 0.095
-const STRAP_SHOULDER_OUT_M := 0.055
-const STRAP_OVER_ARM_M := 0.052
+const STRAP_HIP_CLEAR_M := 0.115
+const STRAP_SHOULDER_OUT_M := 0.016
+const STRAP_OVER_ARM_M := 0.022
+const STRAP_PICKUP_HIP_M := 0.095
+const STRAP_PICKUP_OUT_M := 0.055
+const STRAP_PICKUP_OVER_M := 0.052
 const STRAP_M := 0.45
 ## The roller's axle in its own frame at scale 1 (build_carry_on_kit.py: on
 ## the rod line, at the wheels), and how far the grip bar's middle is past

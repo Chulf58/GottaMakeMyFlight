@@ -128,3 +128,72 @@ func test_a_worn_tote_hangs_as_on_main_upright_and_on_the_shoulder_stooping() ->
 				stooped += 1
 	assert_int(upright).is_equal(CHARACTERS.size() * CLIPS.size() * SAMPLES)
 	assert_int(stooped).is_equal(CHARACTERS.size() * CLIPS.size())
+
+
+func test_settled_strap_pose_clears_shoulder_and_arm_without_floating() -> void:
+	assert_int(CarryWorn.SHOULDER_ON_JOINT_M.size()).is_equal(PassengerLooks.BODIES.size())
+	for fit in CarryWorn.SHOULDER_ON_JOINT_M:
+		assert_float(fit.x).is_less_equal(0.025)
+		assert_float(fit.y).is_less_equal(0.036)
+	var tote: Node3D = auto_free(
+		InteriorKit.instantiate(SecurityLooks.KIND_PIECES[SecurityLooks.Kind.SHOULDER])
+	)
+	add_child(tote)
+	var top := tote.find_child("Strap_Top", true, false) as Node3D
+	for body_idx in PassengerLooks.BODIES.size():
+		var body: Node3D = auto_free((PassengerLooks.SCENES[body_idx] as PackedScene).instantiate())
+		body.set_meta(&"body", body_idx)
+		add_child(body)
+		var player := body.get_node("AnimationPlayer") as AnimationPlayer
+		player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		var skel := body.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+		var arm := _props._rig(body)["arms"][0] as CarryArm
+		arm.active = true
+		arm.holds = false
+		arm.front_weight = 1.0
+		arm.front_upper_degrees = CarryArmPose.STRAP_UPPER_DEGREES
+		arm.front_up_degrees = CarryArmPose.STRAP_HAND_UP_DEGREES
+		arm.front_half_width = CarryArmPose.STRAP_HAND_M
+		var surfaces := TestCarryShoulderPickupPose._build_skin_surfaces(body, skel)
+		assert_bool(surfaces.is_empty()).is_false()
+		for spec in [["idle", 0.0], ["walk", 0.0], ["walk", 0.25], ["walk", 0.5], ["walk", 0.75]]:
+			player.play(spec[0])
+			player.seek(player.current_animation_length * spec[1], true)
+			player.advance(0.0)
+			arm._process_modification_with_delta(0.0)
+			await get_tree().process_frame
+			var hand_x := (
+				(skel.global_transform * skel.get_bone_global_pose(skel.find_bone("Hand.R")))
+				. origin
+				. x
+			)
+			assert_float(absf(hand_x)).is_equal_approx(CarryArmPose.STRAP_HAND_M, 0.02)
+			var joint := (_props._rig(body)["shoulders"][0] as Node3D).global_position
+			for scale_by: float in [1.0, SecurityLooks.TWO_BAG_SCALE]:
+				var held := {
+					"scale": scale_by,
+					"bags":
+					[
+						{
+							"node": tote,
+							"kind": SecurityLooks.Kind.SHOULDER,
+							"carry": SecurityLooks.Carry.SHOULDER,
+						},
+					],
+				}
+				var reach := [CarryOnProps.REACH_BUILT_M]
+				tote.global_transform = CarryPlace.carry_transform(_props, held, body, 0, reach)
+				_props._set_reach(tote, SecurityLooks.Kind.SHOULDER, reach[0])
+				if scale_by == 1.0:
+					assert_float(top.global_position.distance_to(joint)).is_less_equal(0.045)
+				var hits := TestCarryShoulderPickupPose._bag_hits(skel, surfaces, [], tote)
+				(
+					assert_dict(hits)
+					. override_failure_message(
+						(
+							"body=%d clip=%s@%.2f scale=%.2f hits=%s"
+							% [body_idx, spec[0], spec[1], scale_by, hits]
+						)
+					)
+					. is_empty()
+				)

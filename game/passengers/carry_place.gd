@@ -70,6 +70,15 @@ static func place_bags(
 		bag["settled"] = k >= 1.0
 		bag["placed_k"] = k
 		bag["carry_placed"] = bag["carry"]
+		if (
+			leading(bag, now)
+			and homes[i] == SecurityLooks.Home.HAND
+			and kind == SecurityLooks.Kind.SHOULDER
+			and int(bag.get("was", -1)) / 4 != SecurityLooks.Home.HAND
+		):
+			var clear := 1.0 - smoothstep(0.82, 0.98, k)
+			if clear > 0.0:
+				want = bag_transform(props, held, body, tray_xf, i, homes[i], want_reach, clear)
 		var to_hand: bool = homes[i] == SecurityLooks.Home.HAND
 		var reach: float = want_reach[0]
 		if k < 1.0:
@@ -386,7 +395,8 @@ static func bag_transform(
 	tray_xf: Transform3D,
 	i: int,
 	home: int,
-	reach: Array
+	reach: Array,
+	clear := 0.0
 ) -> Transform3D:
 	var scale_by: float = held["scale"]
 	var kind: SecurityLooks.Kind = held["bags"][i]["kind"]
@@ -436,7 +446,7 @@ static func bag_transform(
 			placed.origin.y = props.sim.grid.origin.y
 			var scaled := Transform3D(placed.basis.scaled(Vector3.ONE * scale_by), placed.origin)
 			return _off_walls(props, held, i, kind, scaled, laid_in.origin)
-	return carry_transform(props, held, body, i, reach)
+	return carry_transform(props, held, body, i, reach, -1, clear)
 
 
 ## The frame (world, on the floor) `p`'s body is drawn in once seated at a gate
@@ -522,7 +532,13 @@ static func slid(off: Dictionary, now: float) -> Vector3:
 
 ## A carried bag's transform, its kind's way (the header), or `carry`'s way.
 static func carry_transform(
-	props: CarryOnProps, held: Dictionary, body: Node3D, i: int, reach: Array, carry := -1
+	props: CarryOnProps,
+	held: Dictionary,
+	body: Node3D,
+	i: int,
+	reach: Array,
+	carry := -1,
+	clear := 0.0
 ) -> Transform3D:
 	var scale_by: float = held["scale"]
 	var node: Node3D = held["bags"][i]["node"]
@@ -545,7 +561,9 @@ static func carry_transform(
 				props._reach_base(props._part(node, "Strap_Reach")),
 				CarryWorn.stoop_shift(
 					props._rig(body)["stoop"], props._rig(body)["pivot"].global_position, joint
-				)
+				),
+				clear,
+				body.get_meta(&"body", -1)
 			)
 			reach[0] = hung[1]
 			return hung[0]
