@@ -78,17 +78,19 @@ static func airline_hash(airline: String) -> int:
 	return hashed & 0x7FFFFFFF
 
 
-## True for models that board on foot from the apron and self-taxi out instead
-## of using a pushback tug (matches `not JetBridgePose.docks(model)`).
+## True for models that self-taxi out instead of using a pushback tug
+## (small 03a; medium 04a boards on foot like 03a per decision 459cdd22
+## while keeping a pushback tug).
 static func self_taxis(model: String) -> bool:
 	return (CLASSES[SMALL]["models"] as Array).has(model)
 
 
 ## Where a model's origin sits from the stand's plane point. Self-taxiing
-## walk-boarding models (tp_plane_03a) park box-centred on the stand point
+## models (tp_plane_03a) park box-centred on the stand point
 ## (PlaneModels "model_offset") so they have room to turn 180 degrees forward
-## inside their swing square; docking models align their front port passenger
-## door in x and z with model 05's (REFERENCE_OFFSET), moved by door_shift().
+## inside their swing square; tug-pushed models (04a to 07a) align their front
+## port passenger door in x and z with model 05's (REFERENCE_OFFSET), moved by
+## door_shift().
 static func stand_offset(model: String) -> Vector3:
 	if self_taxis(model):
 		return PlaneModels.PLANES[model]["model_offset"]

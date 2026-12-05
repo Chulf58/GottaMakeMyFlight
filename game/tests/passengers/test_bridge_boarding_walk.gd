@@ -2,14 +2,14 @@ class_name TestBridgeBoardingWalk
 extends GdUnitTestSuite
 ## Passengers board through the nose-loader jet bridge (board 927ed9e0;
 ## decisions bridge-boarding-sim-route-chosen-at-departure-from-the-fligh,
-## jet-bridge-walk-length-counts-toward-boarding-time-lateness and plane-03-
-## boards-on-foot-from-the-apron-plane-04-docks-the-no). A walker of a flight
-## drawn with 04 to 07 walks the door cell's centre and then JetBridgePose's
-## walk, up the stair and through the cab, never on the open apron; plane 03's
-## walkers leave by the apron door; the walk is measured in 3D, so the stair
-## costs its climb and the files hold their gap along it; a wall edit leaves a
-## bridge walker alone; the doors still close on one left on the bridge; and
-## the drawn bridge docks from the same flight model the walk is chosen from.
+## jet-bridge-walk-length-counts-toward-boarding-time-lateness and 459cdd22).
+## A walker of a flight drawn with 05 to 07 walks the door cell's centre and
+## then JetBridgePose's walk, up the stair and through the cab, never on the
+## open apron; planes 03 and 04 walkers leave by the apron door; the walk is
+## measured in 3D, so the stair costs its climb and the files hold their gap
+## along it; a wall edit leaves a bridge walker alone; the doors still close
+## on one left on the bridge; and the drawn bridge docks from the same flight
+## model the walk is chosen from.
 ##
 ## The terminal is test_passenger_gate_exits.gd's: two north exits 44 m apart
 ## with a gate desk each, the real ApronStand giving each its stand. Contract
@@ -26,7 +26,7 @@ const ENTRANCE := Vector2i(24, 125) + SIDE_LAND
 const MODEL_03 := "tp_plane_03a"
 const MODEL_04 := "tp_plane_04a"
 const MODEL_05 := "tp_plane_05a"
-const DOCKING: Array[String] = ["tp_plane_04a", "tp_plane_05a", "tp_plane_06a", "tp_plane_07a"]
+const DOCKING: Array[String] = ["tp_plane_05a", "tp_plane_06a", "tp_plane_07a"]
 const ONE_OFF_LATER_MIN := 600
 const ONE_OFF_03 := "ONE_OFF_03"
 const ONE_OFF_03_MIN := 900
@@ -138,40 +138,40 @@ func test_a_docking_models_walk_is_the_door_cell_then_the_bridge_and_never_the_a
 
 
 func test_a_plane_03_passenger_leaves_by_the_apron_door() -> void:
-	var exit := _exit_of(MODEL_03)
-	var stand := _world.sim.layout.stand_of(_world.grid, exit)
-	var pose := JetBridgePose.pose_for(stand, MODEL_03, false, JetBridgePose.ground_y(stand))
-	var apron_door: Vector3 = pose["mounts"][&"Mount_ApronDoor"]
-	var p := _stepped_out(MODEL_03)
 	var docking := OutsideWalks.departure(_world.sim, _exit_of(MODEL_05), MODEL_05)
-	print(
-		(
+	for model: String in [MODEL_03, MODEL_04]:
+		var exit := _exit_of(model)
+		var stand := _world.sim.layout.stand_of(_world.grid, exit)
+		var pose := JetBridgePose.pose_for(stand, model, false, JetBridgePose.ground_y(stand))
+		var apron_door: Vector3 = pose["mounts"][&"Mount_ApronDoor"]
+		var p := _stepped_out(model)
+		print(
 			(
-				"03 walk %s, apron door %s, plane door %s; docks_at %s; 05 walk nearest the apron"
-				+ " door %.3f m"
+				(
+					"%s walk %s, apron door %s, plane door %s; docks_at %s; 05 walk nearest the"
+					+ " apron door %.3f m"
+				)
+				% [
+					model,
+					p.apron,
+					apron_door,
+					pose["door"],
+					OutsideWalks.docks_at(_world.sim, exit, model),
+					_nearest(docking, _pose_of(MODEL_05)["mounts"][&"Mount_ApronDoor"])
+				]
 			)
-			% [
-				p.apron,
-				apron_door,
-				pose["door"],
-				OutsideWalks.docks_at(_world.sim, exit, MODEL_03),
-				_nearest(docking, _pose_of(MODEL_05)["mounts"][&"Mount_ApronDoor"])
-			]
 		)
-	)
-	assert_bool(OutsideWalks.docks_at(_world.sim, exit, MODEL_03)).is_false()
-	assert_int(p.apron.size()).is_equal(6)
-	assert_vector(p.apron[1]).is_equal(pose["mounts"][&"Mount_ExitSill"])
-	assert_vector(p.apron[2]).is_equal(apron_door)
-	# It ends on the ground beside the main wheel, out from the door and aft of
-	# the diagonal wing strut.
-	var forward := StandPlacement.turn(stand, Vector3(0.0, 0.0, 1.0))
-	var out: Vector3 = (
-		pose["door"]
-		+ (pose["normal"] as Vector3) * JetBridgePose.APRON_END_OUT_M
-		- forward * JetBridgePose.APRON_END_AFT_M
-	)
-	assert_vector(p.apron[5]).is_equal(Vector3(out.x, JetBridgePose.ground_y(stand), out.z))
+		assert_bool(OutsideWalks.docks_at(_world.sim, exit, model)).is_false()
+		assert_int(p.apron.size()).is_equal(6)
+		assert_vector(p.apron[1]).is_equal(pose["mounts"][&"Mount_ExitSill"])
+		assert_vector(p.apron[2]).is_equal(apron_door)
+		var forward := StandPlacement.turn(stand, Vector3(0.0, 0.0, 1.0))
+		var out: Vector3 = (
+			pose["door"]
+			+ (pose["normal"] as Vector3) * JetBridgePose.APRON_END_OUT_M
+			- forward * JetBridgePose.APRON_END_AFT_M
+		)
+		assert_vector(p.apron[5]).is_equal(Vector3(out.x, JetBridgePose.ground_y(stand), out.z))
 	# The control: a docking walk does not pass the apron door.
 	assert_float(_nearest(docking, _pose_of(MODEL_05)["mounts"][&"Mount_ApronDoor"])).is_greater(
 		0.5
@@ -330,8 +330,8 @@ func test_a_walker_on_the_bridge_gets_doors_closed_grace_and_misses_at_pushback(
 
 
 ## The drawn bridge docks from the flight model the walk is chosen from: its
-## walk mounts are the sim's walk points, and a report of plane 03 parks it,
-## with the 03 walk leaving by its drawn apron door.
+## walk mounts are the sim's walk points, and reports of planes 03 and 04 fold
+## it, with their walks leaving by its drawn apron door.
 func test_the_drawn_bridge_docks_from_the_flight_model_the_walk_uses() -> void:
 	var exit := _exit_of(MODEL_05)
 	var stand := _world.sim.layout.stand_of(_world.grid, exit)
@@ -347,36 +347,33 @@ func test_the_drawn_bridge_docks_from_the_flight_model_the_walk_uses() -> void:
 		var mount := node.find_child(String(JetBridgePose.WALK[k]), true, false) as Node3D
 		worst = maxf(worst, mount.global_position.distance_to(walk[k + 1]))
 	var docked_05: bool = entry["docked"]
-	airside.props.dock_plane(1, "A", MODEL_03)
-	var drawn_door := (node.find_child("Mount_Door", true, false) as Node3D).global_position
-	var drawn_apron := (node.find_child("Mount_ApronDoor", true, false) as Node3D).global_position
-	var foot := OutsideWalks.departure(_world.sim, _exit_of(MODEL_03), MODEL_03)
-	print(
-		(
-			(
-				"05 report: docked %s, worst walk mount %.5f m off the sim's walk (root y %.3f, site"
-				+ " ground %.3f); 03 report: docked %s, Mount_Door %.3f m from the 05 walk's end, apron"
-				+ " door %s vs 03 walk %s"
-			)
-			% [
-				docked_05,
-				worst,
-				(entry["root"] as Transform3D).origin.y,
-				SITE.ground_height,
-				entry["docked"],
-				drawn_door.distance_to(walk.back()),
-				drawn_apron,
-				foot
-			]
-		)
-	)
 	assert_bool(docked_05).is_true()
 	assert_float(worst).is_less(0.001)
-	assert_bool(entry["docked"]).is_false()
-	assert_dict(entry["pose"]).is_equal(JetBridgePose.parked())
-	assert_float(drawn_door.distance_to(walk.back())).is_greater(0.5)
+	for model: String in [MODEL_03, MODEL_04]:
+		airside.props.dock_plane(1, "A", model)
+		var drawn_door := (node.find_child("Mount_Door", true, false) as Node3D).global_position
+		var drawn_apron := (
+			(node.find_child("Mount_ApronDoor", true, false) as Node3D).global_position
+		)
+		var foot := OutsideWalks.departure(_world.sim, exit, model)
+		print(
+			(
+				"%s report: docked %s, folded %s, Mount_Door %.3f m from 05 walk end, apron door %s"
+				% [
+					model,
+					entry["docked"],
+					entry["folded"],
+					drawn_door.distance_to(walk.back()),
+					drawn_apron
+				]
+			)
+		)
+		assert_bool(entry["docked"]).is_false()
+		assert_bool(entry["folded"]).is_true()
+		assert_dict(entry["pose"]).is_equal(JetBridgePose.parked())
+		assert_float(drawn_door.distance_to(walk.back())).is_greater(0.5)
+		assert_float(drawn_apron.distance_to(foot[2])).is_less(0.001)
 	assert_int(_exit_of(MODEL_03)).is_equal(exit)
-	assert_float(drawn_apron.distance_to(foot[2])).is_less(0.001)
 	airside.props.release_plane(1)
 
 
@@ -514,6 +511,66 @@ func test_plane_03s_apron_walk_clears_propeller_disc_and_body_along_the_way() ->
 	assert_float(min_prop_clear).is_greater_equal(side)
 	assert_int(direct_hits).is_greater(0)
 	assert_float(direct_clear).is_less(side)
+
+
+## Plane 04's apron walk clears the parked 04a fuselage/door/gear, keeps > 3 m
+## overhead clearance under its high wing and rotor, and stays positively clear
+## of the pushback tug through DOORS_CLOSED approach; deboarding reverses the
+## same walk cleanly. Control: the door face hits the 04a fuselage/door.
+func test_plane_04s_apron_walk_clears_plane_wing_rotor_and_tug() -> void:
+	var exit := _exit_of(MODEL_04)
+	var stand := _world.sim.layout.stand_of(_world.grid, exit)
+	var walk := OutsideWalks.departure(_world.sim, exit, MODEL_04)
+	var ground := JetBridgePose.ground_y(stand)
+	var origin := StandPlacement.stand_point(stand) + PlaneClasses.stand_offset(MODEL_04)
+	origin.y = ground
+	var plane: Node3D = PlaneView.PLANE_SCENES[MODEL_04].instantiate()
+	var faces := _mesh_points(plane, Transform3D(Basis.IDENTITY, origin))
+	var contact := PlaneProps.nose_gear_contact(plane, MODEL_04)
+	var coupled := PlaneProps.tug_transform(Transform3D(Basis.IDENTITY, origin), contact)
+	var tug_node: Node3D = PlaneProps.TUG_SCENE.instantiate()
+	plane.free()
+	var side := FileWaiters.BODY_M
+	var body := AABB(Vector3(-side, 0.0, -side), Vector3(2.0 * side, HEAD_M, 2.0 * side))
+	var hits := 0
+	for i in range(2, walk.size() - 1):
+		var seg_dir := walk[i + 1] - walk[i]
+		var steps := maxi(1, ceili(seg_dir.length() / SAMPLE_M))
+		for k in steps + 1:
+			var pt := walk[i].lerp(walk[i + 1], float(k) / steps)
+			hits += _edges_in_body(faces, body, pt, seg_dir)
+	var door_pt: Vector3 = JetBridgePose.plane_door(stand, MODEL_04, ground)["door"]
+	var old_end := Vector3(door_pt.x, walk.back().y, door_pt.z)
+	var old_hits := _edges_in_body(faces, body, old_end, walk.back() - walk[walk.size() - 2])
+	var tug_box := _mesh_bounds(tug_node, coupled)
+	tug_node.free()
+	var min_tug_gap := INF
+	for i in range(2, walk.size() - 1):
+		var a := walk[i]
+		var b := walk[i + 1]
+		var steps := maxi(1, ceili(a.distance_to(b) / 0.05))
+		for k in steps + 1:
+			var pt := a.lerp(b, float(k) / steps)
+			var xz := Vector2(pt.x, pt.z)
+			var clamped := xz.clamp(
+				Vector2(tug_box.position.x, tug_box.position.z),
+				Vector2(tug_box.end.x, tug_box.end.z)
+			)
+			min_tug_gap = minf(min_tug_gap, xz.distance_to(clamped))
+	var arr := PassengerArrivals.spawn(_world.sim, _flights[MODEL_04], 0)
+	assert_object(arr).is_not_null()
+	assert_int(arr.stage).is_equal(Passenger.Stage.DEPLANING)
+	assert_vector(arr.apron[0]).is_equal_approx(walk.back(), Vector3.ONE * 0.001)
+	assert_vector(arr.apron.back()).is_equal_approx(walk[0], Vector3.ONE * 0.001)
+	print(
+		(
+			"04a apron walk: body hits %d (door face control %d), coupled tug xz gap %.3f m"
+			% [hits, old_hits, min_tug_gap]
+		)
+	)
+	assert_int(hits).is_equal(0)
+	assert_int(old_hits).is_greater(0)
+	assert_float(min_tug_gap).is_greater(0.15)
 
 
 ## A plane 03 walker rerouted round floor laid across its walk out of the

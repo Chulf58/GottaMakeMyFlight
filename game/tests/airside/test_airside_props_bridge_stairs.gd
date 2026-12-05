@@ -1,25 +1,25 @@
 class_name TestAirsidePropsBridgeStairs
 extends GdUnitTestSuite
 ## The nose-loader bridge's walk and its clearances (board 0adca5c6; rulings
-## nose-loader-bridge-design-stair-landing-and-cab-share-one-fl and plane-03-
-## boards-on-foot-from-the-apron-plane-04-docks-the-no), for every docking
-## model (04 to 07) and for plane 03, which boards on foot:
+## nose-loader-bridge-design-stair-landing-and-cab-share-one-fl and 459cdd22),
+## for every docking model (05 to 07) and for planes 03 and 04, which board on
+## foot:
 ## - the docked plane cuts no bridge mesh but the bellows, which meet its skin;
 ## - every walk mount stands on a bridge floor with a passenger's headroom;
 ## - the straight walk between consecutive mounts, into and out of the cab,
 ##   meets no bridge mesh at feet, body and head height;
 ## - the walk turns once, 90 degrees, in the cab;
-## - plane 03: the bridge stays parked, clear of its wing and gear, and the
-##   apron walk from the apron door to its door passes under nothing of the
+## - planes 03 and 04: the bridge stays folded, clear of wing/gear/nacelle, and
+##   the apron walk from Mount_ApronDoor to the door passes under nothing of the
 ##   bridge lower than APRON_HEADROOM_M;
-## - plane 04: its wing stands at least WING_CLEAR_M over the docked cab;
 ## - the pushback tug and the plane, from pushback start through the turn,
 ##   meet nothing of the parked bridge.
 ## Each check has a positive control on the same meshes.
 
 const Kit := preload("res://tests/airside/airside_props_kit.gd")
-const DOCKING: Array[String] = ["tp_plane_04a", "tp_plane_05a", "tp_plane_06a", "tp_plane_07a"]
+const DOCKING: Array[String] = ["tp_plane_05a", "tp_plane_06a", "tp_plane_07a"]
 const ON_FOOT := "tp_plane_03a"
+const ON_FOOT_MODELS: Array[String] = ["tp_plane_03a", "tp_plane_04a"]
 const FLOOR_MOUNTS: Array[StringName] = [&"Mount_StairFoot", &"Mount_StairTop", &"Mount_CabFloor"]
 ## Heights over the walk line a passenger fills: feet, body and head.
 const BODY_LIFTS: Array[float] = [0.3, 1.0, 2.0]
@@ -27,7 +27,6 @@ const BODY_LIFTS: Array[float] = [0.3, 1.0, 2.0]
 const FLOOR_SLACK_M := 0.05
 const HEADROOM_M := 2.05
 const APRON_HEADROOM_M := 2.1
-const WING_CLEAR_M := 0.15
 ## How far the parked cab must stand over plane 03's wing.
 const PARK_CLEAR_M := 0.15
 const PUSHBACK: Array[float] = [0.0, 0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 1.0]
@@ -188,52 +187,68 @@ func test_plane_03_leaves_the_bridge_parked_clear_of_it() -> void:
 	plane.get_parent().free()
 
 
-## The 03's apron walk passes under nothing of the bridge lower than
+## Plane 03 and 04 apron walks pass under nothing of the bridge lower than
 ## APRON_HEADROOM_M.
 func test_plane_03s_apron_walk_has_headroom_under_the_bridge() -> void:
 	var bridge := _bridge()
-	var plane := _park(ON_FOOT)
-	var want := JetBridgePose.pose_for(_stand, ON_FOOT, false, _ground())
-	var walk: PackedVector3Array = want["apron_walk"]
-	var tris := Kit.world_tris(bridge)
-	var low := _lowest_over(tris, walk)
-	print("03 apron walk %s: lowest bridge part over it %.3f m" % [walk, low])
-	assert_int(walk.size()).is_equal(5)
-	assert_float(low).is_greater_equal(APRON_HEADROOM_M)
-	# Control: the walk moved 1.5 m east, under the cab at 1.58 m, meets it.
-	var entry: Dictionary = _airside.props.bridges["A"]
-	var lowered := JetBridgePose.parked()
-	lowered["height"] = 1.58
-	JetBridgePose.apply(entry["joints"], lowered)
-	var shifted := PackedVector3Array()
-	for p in walk:
-		shifted.append(p + Vector3.RIGHT * 1.5)
-	var under := _lowest_over(Kit.world_tris(bridge), shifted)
-	JetBridgePose.apply(entry["joints"], entry["pose"], entry["folded"])
-	print("control: walk under the lowered cab, lowest bridge part %.3f m" % under)
-	assert_float(under).is_less(APRON_HEADROOM_M)
-	plane.get_parent().free()
+	for model: String in ON_FOOT_MODELS:
+		var plane := _park(model)
+		var want := JetBridgePose.pose_for(_stand, model, false, _ground())
+		var walk: PackedVector3Array = want["apron_walk"]
+		var tris := Kit.world_tris(bridge)
+		var low := _lowest_over(tris, walk)
+		print("%s apron walk %s: lowest bridge part over it %.3f m" % [model, walk, low])
+		assert_int(walk.size()).is_equal(5)
+		assert_float(low).is_greater_equal(APRON_HEADROOM_M)
+		if model == ON_FOOT:
+			# Control: the walk moved 1.5 m east, under the cab at 1.58 m, meets it.
+			var entry: Dictionary = _airside.props.bridges["A"]
+			var lowered := JetBridgePose.parked()
+			lowered["height"] = 1.58
+			JetBridgePose.apply(entry["joints"], lowered)
+			var shifted := PackedVector3Array()
+			for p in walk:
+				shifted.append(p + Vector3.RIGHT * 1.5)
+			var under := _lowest_over(Kit.world_tris(bridge), shifted)
+			JetBridgePose.apply(entry["joints"], entry["pose"], entry["folded"])
+			print("control: walk under the lowered cab, lowest bridge part %.3f m" % under)
+			assert_float(under).is_less(APRON_HEADROOM_M)
+		plane.get_parent().free()
 
 
-## Plane 04's wing stands at least WING_CLEAR_M over the docked cab (the
-## bellows, which meet the skin, are checked by the crossing test).
+## Plane 04 leaves the jet bridge folded, with 0 crossings and 0 nested
+## against its high wing and port tiltrotor nacelle (decision 459cdd22).
+## Control: shifting 04a onto the folded bridge cuts Fold_Cap.
 func test_plane_04s_wing_clears_the_docked_cab() -> void:
 	var entry: Dictionary = _airside.props.bridges["A"]
+	var bridge: Node3D = entry["node"]
 	var plane := _park("tp_plane_04a")
-	var cab: Array[Node3D] = [entry["node"].find_child("Cab_Yaw_Mesh", true, false) as Node3D]
-	var gap := _gap_under(cab, plane)
-	print("04: docked %s, wing %.3f m over the cab" % [entry["docked"], gap])
-	assert_bool(entry["docked"]).is_true()
-	assert_float(gap).is_greater_equal(WING_CLEAR_M)
-	# Control: the cab 0.3 m higher leaves less than WING_CLEAR_M.
-	var high: Dictionary = entry["pose"].duplicate()
-	high["height"] = float(high["height"]) + 0.3
-	JetBridgePose.apply(entry["joints"], high)
-	var less := _gap_under(cab, plane)
-	JetBridgePose.apply(entry["joints"], entry["pose"])
-	print("control: cab 0.3 m higher, wing %.3f m over it" % less)
-	assert_float(less).is_less(WING_CLEAR_M)
-	plane.get_parent().free()
+	var found := Kit.crossings(plane, bridge)
+	var inside := Kit.nested(plane, bridge)
+	print(
+		(
+			"04: folded %s, docked %s, %d crossings, %d nested"
+			% [entry["folded"], entry["docked"], found["count"], inside["count"]]
+		)
+	)
+	assert_bool(entry["folded"]).is_true()
+	assert_bool(entry["docked"]).is_false()
+	assert_int(found["count"]).is_equal(0)
+	assert_int(inside["count"]).is_equal(0)
+	# Positive control: moving 04a toward the terminal cuts the folded bridge.
+	var holder := plane.get_parent() as Node3D
+	var shift := Vector3(3.0, 0.0, 4.0)
+	holder.position += shift
+	var moved := Kit.crossings(plane, bridge)
+	holder.position -= shift
+	print(
+		(
+			"control: 04a shifted %s onto folded bridge, %d crossings (%s)"
+			% [shift, moved["count"], moved["meshes"]]
+		)
+	)
+	assert_int(moved["count"]).is_greater(0)
+	holder.free()
 
 
 ## Through pushback, from the stand through its turn, neither the tug nor the
@@ -243,7 +258,7 @@ func test_the_pushback_tug_and_plane_clear_the_parked_bridge() -> void:
 	var bridge := _bridge()
 	var path := _airside.phase_path(FlightSim.State.PUSHBACK, "A")
 	var entry_dir := FlightPose.exit_dir(_airside.phase_path(FlightSim.State.TAXI_IN, "A"))
-	for model: String in DOCKING + [ON_FOOT]:
+	for model: String in DOCKING + ON_FOOT_MODELS:
 		var worst := 0
 		for t in PUSHBACK:
 			var pose := FlightPose.pose(
@@ -386,22 +401,6 @@ func _without_bellows(bridge: Node3D) -> Node3D:
 
 func _restore(bridge: Node3D) -> void:
 	(bridge.find_child("Bellows_Extend_Mesh", true, false) as Node3D).visible = true
-
-
-## The least height from the top of `parts` up to `plane` over the parts'
-## footprint (vertical rays on a 0.1 m grid), INF when nothing is over them.
-func _gap_under(parts: Array[Node3D], plane: Node3D) -> float:
-	var tris := Kit.world_tris(plane)
-	var best := INF
-	for part in parts:
-		var box := _box(part)
-		for x in _steps(box.position.x, box.end.x):
-			for z in _steps(box.position.z, box.end.z):
-				var from := Vector3(x, box.end.y, z)
-				var hit: Variant = _first_hit(tris, from, from + Vector3.UP * 4.0)
-				if hit != null:
-					best = minf(best, (hit as Vector3).y - box.end.y)
-	return best
 
 
 ## The least height from `plane`'s top up to the underside of `part` over

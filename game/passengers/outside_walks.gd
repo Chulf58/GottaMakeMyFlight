@@ -178,7 +178,7 @@ static func _append_sidewalk_run(
 ## stands on this exit and `model` docks and is in reach (the door cell's
 ## centre, then JetBridgePose's walk from the exit sill up the stair and
 ## through the cab to the plane door); out of the bridge's apron door for a
-## model that does not dock (plane 03) while that walk crosses only open
+## model that does not dock (planes 03 and 04) while that walk crosses only open
 ## ground; otherwise over the open cells to the stand (SiteRoutes). With no
 ## site (a test grid): the cell's centre, its outer edge, a metre beyond, then
 ## PassengerSim.apron_waypoints, whatever the model.
@@ -279,7 +279,7 @@ static func revalidate(sim: PassengerSim) -> void:
 			var walk: Array[Vector3] = [p.apron_position()]
 			var tail := SiteRoutes.to_plane(sim.grid, sim.site, cells, stand, model)
 			# It walks on to where its walk ended, its apron file's plane door:
-			# beside the plane, or out on the ground by plane 03's door.
+			# beside the plane, or out on the ground by plane 03 or 04's door.
 			tail[tail.size() - 1] = p.apron.back()
 			walk.append_array(tail)
 			_take(p, walk)

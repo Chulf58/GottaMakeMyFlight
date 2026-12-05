@@ -1,19 +1,20 @@
 class_name TestAirsidePropsBridgeFold
 extends GdUnitTestSuite
 ## The folded jet bridge (board b564cda3; ruling small-planes-the-jet-bridge-
-## folds-back-against-the-terminal): with a plane that does not dock (03) at
-## the gate, or none, the walkway, stair, landing, cab, pedestal and the
-## full-height vestibule (Vest_Full) are drawn retracted (hidden) and the
-## folded box (Fold_Cap, ruling v2) shows: the vestibule's ground floor alone,
-## FOLD_TOP high, with its exit and apron doors. A docking model (04 to 07)
-## unfolds it and docks as before. The joint pose stays parked() while folded,
-## so everything that reads the pose reads what it read before. Each check has
-## a positive control on the same meshes.
+## folds-back-against-the-terminal, extended by 459cdd22): with a plane that
+## does not dock (03, 04) at the gate, or none, the walkway, stair, landing,
+## cab, pedestal and the full-height vestibule (Vest_Full) are drawn retracted
+## (hidden) and the folded box (Fold_Cap, ruling v2) shows: the vestibule's
+## ground floor alone, FOLD_TOP high, with its exit and apron doors. A docking
+## model (05 to 07) unfolds it and docks as before. The joint pose stays
+## parked() while folded, so everything that reads the pose reads what it read
+## before. Each check has a positive control on the same meshes.
 
 const Kit := preload("res://tests/airside/airside_props_kit.gd")
 const BRIDGE_SCENE := preload("res://assets/airside/props/jet_bridge.glb")
 const ON_FOOT := "tp_plane_03a"
-const DOCKING: Array[String] = ["tp_plane_04a", "tp_plane_05a", "tp_plane_06a", "tp_plane_07a"]
+const ON_FOOT_MODELS: Array[String] = ["tp_plane_03a", "tp_plane_04a"]
+const DOCKING: Array[String] = ["tp_plane_05a", "tp_plane_06a", "tp_plane_07a"]
 ## Heights over the walk line a passenger fills: feet, body and head.
 const BODY_LIFTS: Array[float] = [0.3, 1.0, 2.0]
 ## The grid step of the vertical rays over the bridge's footprint.
@@ -99,15 +100,17 @@ func test_the_glb_carries_a_fold_cap_shown_only_when_folded() -> void:
 	assert_float(open_reach).is_greater(JetBridgePose.CAB_Z)
 
 
-## A report of plane 03 folds the bridge with its joints parked; a docking
-## model unfolds and docks it; with no report the gate folds. pose_for()
-## names the same fold.
+## A report of plane 03 or 04 folds the bridge with its joints parked; a
+## docking model (05 to 07) unfolds and docks it; with no report the gate
+## folds. pose_for() names the same fold.
 func test_a_plane_that_does_not_dock_folds_the_bridge() -> void:
 	var props := _airside.props
 	var entry: Dictionary = props.bridges["A"]
 	var joints: Dictionary = entry["joints"]
 	var ground := float(entry["root"].origin.y)
-	var steps: Array = [[ON_FOOT, true, false]]
+	var steps: Array = []
+	for model: String in ON_FOOT_MODELS:
+		steps.append([model, true, false])
 	for model: String in DOCKING:
 		steps.append([model, false, true])
 	steps.append(["", true, false])
@@ -144,64 +147,76 @@ func test_a_plane_that_does_not_dock_folds_the_bridge() -> void:
 			assert_dict(entry["pose"]).is_equal(JetBridgePose.parked())
 
 
-## With plane 03 at the gate the folded bridge stands over nothing of it and
-## meets nothing of it, and the walk out of the apron door meets nothing of
+## With plane 03 or 04 at the gate the folded bridge stands over nothing of it
+## and meets nothing of it, and the walk out of the apron door meets nothing of
 ## the bridge at feet, body or head height. Control: the bridge drawn parked
 ## and open, as before the fold, stands over the 03's wing.
 func test_the_folded_bridge_stands_clear_of_plane_03_and_its_walk() -> void:
 	var entry: Dictionary = _airside.props.bridges["A"]
 	var bridge: Node3D = entry["node"]
-	var plane := _park(ON_FOOT)
-	var under := _plane_hits_under(bridge, plane)
-	var found := Kit.crossings(plane, bridge)
-	var inside := Kit.nested(plane, bridge)
-	var walk: PackedVector3Array = (
-		JetBridgePose.pose_for(_stand, ON_FOOT, false, _ground())["apron_walk"]
-	)
-	var blocked := _blocked(Kit.world_tris(bridge), walk)
-	print(
-		(
+	for model: String in ON_FOOT_MODELS:
+		var plane := _park(model)
+		var under := _plane_hits_under(bridge, plane)
+		var found := Kit.crossings(plane, bridge)
+		var inside := Kit.nested(plane, bridge)
+		var walk: PackedVector3Array = (
+			JetBridgePose.pose_for(_stand, model, false, _ground())["apron_walk"]
+		)
+		var blocked := _blocked(Kit.world_tris(bridge), walk)
+		print(
 			(
-				"03 folded %s: %d of %d rays over the bridge meet the 03; %d crossings, %d nested;"
-				+ " apron walk %s, %d blocked segments"
+				(
+					"%s folded %s: %d of %d rays over the bridge meet it; %d crossings, %d nested;"
+					+ " apron walk %s, %d blocked segments"
+				)
+				% [
+					model,
+					entry["folded"],
+					under.x,
+					under.y,
+					found["count"],
+					inside["count"],
+					walk,
+					blocked
+				]
 			)
-			% [entry["folded"], under.x, under.y, found["count"], inside["count"], walk, blocked]
 		)
-	)
-	assert_bool(entry["folded"]).is_true()
-	assert_int(under.y).is_greater(50)
-	assert_int(under.x).is_equal(0)
-	assert_int(found["count"]).is_equal(0)
-	assert_int(inside["count"]).is_equal(0)
-	assert_int(walk.size()).is_equal(5)
-	assert_int(blocked).is_equal(0)
-	# Control: open and parked, as drawn before the fold over a door-aligned 03.
-	var centred_pos := plane.position
-	plane.position += Vector3(0.61, 0.0, 8.08)
-	JetBridgePose.apply(entry["joints"], JetBridgePose.parked())
-	var open := _plane_hits_under(bridge, plane)
-	plane.position = centred_pos
-	# Control: the walk turned 1 m further out along the vestibule's west
-	# wall, past the apron door, meets the wall.
-	var shut := PackedVector3Array(walk)
-	shut[1] += (entry["root"] as Transform3D).basis.z * 1.0
-	JetBridgePose.apply(entry["joints"], entry["pose"], entry["folded"])
-	var walled := _blocked(Kit.world_tris(bridge), shut)
-	print(
-		(
-			"controls: open bridge, %d of %d rays meet the 03; walk past the apron door, %d blocked"
-			% [open.x, open.y, walled]
-		)
-	)
-	assert_int(open.x).is_greater(0)
-	assert_int(walled).is_greater(0)
-	plane.get_parent().free()
+		assert_bool(entry["folded"]).is_true()
+		assert_int(under.y).is_greater(50)
+		assert_int(under.x).is_equal(0)
+		assert_int(found["count"]).is_equal(0)
+		assert_int(inside["count"]).is_equal(0)
+		assert_int(walk.size()).is_equal(5)
+		assert_int(blocked).is_equal(0)
+		if model == ON_FOOT:
+			# Control: open and parked, as drawn before the fold over a door-aligned 03.
+			var centred_pos := plane.position
+			plane.position += Vector3(0.61, 0.0, 8.08)
+			JetBridgePose.apply(entry["joints"], JetBridgePose.parked())
+			var open := _plane_hits_under(bridge, plane)
+			plane.position = centred_pos
+			# Control: the walk turned 1 m further out along the vestibule's west
+			# wall, past the apron door, meets the wall.
+			var shut := PackedVector3Array(walk)
+			shut[1] += (entry["root"] as Transform3D).basis.z * 1.0
+			JetBridgePose.apply(entry["joints"], entry["pose"], entry["folded"])
+			var walled := _blocked(Kit.world_tris(bridge), shut)
+			print(
+				(
+					"controls: open bridge, %d of %d rays meet the 03; walk past the apron door, %d blocked"
+					% [open.x, open.y, walled]
+				)
+			)
+			assert_int(open.x).is_greater(0)
+			assert_int(walled).is_greater(0)
+		plane.get_parent().free()
 
 
-## The hand-over at one gate: a 03 boards (folded), pushes back (still folded,
-## so nothing appears over it), a 04 arrives and boards (docked, open), pushes
-## back (folded again). At every step the bridge as drawn meets nothing of the
-## plane then at the stand but the docked bellows, which meet the 04's skin.
+## The hand-over at one gate: a 03 boards (folded), pushes back (folded), a 04
+## arrives and boards (folded under 459cdd22), pushes back (folded), then a 05
+## arrives and boards (docked, open), pushes back (folded again). At every step
+## the bridge as drawn meets nothing of the plane then at the stand but the
+## docked bellows, which meet the 05's skin.
 func test_the_03_to_04_hand_over_never_draws_the_bridge_into_a_plane() -> void:
 	var entry: Dictionary = _airside.props.bridges["A"]
 	var bridge: Node3D = entry["node"]
@@ -209,8 +224,10 @@ func test_the_03_to_04_hand_over_never_draws_the_bridge_into_a_plane() -> void:
 	var steps := [
 		[ON_FOOT, FlightSim.State.BOARDING, true, false],
 		[ON_FOOT, FlightSim.State.PUSHBACK, true, false],
-		["tp_plane_04a", FlightSim.State.BOARDING, false, true],
+		["tp_plane_04a", FlightSim.State.BOARDING, true, false],
 		["tp_plane_04a", FlightSim.State.PUSHBACK, true, false],
+		["tp_plane_05a", FlightSim.State.BOARDING, false, true],
+		["tp_plane_05a", FlightSim.State.PUSHBACK, true, false],
 	]
 	var plane: Node3D = null
 	for step: Array in steps:
@@ -256,27 +273,32 @@ func test_the_03_to_04_hand_over_never_draws_the_bridge_into_a_plane() -> void:
 func test_apron_walk_clears_fold_cap_aabb_by_passenger_radius() -> void:
 	var entry: Dictionary = _airside.props.bridges["A"]
 	var cap := entry["joints"][&"Fold_Cap"] as Node3D
-	var plane := _park(ON_FOOT)
-	assert_bool(entry["folded"]).is_true()
-	var cap_box := _box_of(cap)
-	var body_box := _body_box_of(cap, 2.0)
-	var pose := JetBridgePose.pose_for(_stand, ON_FOOT, false, _ground())
-	var walk: PackedVector3Array = pose["apron_walk"]
-	var min_full := _min_xz_gap(walk, cap_box)
-	var min_body := _min_xz_gap(walk, body_box)
-	var old_walk := PackedVector3Array(walk)
-	var old_exit: Vector3 = pose["mounts"][&"Mount_ApronDoor"] - (pose["normal"] as Vector3) * 0.60
-	old_walk[2] = Vector3(old_exit.x, _ground(), old_exit.z)
-	var old_body := _min_xz_gap(old_walk, body_box)
-	var line := (
-		"apron_walk corner clearance: full_aabb=%.3f m (> %.2f), body_wall=%.3f m (>= %.2f);"
-		+ " legacy 0.60 m control=%.3f m"
-	)
-	print(line % [min_full, PASSENGER_RADIUS_M, min_body, MIN_CORNER_CLEARANCE_M, old_body])
-	assert_float(min_full).is_greater(PASSENGER_RADIUS_M)
-	assert_float(min_body).is_greater_equal(MIN_CORNER_CLEARANCE_M)
-	assert_float(old_body).is_less(MIN_CORNER_CLEARANCE_M)
-	plane.get_parent().free()
+	for model: String in ON_FOOT_MODELS:
+		var plane := _park(model)
+		assert_bool(entry["folded"]).is_true()
+		var cap_box := _box_of(cap)
+		var body_box := _body_box_of(cap, 2.0)
+		var pose := JetBridgePose.pose_for(_stand, model, false, _ground())
+		var walk: PackedVector3Array = pose["apron_walk"]
+		var min_full := _min_xz_gap(walk, cap_box)
+		var min_body := _min_xz_gap(walk, body_box)
+		var old_walk := PackedVector3Array(walk)
+		var old_exit: Vector3 = (
+			pose["mounts"][&"Mount_ApronDoor"] - (pose["normal"] as Vector3) * 0.60
+		)
+		old_walk[2] = Vector3(old_exit.x, _ground(), old_exit.z)
+		var old_body := _min_xz_gap(old_walk, body_box)
+		var line := (
+			"%s apron_walk corner clearance: full_aabb=%.3f m (> %.2f), body_wall=%.3f m (>= %.2f);"
+			+ " legacy 0.60 m control=%.3f m"
+		)
+		print(
+			line % [model, min_full, PASSENGER_RADIUS_M, min_body, MIN_CORNER_CLEARANCE_M, old_body]
+		)
+		assert_float(min_full).is_greater(PASSENGER_RADIUS_M)
+		assert_float(min_body).is_greater_equal(MIN_CORNER_CLEARANCE_M)
+		assert_float(old_body).is_less(MIN_CORNER_CLEARANCE_M)
+		plane.get_parent().free()
 
 
 func _body_box_of(node: Node3D, max_y_local: float) -> AABB:

@@ -24,19 +24,21 @@ extends RefCounted
 ## fuselage and its bellows extend by `extend` to the skin. The walk from the
 ## exit door turns once, 90 degrees, in the cab.
 ##
-## Models 04 to 07 dock. Model 03 does not (its door is under its high wing):
-## its passengers leave the vestibule through the apron door
+## Models 05 to 07 dock. Models 03 and 04 do not (03's door is under its high
+## wing; 04's high wing intersects the 5.20 m stair enclosure, decision
+## 459cdd22): their passengers leave the vestibule through the apron door
 ## (Mount_ApronDoor) and walk to the plane door. Parked, the cab stands at
 ## PARK_HEIGHT, over plane 03's wing and under plane 04's rotor.
 ##
 ## Folded (folds(), board b564cda3, ruling small-planes-the-jet-bridge-folds-
-## back-against-the-terminal): with plane 03 or no plane at the gate the
-## walkway is drawn retracted. apply() then hides Walk_Slide and everything on
-## it (the stair enclosure, stair, landing, cab, bellows and pedestal) and
-## Vest_Full (the full-height vestibule), and shows Fold_Cap, the vestibule's
-## ground floor alone (ruling v2, "Lower the folded box"): FOLD_TOP high,
-## reaching VEST_END out, with the same exit and apron doors. The joints stay
-## parked, so the walk and every mount are what they were.
+## back-against-the-terminal, extended by 459cdd22): with plane 03, plane 04,
+## or no plane at the gate the walkway is drawn retracted. apply() then hides
+## Walk_Slide and everything on it (the stair enclosure, stair, landing, cab,
+## bellows and pedestal) and Vest_Full (the full-height vestibule), and shows
+## Fold_Cap, the vestibule's ground floor alone (ruling v2, "Lower the
+## folded box"): FOLD_TOP high, reaching VEST_END out, with the same exit and
+## apron doors. The joints stay parked, so the walk and every mount are what
+## they were.
 ##
 ## The rig constants are the ones tools/blender/airside/build_airside_props.py
 ## builds the bridge with; test_airside_props_bridges.gd checks them against
@@ -100,15 +102,21 @@ const APRON_END_AFT_M := 0.20
 ## Step straight out from Mount_ApronDoor so walkers clear the vestibule wall
 ## and outer corner (including body radius) before angling toward plane 03.
 const APRON_DOOR_OUT_M := 0.95
+## Step straight out from Mount_ApronDoor for plane 04a so walkers clear the
+## folded vestibule wall and canopy while staying clear of the coupled
+## pushback tug's east flank during DOORS_CLOSED grace.
+const APRON_DOOR_OUT_04_M := 0.70
+## Clearance past VEST_END along the vestibule axis before angling to 04a's door.
+const APRON_VEST_CLEAR_M := 0.10
 ## Intermediate apron-walk waypoint for plane 03: out along the door normal so
 ## walkers pass clear of the spinning propeller disc and outboard of the low
 ## wing strut before stepping in beside the main wheel.
 const APRON_CLEAR_OUT_M := 2.00
 ## Slack on the joint ranges, so a pose exactly on a limit counts.
 const LIMIT_SLACK := 1e-4
-## The models that dock (ruling plane-03-boards-on-foot-from-the-apron-plane-
-## 04-docks-the-no); every other model boards on foot from the apron door.
-const DOCKING: Array[String] = ["tp_plane_04a", "tp_plane_05a", "tp_plane_06a", "tp_plane_07a"]
+## The models that dock (decision 459cdd22); every other model boards on foot
+## from the apron door.
+const DOCKING: Array[String] = ["tp_plane_05a", "tp_plane_06a", "tp_plane_07a"]
 ## The walk from the exit door to the plane door, mount by mount, and the
 ## way out to the apron for a model that does not dock.
 const WALK: Array[StringName] = [
@@ -152,7 +160,7 @@ static func root_for(stand: Dictionary, ground_y := 0.0) -> Transform3D:
 
 ## Whether `model` docks the bridge.
 static func docks(model: String) -> bool:
-	return PlaneModels.PLANES.has(model) and not PlaneClasses.self_taxis(model)
+	return DOCKING.has(model)
 
 
 ## Whether the bridge is drawn folded with plane `model` ("" for none) at the
@@ -255,15 +263,32 @@ static func pose_for(stand: Dictionary, model: String, docked: bool, ground_y :=
 	elif model != "" and not docks(model):
 		for name in APRON:
 			apron.append(mounts[name])
-		# Step clear of the folded vestibule wall, pass clear of the propeller
-		# disc and wing strut, then step in aft of the strut beside the main
-		# wheel under the high wing.
 		var normal: Vector3 = out["normal"]
 		var forward := StandPlacement.turn(stand, Vector3(0.0, 0.0, 1.0))
-		var door_exit: Vector3 = mounts[&"Mount_ApronDoor"] - normal * APRON_DOOR_OUT_M
-		apron.append(Vector3(door_exit.x, ground_y, door_exit.z))
-		var approach: Vector3 = out["door"] + normal * APRON_CLEAR_OUT_M - forward * APRON_END_AFT_M
-		apron.append(Vector3(approach.x, ground_y, approach.z))
+		if PlaneClasses.self_taxis(model):
+			# Step clear of the folded vestibule wall, pass clear of the propeller
+			# disc and wing strut, then step in aft of the strut beside the main
+			# wheel under the high wing.
+			var door_exit: Vector3 = mounts[&"Mount_ApronDoor"] - normal * APRON_DOOR_OUT_M
+			apron.append(Vector3(door_exit.x, ground_y, door_exit.z))
+			var approach: Vector3 = (
+				out["door"] + normal * APRON_CLEAR_OUT_M - forward * APRON_END_AFT_M
+			)
+			apron.append(Vector3(approach.x, ground_y, approach.z))
+		else:
+			# Step out clear of Fold_Cap and the coupled pushback tug, clear
+			# Fold_Cap's far corner, then walk straight to the port door.
+			var door_exit: Vector3 = mounts[&"Mount_ApronDoor"] - normal * APRON_DOOR_OUT_04_M
+			apron.append(Vector3(door_exit.x, ground_y, door_exit.z))
+			var vest_clear := (
+				root
+				* Vector3(
+					VEST_HALF + APRON_DOOR_OUT_04_M,
+					0.0,
+					VEST_END + APRON_VEST_CLEAR_M,
+				)
+			)
+			apron.append(Vector3(vest_clear.x, ground_y, vest_clear.z))
 		var end: Vector3 = out["door"] + normal * APRON_END_OUT_M - forward * APRON_END_AFT_M
 		apron.append(Vector3(end.x, ground_y, end.z))
 	out["walk"] = walk
