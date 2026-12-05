@@ -21,6 +21,7 @@ const CLAIM_TIMEOUT_MOOD_LOSS := 6
 const SIDEWALK_Z := -59.95
 const CURB_WAIT_X_OFFSETS := [0.0, -0.75, 0.75, -1.50, 1.50]
 const CURB_WAIT_ROW_STEP_Z := 0.75
+const CURB_WAIT_ROW1_Z := -60.56
 const CURB_WAIT_MIN_SEP_SQ := 0.25
 
 
@@ -970,17 +971,33 @@ static func _curb_wait_spot(sim: PassengerSim, berth: int, exclude_pid: int) -> 
 	var base := sim.landside.definition.berth_get_out(berth)
 	var taken := _curb_taken_positions(sim, berth, exclude_pid)
 	var cols := CURB_WAIT_X_OFFSETS.size()
-	for slot_idx in taken.size() + 1:
+	var row1_z := minf(CURB_WAIT_ROW1_Z, base.z - CURB_WAIT_ROW_STEP_Z)
+	for slot_idx in taken.size() + cols + 1:
+		@warning_ignore("integer_division")
 		var row := slot_idx / cols
 		var col := slot_idx % cols
-		var cand := Vector3(
-			base.x + float(CURB_WAIT_X_OFFSETS[col]),
-			base.y,
-			base.z - CURB_WAIT_ROW_STEP_Z * float(row)
-		)
+		var z := base.z if row == 0 else row1_z - CURB_WAIT_ROW_STEP_Z * float(row - 1)
+		var cand := Vector3(base.x + float(CURB_WAIT_X_OFFSETS[col]), base.y, z)
+		if row >= 1 and not _is_curb_spot_open(sim, cand):
+			continue
 		if not _point_taken(cand, taken):
 			return cand
+	for step in range(1, taken.size() + 4):
+		var x_off := CURB_WAIT_ROW_STEP_Z * float(2 + step)
+		for dir_sign in [-1.0, 1.0]:
+			var cand := Vector3(base.x + dir_sign * x_off, base.y, base.z)
+			if not _point_taken(cand, taken):
+				return cand
 	return base
+
+
+static func _is_curb_spot_open(sim: PassengerSim, pt: Vector3) -> bool:
+	if sim.grid == null or sim.site == null:
+		return true
+	var cell := sim.grid.world_to_cell(pt)
+	if not sim.grid.in_bounds(cell):
+		return true
+	return SiteRoutes.is_open_ground(sim.grid, sim.site, cell)
 
 
 static func _nearest_built_berth(sim: PassengerSim, from_pt: Vector3) -> int:
@@ -1209,15 +1226,37 @@ static func _entrance_at(sim: PassengerSim, cell: Vector2i) -> int:
 
 
 static func _find_entrance_path(sim: PassengerSim, from: Vector2i) -> Array[Vector2i]:
+	var doors := _entrance_doors(sim)
+	if doors.is_empty():
+		return [] as Array[Vector2i]
+	var avoid := _queue_avoid_cells(sim)
+	var active: Array[Vector2i] = avoid[0]
+	var occupied: Array[Vector2i] = avoid[1]
+	if not active.is_empty():
+		var around_active := _shortest_entrance_path(sim, doors, from, active)
+		if not around_active.is_empty():
+			return around_active
+	if not occupied.is_empty():
+		var around_occupied := _shortest_entrance_path(sim, doors, from, occupied)
+		if not around_occupied.is_empty():
+			return around_occupied
+	return _shortest_entrance_path(sim, doors, from, [] as Array[Vector2i])
+
+
+static func _shortest_entrance_path(
+	sim: PassengerSim, doors: Array[int], from: Vector2i, shut: Array[Vector2i]
+) -> Array[Vector2i]:
 	var best: Array[Vector2i] = []
 	var best_mm := 0
-	for door in _entrance_doors(sim):
+	for door in doors:
 		var cell := sim.layout.door_cell(sim.grid, door)
 		var path: Array[Vector2i] = []
 		if from == cell:
 			path = [cell]
-		else:
+		elif shut.is_empty():
 			path = sim.grid.find_path(from, cell)
+		else:
+			path = sim.grid.find_path_around(from, cell, shut)
 		if path.is_empty():
 			continue
 		var mm := Passenger.path_mm(path)
@@ -1225,3 +1264,37 @@ static func _find_entrance_path(sim: PassengerSim, from: Vector2i) -> Array[Vect
 			best = path
 			best_mm = mm
 	return best
+
+
+static func _queue_avoid_cells(sim: PassengerSim) -> Array:
+	var active_map := {}
+	var occupied_map := {}
+	for p in sim._passengers:
+		if p == null or p.is_done():
+			continue
+		if p.stage != Passenger.Stage.CHECKIN_QUEUE and p.stage != Passenger.Stage.SECURITY_QUEUE:
+			continue
+		if p.at != Passenger.NO_CELL:
+			occupied_map[p.at] = true
+			active_map[p.at] = true
+		if p.is_moving():
+			var next := p.path[p.path_index + 1]
+			occupied_map[next] = true
+			active_map[next] = true
+	for station: int in sim._queues:
+		var q: Dictionary = sim._queues[station]
+		if StationQueue.size_of(q) <= 0:
+			continue
+		var line := sim.layout.line_of(station)
+		if line.is_empty():
+			continue
+		var free := mini(StationQueue.free_index(q, line, sim._by_id), line.size())
+		for i in free:
+			active_map[line[i]] = true
+	var active: Array[Vector2i] = []
+	for cell: Vector2i in active_map:
+		active.append(cell)
+	var occupied: Array[Vector2i] = []
+	for cell: Vector2i in occupied_map:
+		occupied.append(cell)
+	return [active, occupied]
