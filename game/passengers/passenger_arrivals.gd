@@ -230,6 +230,7 @@ static func release_pickup_and_exit_to_road(
 	p.apron = walk
 	p.apron_mm = 0
 	sim._set_stage(p, Passenger.Stage.TO_ROAD_EXIT)
+	sim.arrival_files.clear_derived()
 
 
 static func advance(sim: PassengerSim, p: Passenger) -> void:
@@ -406,11 +407,13 @@ static func _advance_road_exit(sim: PassengerSim, p: Passenger) -> void:
 	if path.size() >= 2:
 		p.stuck = Passenger.Stuck.NONE
 		p.set_path(path)
+		sim.arrival_files.clear_derived()
 		return
 	if _entrance_doors(sim).is_empty() or sim.tick - p.stage_tick >= ARRIVAL_NO_ROUTE_TIMEOUT_TICKS:
 		finish(sim, p)
 		return
 	p.stuck = Passenger.Stuck.NO_ROUTE
+	sim.arrival_files.clear_derived()
 
 
 static func _advance_parked_car(sim: PassengerSim, p: Passenger) -> void:
@@ -428,6 +431,7 @@ static func _advance_parked_car(sim: PassengerSim, p: Passenger) -> void:
 			p.stuck = Passenger.Stuck.NONE
 			p.apron = walk
 			p.apron_mm = 0
+			sim.arrival_files.clear_derived()
 			return
 		_fallback_from_invalid_car(sim, p)
 		return
@@ -435,11 +439,13 @@ static func _advance_parked_car(sim: PassengerSim, p: Passenger) -> void:
 	if path.size() >= 2:
 		p.stuck = Passenger.Stuck.NONE
 		p.set_path(path)
+		sim.arrival_files.clear_derived()
 		return
 	if _entrance_doors(sim).is_empty() or sim.tick - p.stage_tick >= ARRIVAL_NO_ROUTE_TIMEOUT_TICKS:
 		_fallback_from_invalid_car(sim, p)
 		return
 	p.stuck = Passenger.Stuck.NO_ROUTE
+	sim.arrival_files.clear_derived()
 
 
 static func _advance_curb_pickup(sim: PassengerSim, p: Passenger) -> void:
@@ -456,6 +462,7 @@ static func _advance_curb_pickup(sim: PassengerSim, p: Passenger) -> void:
 			p.stuck = Passenger.Stuck.NONE
 			p.apron = walk
 			p.apron_mm = 0
+			sim.arrival_files.clear_derived()
 			return
 		_reroute_curb_pickup_or_exit(sim, p)
 		return
@@ -463,11 +470,13 @@ static func _advance_curb_pickup(sim: PassengerSim, p: Passenger) -> void:
 	if path.size() >= 2:
 		p.stuck = Passenger.Stuck.NONE
 		p.set_path(path)
+		sim.arrival_files.clear_derived()
 		return
 	if _entrance_doors(sim).is_empty() or sim.tick - p.stage_tick >= ARRIVAL_NO_ROUTE_TIMEOUT_TICKS:
 		finish(sim, p)
 		return
 	p.stuck = Passenger.Stuck.NO_ROUTE
+	sim.arrival_files.clear_derived()
 
 
 static func _advance_wait_curb_pickup(sim: PassengerSim, p: Passenger) -> void:
@@ -574,11 +583,13 @@ static func _advance_to_claim(sim: PassengerSim, p: Passenger) -> void:
 			_advance_at_claim(sim, p)
 		else:
 			p.set_path(chosen["path"])
+			sim.arrival_files.clear_derived()
 		return
 	if sim.tick - p.stage_tick >= ARRIVAL_NO_ROUTE_TIMEOUT_TICKS:
 		_abort_claim_to_exit(sim, p)
 		return
 	p.stuck = Passenger.Stuck.NO_ROUTE
+	sim.arrival_files.clear_derived()
 
 
 static func _advance_at_claim(sim: PassengerSim, p: Passenger) -> void:
@@ -829,6 +840,7 @@ static func _reroute_curb_pickup_or_exit(sim: PassengerSim, p: Passenger) -> voi
 			p.pickup_berth = int(curb["berth"])
 			p.apron = curb["walk"]
 			p.apron_mm = 0
+			sim.arrival_files.clear_derived()
 			return
 	_fallback_to_sidewalk(sim, p)
 
@@ -1044,6 +1056,7 @@ static func _start_road_from_door(sim: PassengerSim, p: Passenger, door: int) ->
 	p.stuck = Passenger.Stuck.NONE
 	p.apron = walk
 	p.apron_mm = 0
+	sim.arrival_files.clear_derived()
 
 
 static func _best_airside_exit_door_path(sim: PassengerSim, from: Vector2i) -> Array[Vector2i]:

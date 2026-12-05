@@ -1,9 +1,9 @@
 class_name TestArrivalFilesSeparation
 extends GdUnitTestSuite
 ## Layer 1 passenger separation tests: 7-tick deboarding stagger with high-load
-## compression, derived-only 1D ArrivalFiles metering on DEPLANING &
-## TO_AIRSIDE_EXIT, door-handoff continuity, immediate release on NO_ROUTE or
-## stage exit, and save/load parity without bumping SAVE_VERSION.
+## compression, derived-only 1D ArrivalFiles metering on DEPLANING,
+## TO_AIRSIDE_EXIT, and indoor TO_ROAD_EXIT, door-handoff continuity, immediate
+## release on NO_ROUTE or stage exit, and save/load parity without bumping SAVE_VERSION.
 
 const SITE := preload("res://build/terminal_site.tres")
 
@@ -335,6 +335,408 @@ func test_save_load_parity_without_save_version_bump() -> void:
 	loaded.free_all()
 
 
+func test_to_road_exit_airside_handoff_and_indoor_corner_gap() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(14, 11))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(3, 9), 2)
+	for y in 11:
+		if y != 3:
+			grid.apply(BuildEdit.place_wall(Vector2i(9, y), BuildGrid.Side.WEST))
+	var place := BuildEdit.place_object(BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(9, 3), 3)
+	for edit: BuildEdit in DoorPlacement.edits_for(grid, place):
+		assert_bool(grid.apply(edit).ok).is_true()
+	_world = PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(60000, 80000), 71)
+	var sim := _world.sim
+	_world.step()
+
+	# Airside walkers walk west through airside_exit_door (9, 3) -> (8, 3), then turn
+	# 90 degrees south inside TO_ROAD_EXIT down to entrance_door (3, 9).
+	var air_path: Array[Vector2i] = [
+		Vector2i(12, 3),
+		Vector2i(11, 3),
+		Vector2i(10, 3),
+		Vector2i(9, 3),
+		Vector2i(8, 3),
+	]
+	var lead := _make_airside_walker(sim, air_path)
+	var mid := _make_airside_walker(sim, air_path)
+	mid.path_index = 0
+	lead.path_index = 1
+	mid.late = true
+	var tail := _make_airside_walker(sim, air_path)
+	tail.late = true
+	sim.mark_changed()
+
+	var min_handoff_gap := 1000000
+	var min_road_gap := 1000000
+	var saw_handoff := false
+	var saw_road_pair := false
+	for _i in 180:
+		_world.step()
+		var pair_list: Array[Passenger] = [lead, mid, tail]
+		for a_idx in pair_list.size():
+			for b_idx in range(a_idx + 1, pair_list.size()):
+				var a := pair_list[a_idx]
+				var b := pair_list[b_idx]
+				if a.is_done() or b.is_done():
+					continue
+				if (
+					a.stage == Passenger.Stage.TO_ROAD_EXIT
+					and b.stage == Passenger.Stage.TO_AIRSIDE_EXIT
+					and not a.walking_outside()
+					and ArrivalFiles.indoor_walked_mm(a) < ArrivalFiles.GAP_MM
+				):
+					saw_handoff = true
+					min_handoff_gap = mini(
+						min_handoff_gap, ArrivalFiles.airside_left(b) - ArrivalFiles.airside_left(a)
+					)
+				elif (
+					a.stage == Passenger.Stage.TO_ROAD_EXIT
+					and b.stage == Passenger.Stage.TO_ROAD_EXIT
+					and not a.walking_outside()
+					and not b.walking_outside()
+					and a.path.size() >= 2
+					and b.path.size() >= 2
+				):
+					saw_road_pair = true
+					min_road_gap = mini(
+						min_road_gap, absi(ArrivalFiles.road_left(a) - ArrivalFiles.road_left(b))
+					)
+		if lead.arrival_done and mid.arrival_done and tail.arrival_done:
+			break
+
+	assert_bool(saw_handoff).is_true()
+	assert_bool(saw_road_pair).is_true()
+	assert_int(min_handoff_gap).is_greater_equal(ArrivalFiles.GAP_MM)
+	assert_int(min_road_gap).is_greater_equal(ArrivalFiles.GAP_MM)
+	assert_bool(lead.arrival_done and mid.arrival_done and tail.arrival_done).is_true()
+
+
+func test_to_road_exit_indoor_to_outdoor_handoff_and_outdoor_spacing() -> void:
+	_world = _site_world(73)
+	var sim := _world.sim
+	var ent_id := sim.layout.passenger_entrances[0]
+	var ent_cell := sim.layout.door_cell(_world.grid, ent_id)
+	var path: Array[Vector2i] = []
+	for dy in range(6, -1, -1):
+		path.append(ent_cell - Vector2i(0, dy))
+
+	var lead := _make_road_walker(sim, path)
+	lead.path_index = 4
+	lead.at = path[4]
+	var follow := _make_road_walker(sim, path)
+	follow.path_index = 3
+	follow.at = path[3]
+	follow.late = true
+	sim.mark_changed()
+
+	var min_handoff_gap := 1000000
+	var min_outdoor_gap := 1000000
+	var saw_handoff := false
+	var saw_outdoor_pair := false
+	for _i in 2000:
+		_world.step()
+		if (
+			not lead.arrival_done
+			and not follow.arrival_done
+			and lead.stage == Passenger.Stage.TO_ROAD_EXIT
+			and follow.stage == Passenger.Stage.TO_ROAD_EXIT
+		):
+			if (
+				lead.walking_outside()
+				and not follow.walking_outside()
+				and lead.apron_mm < ArrivalFiles.GAP_MM
+				and follow.is_moving()
+			):
+				saw_handoff = true
+				min_handoff_gap = mini(
+					min_handoff_gap, ArrivalFiles.road_left(follow) - ArrivalFiles.road_left(lead)
+				)
+			elif lead.walking_outside() and follow.walking_outside():
+				saw_outdoor_pair = true
+				min_outdoor_gap = mini(min_outdoor_gap, lead.apron_mm - follow.apron_mm)
+		if lead.arrival_done and follow.arrival_done:
+			break
+
+	assert_bool(saw_handoff).is_true()
+	assert_bool(saw_outdoor_pair).is_true()
+	assert_int(min_handoff_gap).is_greater_equal(ArrivalFiles.GAP_MM)
+	assert_int(min_outdoor_gap).is_greater_equal(ArrivalFiles.GAP_MM)
+	assert_bool(lead.arrival_done and follow.arrival_done).is_true()
+
+
+func test_to_road_exit_distant_branches_do_not_cross_block_and_meter_on_merge() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(16, 17))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(13, 8), 1)
+	_world = PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(60000, 80000), 79)
+	var sim := _world.sim
+	_world.step()
+
+	var path_a: Array[Vector2i] = []
+	var path_b: Array[Vector2i] = []
+	for y in range(1, 8):
+		path_a.append(Vector2i(2, y))
+	for x in range(2, 14):
+		path_a.append(Vector2i(x, 8))
+	for y in range(15, 8, -1):
+		path_b.append(Vector2i(2, y))
+	for x in range(2, 14):
+		path_b.append(Vector2i(x, 8))
+
+	var pax_a := _make_road_walker(sim, path_a)
+	var pax_b := _make_road_walker(sim, path_b)
+	assert_int(pax_a.remaining_mm()).is_equal(pax_b.remaining_mm())
+	sim.mark_changed()
+
+	# 14 m apart on disjoint wings: neither freezes the other, and head is never capped.
+	assert_int(sim.arrival_files.step_of(sim, pax_a, PassengerSim.WALK_MM)).is_equal(
+		PassengerSim.WALK_MM
+	)
+	assert_int(sim.arrival_files.step_of(sim, pax_b, PassengerSim.WALK_MM)).is_equal(
+		PassengerSim.WALK_MM
+	)
+
+	pax_a.path_index = 14
+	pax_a.at = path_a[14]
+	pax_b.path_index = 8
+	pax_b.at = path_b[8]
+	pax_b.late = true
+	sim.mark_changed()
+	var saw_converged := false
+	var min_converged_gap := 1000000
+	for _i in 220:
+		_world.step()
+		if (
+			not pax_a.arrival_done
+			and not pax_b.arrival_done
+			and pax_a.stage == Passenger.Stage.TO_ROAD_EXIT
+			and pax_b.stage == Passenger.Stage.TO_ROAD_EXIT
+			and not pax_a.walking_outside()
+			and not pax_b.walking_outside()
+			and pax_a.is_moving()
+			and pax_b.is_moving()
+		):
+			if pax_a.at.x >= 9 and pax_b.at.x >= 9:
+				saw_converged = true
+				min_converged_gap = mini(
+					min_converged_gap, absi(pax_a.remaining_mm() - pax_b.remaining_mm())
+				)
+		if pax_a.arrival_done or pax_b.arrival_done:
+			break
+	assert_bool(saw_converged).is_true()
+	assert_int(min_converged_gap).is_greater_equal(ArrivalFiles.GAP_MM)
+
+
+func test_to_road_exit_immediate_release_and_mid_tick_invalidation() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(14, 7))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(13, 3), 1)
+	_world = PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(60000, 80000), 83)
+	var sim := _world.sim
+	_world.step()
+
+	var path: Array[Vector2i] = []
+	for x in range(1, 14):
+		path.append(Vector2i(x, 3))
+	var head := _make_road_walker(sim, path)
+	head.path_index = 3
+	head.at = path[3]
+	var follower := _make_road_walker(sim, path)
+	follower.path_index = 2
+	follower.at = path[2]
+	follower.seg_mm = 300
+	sim.mark_changed()
+
+	assert_int(sim.arrival_files.step_of(sim, follower, PassengerSim.RUN_MM)).is_equal(0)
+
+	# 1. NO_ROUTE releases immediately.
+	head.stuck = Passenger.Stuck.NO_ROUTE
+	sim.mark_changed()
+	assert_int(sim.arrival_files.step_of(sim, follower, PassengerSim.RUN_MM)).is_equal(
+		PassengerSim.RUN_MM
+	)
+
+	# 2. clear_path() releases immediately.
+	head.stuck = Passenger.Stuck.NONE
+	sim.mark_changed()
+	assert_int(sim.arrival_files.step_of(sim, follower, PassengerSim.RUN_MM)).is_equal(0)
+	head.clear_path()
+	sim.mark_changed()
+	assert_int(sim.arrival_files.step_of(sim, follower, PassengerSim.RUN_MM)).is_equal(
+		PassengerSim.RUN_MM
+	)
+
+	# 3. Switching to TO_PARKED_CAR / TO_CURB_PICKUP / finish releases immediately.
+	head.set_path(path)
+	head.path_index = 3
+	head.at = path[3]
+	sim.mark_changed()
+	assert_int(sim.arrival_files.step_of(sim, follower, PassengerSim.RUN_MM)).is_equal(0)
+	sim._set_stage(head, Passenger.Stage.TO_PARKED_CAR)
+	assert_int(sim.arrival_files.step_of(sim, follower, PassengerSim.RUN_MM)).is_equal(
+		PassengerSim.RUN_MM
+	)
+	sim._set_stage(head, Passenger.Stage.TO_ROAD_EXIT)
+	assert_int(sim.arrival_files.step_of(sim, follower, PassengerSim.RUN_MM)).is_equal(0)
+	sim._set_stage(head, Passenger.Stage.TO_CURB_PICKUP)
+	assert_int(sim.arrival_files.step_of(sim, follower, PassengerSim.RUN_MM)).is_equal(
+		PassengerSim.RUN_MM
+	)
+
+	# 4. Mid-tick PassengerArrivals.advance() recovers head WITHOUT manual mark_changed().
+	sim._set_stage(head, Passenger.Stage.TO_ROAD_EXIT)
+	head.at = Vector2i(4, 3)
+	head.clear_path()
+	head.stuck = Passenger.Stuck.NO_ROUTE
+	sim.mark_changed()
+	assert_int(sim.arrival_files.step_of(sim, follower, PassengerSim.RUN_MM)).is_equal(
+		PassengerSim.RUN_MM
+	)
+	var rev_before := sim.revision
+	PassengerArrivals.advance(sim, head)
+	assert_int(sim.revision).is_equal(rev_before)
+	assert_int(head.stuck).is_equal(Passenger.Stuck.NONE)
+	assert_bool(head.is_moving()).is_true()
+	assert_int(sim.arrival_files.step_of(sim, follower, PassengerSim.RUN_MM)).is_equal(0)
+
+
+func test_to_road_exit_save_load_parity_without_save_version_bump() -> void:
+	assert_int(PassengerSim.SAVE_VERSION).is_equal(45)
+	_world = _site_world(89)
+	var sim := _world.sim
+	var ent_id := sim.layout.passenger_entrances[0]
+	var ent_cell := sim.layout.door_cell(_world.grid, ent_id)
+	var path: Array[Vector2i] = []
+	for dy in range(6, -1, -1):
+		path.append(ent_cell - Vector2i(0, dy))
+
+	var lead := _make_road_walker(sim, path)
+	lead.path_index = 2
+	lead.at = path[2]
+	var follow := _make_road_walker(sim, path)
+	follow.path_index = 1
+	follow.at = path[1]
+	follow.seg_mm = 300
+	follow.late = true
+	sim.mark_changed()
+	_world.step()
+
+	var snap := sim.to_snapshot()
+	assert_bool(snap.is_empty()).is_false()
+	assert_bool(snap.has("arrival_files")).is_false()
+
+	var loaded := _site_world(89)
+	assert_bool(loaded.sim.from_snapshot(snap)).is_true()
+
+	var step_orig := sim.arrival_files.step_of(sim, follow, PassengerSim.RUN_MM)
+	var l_follow := loaded.sim.get_passenger(follow.id)
+	var step_loaded := loaded.sim.arrival_files.step_of(loaded.sim, l_follow, PassengerSim.RUN_MM)
+	assert_int(step_loaded).is_equal(step_orig)
+
+	for _i in 30:
+		_world.step()
+		loaded.step()
+	assert_int(loaded.sim.get_passenger(lead.id).remaining_mm()).is_equal(lead.remaining_mm())
+	assert_int(loaded.sim.get_passenger(follow.id).remaining_mm()).is_equal(follow.remaining_mm())
+	assert_int(loaded.sim.get_passenger(lead.id).apron_mm).is_equal(lead.apron_mm)
+	assert_int(loaded.sim.get_passenger(follow.id).apron_mm).is_equal(follow.apron_mm)
+	loaded.free_all()
+
+
+func test_outdoor_to_road_exit_700mm_parity_walk_in_roller_1400mm_and_mid_tick_transition() -> void:
+	_world = _site_world(97)
+	var sim := _world.sim
+	var ent_id := sim.layout.passenger_entrances[0]
+	var ent_cell := sim.layout.door_cell(_world.grid, ent_id)
+	var walk_out := OutsideWalks.to_sidewalk_edge(sim, _world.grid.cell_to_world(ent_cell))
+	var walk_in := OutsideWalks.arrival(sim, ent_id)
+	assert_int(walk_out.size()).is_greater_equal(2)
+	assert_int(walk_in.size()).is_greater_equal(2)
+
+	# 1. Outdoor TO_ROAD_EXIT uses uniform ArrivalFiles.GAP_MM (700 mm) even behind a roller.
+	var road_lead := _make_road_walker(sim, [ent_cell] as Array[Vector2i])
+	road_lead.carry_on = 1
+	while not QueueRipple.pulls_roller(road_lead):
+		sim._by_id.erase(road_lead.id)
+		road_lead.id = sim._next_id
+		sim._next_id += 1
+		sim._by_id[road_lead.id] = road_lead
+	road_lead.apron = walk_out.duplicate()
+	road_lead.apron_mm = 800
+
+	var road_follow := _make_road_walker(sim, [ent_cell] as Array[Vector2i])
+	road_follow.apron = walk_out.duplicate()
+	road_follow.apron_mm = 0
+	road_follow.late = true
+	sim.mark_changed()
+	assert_int(OutsideWalks.follow_step(sim, road_follow, PassengerSim.RUN_MM)).is_equal(100)
+
+	# 2. Road walk-in (SPAWNED) behind a roller leader still enforces FOLLOW_ROLLER_GAP_MM (1400 mm).
+	var in_lead := Passenger.new()
+	in_lead.id = sim._next_id
+	sim._next_id += 1
+	in_lead.direction = Passenger.Direction.DEPARTING
+	in_lead.flight_id = PassengerTestWorld.FLIGHT
+	in_lead.stage = Passenger.Stage.SPAWNED
+	in_lead.at = ent_cell
+	in_lead.carry_on = 1
+	while not QueueRipple.pulls_roller(in_lead):
+		in_lead.id = sim._next_id
+		sim._next_id += 1
+	in_lead.apron = walk_in.duplicate()
+	in_lead.apron_mm = 1300
+	sim._passengers.append(in_lead)
+	sim._by_id[in_lead.id] = in_lead
+
+	var in_follow := Passenger.new()
+	in_follow.id = sim._next_id
+	sim._next_id += 1
+	in_follow.direction = Passenger.Direction.DEPARTING
+	in_follow.flight_id = PassengerTestWorld.FLIGHT
+	in_follow.stage = Passenger.Stage.SPAWNED
+	in_follow.at = ent_cell
+	in_follow.apron = walk_in.duplicate()
+	in_follow.apron_mm = 0
+	in_follow.late = true
+	sim._passengers.append(in_follow)
+	sim._by_id[in_follow.id] = in_follow
+
+	sim.tick += 1
+	sim.mark_changed()
+	assert_int(OutsideWalks.follow_step(sim, in_follow, PassengerSim.RUN_MM)).is_equal(0)
+	in_lead.apron_mm = 1500
+	assert_int(OutsideWalks.follow_step(sim, in_follow, PassengerSim.RUN_MM)).is_equal(100)
+
+	# 3. Mid-tick TO_CURB_PICKUP -> WAIT_CURB_PICKUP transition (apron replaced with [pos],
+	#    apron_mm = 0) must not freeze a trailing outdoor walker on the same tick.
+	var curb_walk: Array[Vector3] = [
+		_world.grid.cell_to_world(ent_cell),
+		Vector3(0.5, 0.0, PassengerArrivals.SIDEWALK_Z),
+		Vector3(2.5, 0.0, PassengerArrivals.SIDEWALK_Z),
+	]
+	var curb_lead := _make_road_walker(sim, [ent_cell] as Array[Vector2i])
+	curb_lead.stage = Passenger.Stage.TO_CURB_PICKUP
+	curb_lead.pickup_berth = 0
+	curb_lead.apron = curb_walk.duplicate()
+	curb_lead.apron_mm = 700
+
+	var curb_follow := _make_road_walker(sim, [ent_cell] as Array[Vector2i])
+	curb_follow.stage = Passenger.Stage.TO_CURB_PICKUP
+	curb_follow.pickup_berth = 0
+	curb_follow.apron = curb_walk.duplicate()
+	curb_follow.apron_mm = 0
+	curb_follow.late = true
+
+	sim.tick += 1
+	sim.mark_changed()
+	assert_int(OutsideWalks.follow_step(sim, curb_follow, PassengerSim.RUN_MM)).is_equal(0)
+
+	curb_lead.apron = [curb_lead.apron_position()] as Array[Vector3]
+	curb_lead.apron_mm = 0
+	curb_lead.stage = Passenger.Stage.WAIT_CURB_PICKUP
+	assert_int(OutsideWalks.follow_step(sim, curb_follow, PassengerSim.RUN_MM)).is_equal(
+		PassengerSim.RUN_MM
+	)
+
+
 func test_mid_tick_replan_invalidates_arrival_cache_without_mark_changed() -> void:
 	var grid := PassengerTestWorld.floored(Vector2i(14, 7))
 	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(13, 3), 1)
@@ -473,6 +875,21 @@ func _make_airside_walker(sim: PassengerSim, path: Array[Vector2i]) -> Passenger
 	p.flight_id = PassengerTestWorld.FLIGHT
 	p.cleared = true
 	p.stage = Passenger.Stage.TO_AIRSIDE_EXIT
+	p.at = path[0]
+	p.set_path(path.duplicate())
+	sim._passengers.append(p)
+	sim._by_id[p.id] = p
+	return p
+
+
+func _make_road_walker(sim: PassengerSim, path: Array[Vector2i]) -> Passenger:
+	var p := Passenger.new()
+	p.id = sim._next_id
+	sim._next_id += 1
+	p.direction = Passenger.Direction.ARRIVING
+	p.flight_id = PassengerTestWorld.FLIGHT
+	p.cleared = false
+	p.stage = Passenger.Stage.TO_ROAD_EXIT
 	p.at = path[0]
 	p.set_path(path.duplicate())
 	sim._passengers.append(p)

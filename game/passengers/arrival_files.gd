@@ -2,7 +2,9 @@ class_name ArrivalFiles
 extends RefCounted
 ## Pure derived-only 1D ordered follower-gap metering for arriving passengers
 ## (DEPLANING on jet bridges/aprons with door-handoff continuity into
-## TO_AIRSIDE_EXIT, plus indoor TO_AIRSIDE_EXIT streams keyed by exit target).
+## TO_AIRSIDE_EXIT, indoor TO_AIRSIDE_EXIT streams keyed by exit target with
+## door-handoff continuity into landside, and indoor TO_ROAD_EXIT streams keyed
+## by entrance target with door-handoff continuity into outdoor walks).
 ## Rebuilt from Passenger's saved fields whenever sim.tick or sim.revision
 ## changes; adds zero save state (SAVE_VERSION stays 45) and zero timers.
 
@@ -14,6 +16,7 @@ var _cache_tick := -1
 var _cache_rev := -1
 var _deplane_files: Dictionary = {}
 var _airside_files: Dictionary = {}
+var _road_files: Dictionary = {}
 
 
 static func indoor_walked_mm(p: Passenger) -> int:
@@ -26,9 +29,23 @@ static func indoor_walked_mm(p: Passenger) -> int:
 
 
 static func deplane_left(p: Passenger) -> int:
-	if p.stage == Passenger.Stage.TO_AIRSIDE_EXIT:
-		return -indoor_walked_mm(p)
+	if p.stage != Passenger.Stage.DEPLANING:
+		return -p.apron_mm if p.walking_outside() else -indoor_walked_mm(p)
 	return maxi(0, p.apron_total_mm() - p.apron_mm)
+
+
+static func airside_left(p: Passenger) -> int:
+	if p.stage == Passenger.Stage.TO_AIRSIDE_EXIT:
+		return p.remaining_mm()
+	if p.walking_outside():
+		return -p.apron_mm
+	return -indoor_walked_mm(p)
+
+
+static func road_left(p: Passenger) -> int:
+	if p.walking_outside():
+		return -p.apron_mm
+	return p.remaining_mm()
 
 
 func clear_derived() -> void:
@@ -37,22 +54,31 @@ func clear_derived() -> void:
 	_cache_rev = -1
 	_deplane_files.clear()
 	_airside_files.clear()
+	_road_files.clear()
 
 
 func step_of(sim: PassengerSim, p: Passenger, speed: int) -> int:
 	if speed <= 0 or sim == null or p == null or p.is_done() or p.stuck == Passenger.Stuck.NO_ROUTE:
 		return speed
-	if p.stage == Passenger.Stage.DEPLANING:
-		if p.exit_object == 0 or p.apron.size() < 2 or _is_remote_deplane(sim, p):
-			return speed
-		_ensure(sim)
-		return _room_in_deplane(p, _deplane_files.get(p.exit_object, []), speed)
-	if p.stage == Passenger.Stage.TO_AIRSIDE_EXIT:
-		if p.path.size() < 2 or not p.is_moving():
-			return speed
-		_ensure(sim)
-		return _room_in_airside(p, _airside_files.get(p.path.back(), []), speed)
-	return speed
+	var allowed := speed
+	match p.stage:
+		Passenger.Stage.DEPLANING:
+			if p.exit_object != 0 and p.apron.size() >= 2 and not _is_remote_deplane(sim, p):
+				_ensure(sim)
+				allowed = _room_in_deplane(p, _deplane_files.get(p.exit_object, []), speed)
+		Passenger.Stage.TO_AIRSIDE_EXIT:
+			if p.path.size() >= 2 and p.is_moving():
+				_ensure(sim)
+				allowed = _room_in_path_file(
+					sim, p, _airside_files.get(p.path.back(), []), speed, true
+				)
+		Passenger.Stage.TO_ROAD_EXIT:
+			if not p.walking_outside() and p.path.size() >= 2 and p.is_moving():
+				_ensure(sim)
+				allowed = _room_in_path_file(
+					sim, p, _road_files.get(p.path.back(), []), speed, false
+				)
+	return allowed
 
 
 func _room_in_deplane(p: Passenger, ids: Array, speed: int) -> int:
@@ -65,7 +91,9 @@ func _room_in_deplane(p: Passenger, ids: Array, speed: int) -> int:
 	return mini(speed, maxi(0, deplane_left(p) - deplane_left(ahead) - GAP_MM))
 
 
-func _room_in_airside(p: Passenger, ids: Array, speed: int) -> int:
+func _room_in_path_file(
+	sim: PassengerSim, p: Passenger, ids: Array, speed: int, is_airside: bool
+) -> int:
 	var k := ids.find(p)
 	if k <= 0:
 		return speed
@@ -75,19 +103,52 @@ func _room_in_airside(p: Passenger, ids: Array, speed: int) -> int:
 	var step := speed
 	for i in range(k - 1, -1, -1):
 		var q: Passenger = ids[i]
-		if q == null or q.is_done() or q.stuck == Passenger.Stuck.NO_ROUTE:
+		if not _valid_path_member(q, is_airside):
 			continue
-		if q.stage != Passenger.Stage.TO_AIRSIDE_EXIT or q.path.size() < 2 or not q.is_moving():
-			continue
-		var q_rem := q.remaining_mm()
-		if p_rem - q_rem - GAP_MM >= step:
+		var q_rem := airside_left(q) if is_airside else road_left(q)
+		if p_rem - q_rem - GAP_MM >= step + PassengerSim.RUN_MM:
 			break
-		if p_pos.distance_squared_to(q.grid_position()) > near_sq:
+		if p_pos.distance_squared_to(_grid_pos(sim, q)) > near_sq:
 			continue
 		if not _shares_upcoming_corridor(p, q):
 			continue
 		step = mini(step, maxi(0, p_rem - q_rem - GAP_MM))
 	return step
+
+
+static func _valid_path_member(q: Passenger, is_airside: bool) -> bool:
+	if q == null or q.is_done() or q.stuck == Passenger.Stuck.NO_ROUTE:
+		return false
+	if is_airside and q.stage == Passenger.Stage.TO_AIRSIDE_EXIT:
+		return _at_or_moving(q)
+	if q.stage == Passenger.Stage.TO_ROAD_EXIT and not q.walking_outside():
+		return _at_or_moving(q) and (not is_airside or indoor_walked_mm(q) < GAP_MM)
+	if is_airside and q.stage == Passenger.Stage.TO_CLAIM and not q.walking_outside():
+		return _at_or_moving(q) and indoor_walked_mm(q) < GAP_MM
+	if (
+		(
+			q.stage
+			in [
+				Passenger.Stage.TO_ROAD_EXIT,
+				Passenger.Stage.TO_PARKED_CAR,
+				Passenger.Stage.TO_CURB_PICKUP,
+			]
+		)
+		and q.walking_outside()
+	):
+		return q.apron.size() >= 2 and q.apron_mm < GAP_MM
+	return false
+
+
+static func _at_or_moving(p: Passenger) -> bool:
+	return p.path.size() >= 2 and (p.is_moving() or p.at == p.path.back())
+
+
+static func _grid_pos(sim: PassengerSim, q: Passenger) -> Vector2:
+	if q.walking_outside() and sim.grid != null:
+		var wp := q.apron_position()
+		return Vector2(wp.x - sim.grid.origin.x, wp.z - sim.grid.origin.z)
+	return q.grid_position()
 
 
 static func _shares_upcoming_corridor(p: Passenger, q: Passenger) -> bool:
@@ -113,7 +174,14 @@ func _prev_valid_deplane(ids: Array, idx: int) -> Passenger:
 			continue
 		if q.stage == Passenger.Stage.DEPLANING and q.apron.size() >= 2:
 			return q
-		if q.stage == Passenger.Stage.TO_AIRSIDE_EXIT and q.path.size() >= 2 and q.is_moving():
+		if q.stage == Passenger.Stage.TO_AIRSIDE_EXIT and _at_or_moving(q):
+			return q
+		if (
+			(q.stage == Passenger.Stage.TO_ROAD_EXIT or q.stage == Passenger.Stage.TO_CLAIM)
+			and not q.walking_outside()
+			and _at_or_moving(q)
+			and indoor_walked_mm(q) < GAP_MM
+		):
 			return q
 	return null
 
@@ -127,6 +195,7 @@ func _ensure(sim: PassengerSim) -> void:
 	_cache_rev = sim.revision
 	_deplane_files.clear()
 	_airside_files.clear()
+	_road_files.clear()
 	for id in sim.passenger_ids():
 		var p := sim.get_passenger(id)
 		if p == null or p.is_done() or p.stuck == Passenger.Stuck.NO_ROUTE:
@@ -134,24 +203,65 @@ func _ensure(sim: PassengerSim) -> void:
 		if p.stage == Passenger.Stage.DEPLANING:
 			if p.exit_object == 0 or p.apron.size() < 2 or _is_remote_deplane(sim, p):
 				continue
-			var d_list: Array = _deplane_files.get(p.exit_object, [])
-			d_list.append(p)
-			_deplane_files[p.exit_object] = d_list
+			_append_file(_deplane_files, p.exit_object, p)
 		elif p.stage == Passenger.Stage.TO_AIRSIDE_EXIT:
-			if p.path.size() < 2 or not p.is_moving():
+			if not _at_or_moving(p):
 				continue
-			var target: Vector2i = p.path.back()
-			var a_list: Array = _airside_files.get(target, [])
-			a_list.append(p)
-			_airside_files[target] = a_list
+			_append_file(_airside_files, p.path.back(), p)
 			if p.exit_object != 0 and indoor_walked_mm(p) < GAP_MM:
-				var handoff: Array = _deplane_files.get(p.exit_object, [])
-				handoff.append(p)
-				_deplane_files[p.exit_object] = handoff
+				_append_file(_deplane_files, p.exit_object, p)
+		elif p.stage == Passenger.Stage.TO_ROAD_EXIT and not p.walking_outside():
+			if not _at_or_moving(p):
+				continue
+			_append_file(_road_files, p.path.back(), p)
+			if indoor_walked_mm(p) < GAP_MM:
+				_append_file(_airside_files, p.path[0], p)
+				_maybe_append_deplane_handoff(sim, p)
+		elif p.stage == Passenger.Stage.TO_CLAIM and not p.walking_outside():
+			if _at_or_moving(p) and indoor_walked_mm(p) < GAP_MM:
+				_append_file(_airside_files, p.path[0], p)
+				_maybe_append_deplane_handoff(sim, p)
+		elif (
+			(
+				p.stage
+				in [
+					Passenger.Stage.TO_ROAD_EXIT,
+					Passenger.Stage.TO_PARKED_CAR,
+					Passenger.Stage.TO_CURB_PICKUP,
+				]
+			)
+			and p.walking_outside()
+		):
+			if (
+				p.apron.size() >= 2
+				and p.apron_mm < GAP_MM
+				and sim.grid != null
+				and p.at != Passenger.NO_CELL
+				and sim.grid.world_to_cell(p.apron[0]) == p.at
+			):
+				_append_file(_road_files, p.at, p)
+				_append_file(_airside_files, p.at, p)
 	for door: int in _deplane_files:
 		(_deplane_files[door] as Array).sort_custom(_sort_deplane)
 	for target: Vector2i in _airside_files:
 		(_airside_files[target] as Array).sort_custom(_sort_airside)
+	for target: Vector2i in _road_files:
+		(_road_files[target] as Array).sort_custom(_sort_road)
+
+
+func _maybe_append_deplane_handoff(sim: PassengerSim, p: Passenger) -> void:
+	if (
+		p.exit_object != 0
+		and sim.grid != null
+		and p.path[0] == sim.layout.door_cell(sim.grid, p.exit_object)
+	):
+		_append_file(_deplane_files, p.exit_object, p)
+
+
+static func _append_file(files: Dictionary, key: Variant, p: Passenger) -> void:
+	var list: Array = files.get(key, [])
+	list.append(p)
+	files[key] = list
 
 
 static func _sort_deplane(a: Passenger, b: Passenger) -> bool:
@@ -163,8 +273,16 @@ static func _sort_deplane(a: Passenger, b: Passenger) -> bool:
 
 
 static func _sort_airside(a: Passenger, b: Passenger) -> bool:
-	var ra := a.remaining_mm()
-	var rb := b.remaining_mm()
+	var ra := airside_left(a)
+	var rb := airside_left(b)
+	if ra != rb:
+		return ra < rb
+	return a.id < b.id
+
+
+static func _sort_road(a: Passenger, b: Passenger) -> bool:
+	var ra := road_left(a)
+	var rb := road_left(b)
 	if ra != rb:
 		return ra < rb
 	return a.id < b.id
