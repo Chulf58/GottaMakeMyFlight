@@ -587,6 +587,16 @@ func find_staff_path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
 	return _staff_pathing.find_path(self, from, to)
 
 
+## find_staff_path() that never steps onto a cell of `shut`, though `from` and
+## `to` may be among them (GridPathing.find_path_around()); empty when there is
+## none.
+func find_staff_path_around(from: Vector2i, to: Vector2i, shut: Array) -> Array[Vector2i]:
+	if _staff_pathing == null:
+		_staff_pathing = GridPathing.new(true)
+		_staff_pathing.rebuild(self)
+	return _staff_pathing.find_path_around(self, from, to, shut)
+
+
 ## The cells a passenger walks to pass through a walk-through object: its
 ## interaction cell, the footprint along the object's axis and the cell beyond.
 ## Empty when the object is unknown or not walk-through, or a step is closed.

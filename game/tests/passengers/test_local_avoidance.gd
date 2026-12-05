@@ -668,3 +668,40 @@ func test_120_mixed_walkers_performance_under_5ms_per_tick() -> void:
 	var elapsed_ms := (Time.get_ticks_usec() - t0) / 1000.0
 	print("120 mixed walkers LocalAvoidance tick: %.2f ms" % [elapsed_ms])
 	assert_float(elapsed_ms).is_less(5.0)
+
+
+func test_post_queue_stationary_stages_ignore_stale_halt_tick_and_fade_from_stage_tick() -> void:
+	var east_path: Array[Vector2i] = []
+	for x in range(2, 14):
+		east_path.append(Vector2i(x, 7))
+	var walker := _make_walker(_world.sim, Passenger.Stage.TO_GATE, east_path, 4)
+	var base_only := CorridorLane.LANE_OFFSET_M
+
+	for stage in [
+		Passenger.Stage.STANDING,
+		Passenger.Stage.CAFE_QUEUE,
+		Passenger.Stage.SHOP_BROWSE,
+	]:
+		var obs := _world.passenger(_world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+		obs.stage = stage
+		obs.at = Vector2i(7, 7)
+		obs.clear_path()
+		# Stale halt_tick from an earlier queue before transitioning into this stage.
+		obs.halt_tick = _world.sim.tick - 20
+		obs.stage_tick = _world.sim.tick
+		_world.sim.mark_changed()
+
+		# Tick 0 of the new stage must start at fade 0.0 (no 1-tick snap from stale halt_tick).
+		var off0 := CorridorLane.target_offset(_world.sim, walker)
+		assert_float(off0.z).is_equal_approx(base_only, 0.005)
+
+		var prev_dodge := 0.0
+		for _age in range(1, 6):
+			_world.sim.tick += 1
+			_world.sim.mark_changed()
+			var dodge := absf(CorridorLane.target_offset(_world.sim, walker).z - base_only)
+			assert_float(dodge).is_greater_equal(prev_dodge - 1e-4)
+			prev_dodge = dodge
+		assert_float(prev_dodge).is_greater(0.10)
+		obs.stage = Passenger.Stage.MADE
+		_world.sim.mark_changed()

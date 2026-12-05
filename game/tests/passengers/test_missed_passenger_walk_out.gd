@@ -399,3 +399,99 @@ func test_missed_max_walk_out_ticks_forces_retirement() -> void:
 	_world.step()
 	assert_object(_world.passenger(id)).is_null()
 	assert_int(_world.sim.retire_refused).is_equal(0)
+
+
+func test_missed_walk_out_detours_around_active_queues_and_falls_back_in_choke() -> void:
+	# 1. Wide terminal with airside + landside, two security scanners (one queued, one clear)
+	#    and an active check-in queue along the direct line to the entrance.
+	var grid := PassengerTestWorld.floored(Vector2i(15, 13))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(0, 10), 3)
+	for x in range(0, 15):
+		if x != 4 and x != 11:
+			grid.apply(BuildEdit.place_wall(Vector2i(x, 5), BuildGrid.Side.NORTH))
+	PassengerTestWorld.place(grid, &"security_scanner", Vector2i(4, 4), 0)
+	PassengerTestWorld.place(grid, &"security_scanner", Vector2i(11, 4), 0)
+	PassengerTestWorld.place(grid, &"checkin_desk", Vector2i(5, 8), 0)
+	PassengerTestWorld.place(grid, &"seat_row", Vector2i(4, 1), 0)
+	PassengerTestWorld.place(grid, &"exit_door", Vector2i(7, 0), 0)
+	var w := PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(60000, 80000))
+	_world = w
+
+	var sec_queued := w.sim.layout.scanners[0]
+	var sec_line := w.sim.layout.line_of(sec_queued)
+	assert_int(sec_line.size()).is_greater_equal(2)
+	var sec_q := w.sim._queue(sec_queued)
+	for i in 2:
+		var sp := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+		sp.stage = Passenger.Stage.SECURITY_QUEUE
+		sp.station = sec_queued
+		sp.at = sec_line[i]
+		sp.clear_path()
+		(sec_q["lane"] as Array).append(sp.id)
+
+	var desk := w.sim.layout.desks[0]
+	var desk_line := w.sim.layout.line_of(desk)
+	assert_int(desk_line.size()).is_greater_equal(3)
+	var desk_q := w.sim._queue(desk)
+	for i in 3:
+		var dp := w.passenger(w.sim.spawn_now(PassengerTestWorld.FLIGHT))
+		dp.stage = Passenger.Stage.CHECKIN_QUEUE
+		dp.station = desk
+		dp.at = desk_line[i]
+		dp.clear_path()
+		(desk_q["lane"] as Array).append(dp.id)
+	w.sim.mark_changed()
+
+	var avoid := PassengerArrivals.queue_avoid_cells(w.sim)
+	var active_set := {}
+	for cell: Vector2i in avoid[0]:
+		active_set[cell] = true
+
+	# Airside MISSED start near the queued scanner detours via the clear scanner and around queues.
+	var air_detour := PassengerLifecycle._find_entrance_path(w.sim, Vector2i(4, 2))
+	assert_int(air_detour.size()).is_greater_equal(2)
+	assert_that(air_detour[air_detour.size() - 1]).is_equal(Vector2i(0, 10))
+	for cell in air_detour:
+		assert_bool(active_set.has(cell)).is_false()
+
+	# Landside MISSED start east of the check-in queue must also detour around active queue cells.
+	var land_detour := PassengerLifecycle._find_entrance_path(w.sim, Vector2i(9, desk_line[1].y))
+	assert_int(land_detour.size()).is_greater_equal(2)
+	assert_that(land_detour[land_detour.size() - 1]).is_equal(Vector2i(0, 10))
+	for cell in land_detour:
+		assert_bool(active_set.has(cell)).is_false()
+
+	# 2. Choke fallbacks: sole airside-to-landside security scanner queued on line[0],
+	#    plus a 1-cell walled landside corridor occupied by the security queue.
+	var choke := PassengerTestWorld.floored(Vector2i(5, 13))
+	PassengerTestWorld.place(choke, &"entrance_door", Vector2i(2, 12), 2)
+	for x in [0, 1, 3, 4]:
+		choke.apply(BuildEdit.place_wall(Vector2i(x, 5), BuildGrid.Side.NORTH))
+	PassengerTestWorld.place(choke, &"security_scanner", Vector2i(2, 4), 0)
+	PassengerTestWorld.place(choke, &"seat_row", Vector2i(0, 2), 0)
+	PassengerTestWorld.place(choke, &"exit_door", Vector2i(4, 0), 0)
+	for y in range(5, 13):
+		choke.apply(BuildEdit.place_wall(Vector2i(2, y), BuildGrid.Side.WEST))
+		choke.apply(BuildEdit.place_wall(Vector2i(2, y), BuildGrid.Side.EAST))
+	var cw := PassengerTestWorld.make(choke, PassengerTestWorld.starts_with(60000, 80000))
+	_twin = cw
+	var c_scan := cw.sim.layout.scanners[0]
+	var c_line := cw.sim.layout.line_of(c_scan)
+	assert_int(c_line.size()).is_greater_equal(2)
+	for i in 2:
+		var cp := cw.passenger(cw.sim.spawn_now(PassengerTestWorld.FLIGHT))
+		cp.stage = Passenger.Stage.SECURITY_QUEUE
+		cp.station = c_scan
+		cp.at = c_line[i]
+		cp.clear_path()
+		(cw.sim._queue(c_scan)["lane"] as Array).append(cp.id)
+
+	var air_fallback := PassengerLifecycle._find_entrance_path(cw.sim, Vector2i(2, 3))
+	assert_int(air_fallback.size()).is_greater_equal(2)
+	assert_that(air_fallback[air_fallback.size() - 1]).is_equal(Vector2i(2, 12))
+	assert_bool(air_fallback.has(c_line[0])).is_true()
+
+	var land_fallback := PassengerLifecycle._find_entrance_path(cw.sim, c_line[0])
+	assert_int(land_fallback.size()).is_greater_equal(2)
+	assert_that(land_fallback[land_fallback.size() - 1]).is_equal(Vector2i(2, 12))
+	assert_bool(land_fallback.has(c_line[1])).is_true()
