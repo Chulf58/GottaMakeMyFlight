@@ -38,10 +38,16 @@ const MODELS := {
 		preload("res://assets/vehicles/tp_suv_01a.glb"),
 		preload("res://assets/vehicles/tp_suv_01b.glb"),
 		preload("res://assets/vehicles/tp_suv_01c.glb"),
+		preload("res://assets/vehicles/tc_car_3b.glb"),
+		preload("res://assets/vehicles/tc_car_6e.glb"),
+		preload("res://assets/vehicles/tc_car_7d.glb"),
+		preload("res://assets/vehicles/tc_car_14d.glb"),
 	],
 	LandsideVehicle.Kind.BUS:
 	[
 		preload("res://assets/airside/landmarks/tp_bus_01a.glb"),
+		preload("res://assets/airside/landmarks/tp_bus_01b.glb"),
+		preload("res://assets/airside/landmarks/tp_bus_01c.glb"),
 	],
 }
 const BUS_MID_Z := 0.67
@@ -360,9 +366,9 @@ static func axles_of(model: Node3D) -> Vector2:
 	var rear := INF
 	for mi: MeshInstance3D in model.find_children("*Wheel_*", "MeshInstance3D", true, false):
 		var z := (_to_model(model, mi) * mi.get_aabb()).get_center().z
-		if mi.name.contains("Wheel_F"):
+		if mi.name.contains("Wheel_F") or mi.name.contains("_F_"):
 			front = maxf(front, z)
-		elif mi.name.contains("Wheel_R"):
+		elif mi.name.contains("Wheel_R") or mi.name.contains("_R_"):
 			rear = minf(rear, z)
 	if is_inf(front) or is_inf(rear) or front <= rear:
 		push_error("LandsideViews: %s has no front and rear wheels" % model.name)

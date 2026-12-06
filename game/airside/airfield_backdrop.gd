@@ -9,11 +9,20 @@ extends Node3D
 
 const PROPS_DIR := "res://assets/airside/props/"
 const LANDMARKS_DIR := "res://assets/airside/landmarks/"
+const VEHICLES_DIR := "res://assets/vehicles/"
 const VEHICLE_STEMS := [
 	"tp_cistern_01a",
+	"tp_cistern_01b",
+	"tp_cistern_01c",
 	"tp_pick_up_01a",
+	"tp_pick_up_01b",
 	"tp_bus_01a",
+	"tp_bus_01b",
+	"tp_loading_truck_01b",
 	"tp_loading_truck_02a",
+	"tp_loading_truck_02b",
+	"tp_van_01b",
+	"tp_van_01c",
 ]
 const WEAR_MATERIAL := preload("res://assets/airside/materials/runway_wear.tres")
 const GROUND_MATERIAL := preload("res://assets/airside/materials/airfield_ground_toon.tres")
@@ -129,10 +138,16 @@ static func landmark_specs() -> Array[Dictionary]:
 			"yaw_deg": 15.0,
 		},
 		{
-			"stem": "tp_cistern_01a",
+			"stem": "tp_cistern_01b",
 			"dir": LANDMARKS_DIR,
 			"pos": Vector3(-44.0, 0.0, -412.0),
 			"yaw_deg": 15.0,
+		},
+		{
+			"stem": "tp_cistern_01c",
+			"dir": LANDMARKS_DIR,
+			"pos": Vector3(-110.0, 0.0, -430.0),
+			"yaw_deg": -15.0,
 		},
 		{
 			"stem": "tp_pick_up_01a",
@@ -141,7 +156,13 @@ static func landmark_specs() -> Array[Dictionary]:
 			"yaw_deg": -25.0,
 		},
 		{
-			"stem": "tp_bus_01a",
+			"stem": "tp_pick_up_01b",
+			"dir": LANDMARKS_DIR,
+			"pos": Vector3(-74.0, 0.0, -396.5),
+			"yaw_deg": 25.0,
+		},
+		{
+			"stem": "tp_bus_01b",
 			"dir": LANDMARKS_DIR,
 			"pos": Vector3(-30.0, 0.0, -398.0),
 			"yaw_deg": 90.0,
@@ -153,9 +174,135 @@ static func landmark_specs() -> Array[Dictionary]:
 			"yaw_deg": -75.0,
 		},
 		{
-			"stem": "tp_loading_truck_02a",
+			"stem": "tp_loading_truck_02b",
 			"dir": LANDMARKS_DIR,
 			"pos": Vector3(82.0, 0.0, -396.0),
+			"yaw_deg": 0.0,
+		},
+		{
+			"stem": "tp_loading_truck_01b",
+			"dir": VEHICLES_DIR,
+			"pos": Vector3(74.0, 0.0, -397.0),
+			"yaw_deg": 0.0,
+		},
+		{
+			"stem": "tp_van_01b",
+			"dir": VEHICLES_DIR,
+			"pos": Vector3(-114.0, 0.0, -396.5),
+			"yaw_deg": 15.0,
+		},
+		{
+			"stem": "tp_van_01c",
+			"dir": VEHICLES_DIR,
+			"pos": Vector3(49.5, 0.0, -394.5),
+			"yaw_deg": -15.0,
+		},
+		{
+			"stem": "ti_container_1a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-64.0, 0.0, -435.5),
+			"yaw_deg": 90.0,
+		},
+		{
+			"stem": "ti_container_1b",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-57.0, 0.0, -435.5),
+			"yaw_deg": 90.0,
+		},
+		{
+			"stem": "ti_container_1c",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-50.0, 0.0, -435.5),
+			"yaw_deg": 90.0,
+		},
+		{
+			"stem": "ti_power_box_1a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-43.0, 0.0, -435.5),
+			"yaw_deg": 0.0,
+		},
+		{
+			"stem": "ti_wooden_pallet_1a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-64.5, 0.0, -429.5),
+			"yaw_deg": 0.0,
+		},
+		{
+			"stem": "ti_wooden_pallet_1a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-60.5, 0.0, -429.5),
+			"yaw_deg": 90.0,
+		},
+		{
+			"stem": "ti_pack_2a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-56.5, 0.0, -429.5),
+			"yaw_deg": 10.0,
+		},
+		{
+			"stem": "ti_pack_1a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-54.5, 0.0, -429.5),
+			"yaw_deg": -15.0,
+		},
+		{
+			"stem": "tp_box_01a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-52.5, 0.0, -429.5),
+			"yaw_deg": 5.0,
+		},
+		{
+			"stem": "tp_box_01b",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-51.2, 0.0, -429.5),
+			"yaw_deg": -10.0,
+		},
+		{
+			"stem": "ti_pack_2a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-48.5, 0.0, -429.5),
+			"yaw_deg": 90.0,
+		},
+		{
+			"stem": "ti_forklift_1a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-62.5, 0.0, -424.5),
+			"yaw_deg": 165.0,
+		},
+		{
+			"stem": "ti_forklift_1b",
+			"dir": PROPS_DIR,
+			"pos": Vector3(-45.5, 0.0, -425.0),
+			"yaw_deg": -135.0,
+		},
+		{
+			"stem": "ti_power_box_1a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(124.5, 0.0, -396.5),
+			"yaw_deg": -90.0,
+		},
+		{
+			"stem": "ti_wooden_pallet_1a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(120.5, 0.0, -395.5),
+			"yaw_deg": 0.0,
+		},
+		{
+			"stem": "tp_box_01a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(118.2, 0.0, -395.5),
+			"yaw_deg": 15.0,
+		},
+		{
+			"stem": "tp_box_01b",
+			"dir": PROPS_DIR,
+			"pos": Vector3(118.2, 0.0, -393.6),
+			"yaw_deg": -20.0,
+		},
+		{
+			"stem": "ti_pack_1a",
+			"dir": PROPS_DIR,
+			"pos": Vector3(120.5, 0.0, -393.2),
 			"yaw_deg": 0.0,
 		},
 	]

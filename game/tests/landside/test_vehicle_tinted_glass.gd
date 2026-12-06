@@ -14,8 +14,16 @@ const VEHICLE_GLBS := [
 	"res://assets/vehicles/tp_suv_01b.glb",
 	"res://assets/vehicles/tp_suv_01c.glb",
 	"res://assets/airside/landmarks/tp_bus_01a.glb",
+	"res://assets/airside/landmarks/tp_bus_01b.glb",
+	"res://assets/airside/landmarks/tp_bus_01c.glb",
 	"res://assets/airside/landmarks/tp_pick_up_01a.glb",
+	"res://assets/airside/landmarks/tp_pick_up_01b.glb",
+	"res://assets/airside/landmarks/tp_pick_up_01c.glb",
 	"res://assets/airside/landmarks/tp_loading_truck_02a.glb",
+	"res://assets/airside/landmarks/tp_loading_truck_02b.glb",
+	"res://assets/vehicles/tp_loading_truck_01b.glb",
+	"res://assets/vehicles/tp_van_01b.glb",
+	"res://assets/vehicles/tp_van_01c.glb",
 ]
 const BUILDING_GLBS := [
 	"res://assets/buildings/tp_airport_01a.glb",
@@ -146,20 +154,29 @@ func test_shared_tp_glass_material_remains_transparent() -> void:
 
 func test_landside_views_tints_all_taxi_suv_and_bus_models() -> void:
 	var specs := [
-		[LandsideVehicle.Kind.TAXI, 0],
-		[LandsideVehicle.Kind.TAXI, 1],
-		[LandsideVehicle.Kind.TAXI, 2],
-		[LandsideVehicle.Kind.CAR, 0],
-		[LandsideVehicle.Kind.CAR, 1],
-		[LandsideVehicle.Kind.CAR, 2],
-		[LandsideVehicle.Kind.BUS, 0],
+		[LandsideVehicle.Kind.TAXI, 0, true],
+		[LandsideVehicle.Kind.TAXI, 1, true],
+		[LandsideVehicle.Kind.TAXI, 2, true],
+		[LandsideVehicle.Kind.CAR, 0, true],
+		[LandsideVehicle.Kind.CAR, 1, true],
+		[LandsideVehicle.Kind.CAR, 2, true],
+		# TC_Car_* use opaque Toon City car atlases with no TP_Glass_1A_D surface.
+		[LandsideVehicle.Kind.CAR, 3, false],
+		[LandsideVehicle.Kind.CAR, 4, false],
+		[LandsideVehicle.Kind.CAR, 5, false],
+		[LandsideVehicle.Kind.CAR, 6, false],
+		[LandsideVehicle.Kind.BUS, 0, true],
+		[LandsideVehicle.Kind.BUS, 1, true],
+		[LandsideVehicle.Kind.BUS, 2, true],
 	]
 	for spec in specs:
 		var v := LandsideVehicle.new()
 		v.kind = spec[0]
 		v.id = spec[1]
 		var node := _landside_views._take(v)
-		_assert_all_glass_tinted(node, "LandsideViews(kind=%d,id=%d)" % [v.kind, v.id])
+		_assert_all_glass_tinted(
+			node, "LandsideViews(kind=%d,id=%d)" % [v.kind, v.id], bool(spec[2])
+		)
 
 
 func test_bus_view_tints_shuttle_bus_glass() -> void:
@@ -183,14 +200,14 @@ func test_airfield_backdrop_tints_vehicles_and_keeps_buildings_transparent() -> 
 		if VEHICLE_GLBS.has(path):
 			_assert_all_glass_tinted(child, "AirfieldBackdrop(%s)" % path)
 			tinted_vehicles += 1
-		elif path.ends_with("tp_cistern_01a.glb"):
+		elif path.contains("tp_cistern_01"):
 			_assert_all_glass_tinted(child, "AirfieldBackdrop(%s)" % path, false)
 		elif BUILDING_GLBS.has(path):
 			_assert_all_glass_transparent(
 				child, "AirfieldBackdrop(%s)" % path, path.ends_with("tp_control_tower_01a.glb")
 			)
 			transparent_buildings += 1
-	assert_int(tinted_vehicles).is_equal(4)
+	assert_int(tinted_vehicles).is_equal(8)
 	assert_int(transparent_buildings).is_equal(3)
 
 

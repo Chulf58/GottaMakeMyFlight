@@ -14,10 +14,33 @@ const STATIC_LANDMARKS := [
 	{"name": "windsock", "rect": Rect2(-56.55, -390.55, 4.37, 1.10)},
 	{"name": "cistern_1", "rect": Rect2(-54.85, -417.51, 4.33, 7.39)},
 	{"name": "cistern_2", "rect": Rect2(-46.85, -417.51, 4.33, 7.39)},
+	{"name": "cistern_3", "rect": Rect2(-113.00, -435.70, 6.00, 7.80)},
 	{"name": "pickup_parked", "rect": Rect2(-67.10, -402.89, 4.41, 5.75)},
+	{"name": "pickup_parked_2", "rect": Rect2(-76.50, -399.70, 5.00, 6.40)},
 	{"name": "bus_parked", "rect": Rect2(-35.98, -399.86, 13.31, 3.33)},
 	{"name": "truck_1", "rect": Rect2(55.61, -400.51, 11.36, 5.77)},
 	{"name": "truck_2", "rect": Rect2(80.53, -401.10, 3.06, 11.85)},
+	{"name": "truck_01b", "rect": Rect2(72.53, -403.48, 3.07, 14.04)},
+	{"name": "van_01b", "rect": Rect2(-115.90, -399.30, 3.80, 5.60)},
+	{"name": "van_01c", "rect": Rect2(47.60, -397.30, 3.80, 5.60)},
+	{"name": "container_1a", "rect": Rect2(-67.00, -436.70, 6.00, 2.40)},
+	{"name": "container_1b", "rect": Rect2(-60.00, -436.70, 6.00, 2.40)},
+	{"name": "container_1c", "rect": Rect2(-53.00, -436.70, 6.00, 2.40)},
+	{"name": "power_box_w", "rect": Rect2(-43.79, -435.78, 1.58, 0.56)},
+	{"name": "pallet_w1", "rect": Rect2(-65.50, -430.50, 2.00, 2.00)},
+	{"name": "pallet_w2", "rect": Rect2(-61.50, -430.50, 2.00, 2.00)},
+	{"name": "pack2_w1", "rect": Rect2(-57.15, -430.20, 1.30, 1.40)},
+	{"name": "pack1_w", "rect": Rect2(-55.02, -429.98, 1.04, 0.96)},
+	{"name": "box_w1", "rect": Rect2(-52.87, -430.05, 0.74, 1.10)},
+	{"name": "box_w2", "rect": Rect2(-51.62, -430.07, 0.84, 1.14)},
+	{"name": "pack2_w2", "rect": Rect2(-49.12, -430.04, 1.24, 1.08)},
+	{"name": "forklift_1a", "rect": Rect2(-64.20, -427.20, 3.40, 4.30)},
+	{"name": "forklift_1b", "rect": Rect2(-48.00, -427.60, 5.00, 5.20)},
+	{"name": "power_box_e", "rect": Rect2(124.20, -397.30, 0.60, 1.60)},
+	{"name": "pallet_e", "rect": Rect2(119.50, -396.50, 2.00, 2.00)},
+	{"name": "box_e1", "rect": Rect2(117.70, -396.10, 1.00, 1.20)},
+	{"name": "box_e2", "rect": Rect2(117.60, -394.20, 1.20, 1.20)},
+	{"name": "pack1_e", "rect": Rect2(120.05, -393.60, 0.90, 0.80)},
 ]
 
 var _clock: SimClock
@@ -172,7 +195,7 @@ func test_patrol_vehicles_sweep_full_loop_north_safe_with_stops_and_pause() -> v
 		var spec := routes[r_idx]
 		var track := AirfieldOperationsLife.build_patrol_track(spec)
 		var cycle_s: float = track["cycle_s"]
-		var is_truck := String(spec["stem"]) == "tp_loading_truck_02a"
+		var is_truck := String(spec["stem"]).begins_with("tp_loading_truck_02")
 		var hx := 1.59 if is_truck else 1.39
 		var hz := 5.93 if is_truck else 2.83
 		var saw_moving := false
