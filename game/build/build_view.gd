@@ -740,6 +740,7 @@ func _sync_objects(enc_dirty: bool) -> Array[bool]:
 			doors_changed = true
 		var def := BuildCatalog.get_def(def_id)
 		var created := make_object_node(def, null)
+		InteriorDressing.dress_object(created, def_id, object_id)
 		created.set_meta("record", record)
 		created.transform = object_transform(
 			_grid, def.footprint(record["anchor"], record["facing"]), record["facing"]
