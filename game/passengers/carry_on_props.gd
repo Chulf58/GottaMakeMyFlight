@@ -757,7 +757,7 @@ func _umbrella_pose_blocked(p: Passenger) -> bool:
 	if blocked_stage:
 		return true
 	if p.stage in [Passenger.Stage.APRON, Passenger.Stage.DEPLANING] and p.apron.size() >= 2:
-		var ground_y := float(sim.site.apron_height) if sim.site != null else 0.0
+		var ground_y := float(sim.site.ground_height) if sim.site != null else 0.0
 		return p.apron_position().y > ground_y + 0.35
 	return false
 

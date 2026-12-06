@@ -155,12 +155,10 @@ static func _specs_for(def_id: StringName, variant: int) -> Array:
 		&"info_desk":
 			return [
 				_prop(PATH_TV, Vector3(0.18, 1.00, -0.06), 0.0, 0.58),
-				_prop(PATH_EXTINGUISHER, Vector3(0.80, 0.0, 0.51), -15.0, 0.72),
 			]
 		&"checkin_desk":
 			return [
 				_prop(PATH_BOOKS, Vector3(-0.18, 1.08, 0.16), -8.0, 0.42),
-				_prop(PATH_EXTINGUISHER, Vector3(-0.80, 0.0, 0.51), 15.0, 0.72),
 			]
 		_:
 			return []

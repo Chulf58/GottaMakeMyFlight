@@ -303,3 +303,105 @@ func test_skeleton_umbrella_grip_is_vertical_and_canopy_clears_head_without_clip
 			var max_head_y := _max_world_y_of_character(body, skel)
 			var rim_y := umb.global_position.y + 0.45
 			assert_float(rim_y).is_greater(max_head_y + 0.03)
+
+
+func test_site_apron_ground_height_and_indoor_doorway_umbrella_exclusions() -> void:
+	var pair := _make_world_with_weather("umb_exclusions")
+	var world := pair[0] as PassengerTestWorld
+	var weather := pair[1] as WeatherCycle
+	world.sim.site = SITE
+	weather.set_override(WeatherCycle.State.RAIN, 0.9)
+	var views := _make_views(world, weather)
+	var props := views.carry_on_props()
+
+	# Bug 1: CarryOnProps._umbrella_pose_blocked() uses SiteDefinition.ground_height
+	# without hitting an Invalid access script error for apron_height.
+	var apron_pax := world.passenger(world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	world.sim.entrance.forget(apron_pax.id)
+	apron_pax.carry_on = 0
+	apron_pax.stage = Passenger.Stage.APRON
+	apron_pax.apron = [
+		Vector3(0.0, SITE.ground_height, -25.0),
+		Vector3(0.0, SITE.ground_height, -30.0),
+	]
+	apron_pax.apron_mm = 1000
+	assert_int(props.free_arm_for_umbrella(apron_pax.id, apron_pax, views)).is_equal(0)
+
+	# Elevated airstair still blocks umbrella.
+	apron_pax.apron = [
+		Vector3(0.0, SITE.ground_height + 0.8, -25.0),
+		Vector3(0.0, SITE.ground_height + 0.8, -30.0),
+	]
+	apron_pax.apron_mm = 1000
+	assert_int(props.free_arm_for_umbrella(apron_pax.id, apron_pax, views)).is_equal(-1)
+
+	# Bug 2a: Indoor TO_ROAD_EXIT passenger at an indoor non-door cell (security)
+	# with populated outdoor apron leg must NOT expose outdoors or open an umbrella.
+	var indoor_exit := world.passenger(world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	world.sim.entrance.forget(indoor_exit.id)
+	indoor_exit.carry_on = 0
+	indoor_exit.direction = Passenger.Direction.ARRIVING
+	indoor_exit.stage = Passenger.Stage.TO_ROAD_EXIT
+	indoor_exit.at = Vector2i(6, 5)
+	indoor_exit.apron = [
+		Vector3(-1.0, SITE.ground_height, -25.0),
+		Vector3(-1.0, SITE.ground_height, 5.0),
+	]
+	indoor_exit.apron_mm = 0
+	assert_bool(world.grid.is_indoor(indoor_exit.at)).is_true()
+	assert_bool(world.sim.is_exposed_outdoors(indoor_exit)).is_false()
+
+	# Also when actively walking an indoor path while apron is populated.
+	indoor_exit.at = Vector2i(6, 8)
+	indoor_exit.set_path([Vector2i(6, 8), Vector2i(6, 7), Vector2i(6, 6)])
+	assert_bool(world.sim.is_exposed_outdoors(indoor_exit)).is_false()
+
+	# Bug 2b: Indoor MISSED passenger with populated apron leg stays dry indoors.
+	var missed_in := world.passenger(world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	world.sim.entrance.forget(missed_in.id)
+	missed_in.carry_on = 0
+	missed_in.stage = Passenger.Stage.MISSED
+	missed_in.missed_phase = Passenger.MissedPhase.TO_ROAD
+	missed_in.at = Vector2i(6, 5)
+	missed_in.apron = [
+		Vector3(-1.0, SITE.ground_height, -25.0),
+		Vector3(-1.0, SITE.ground_height, 5.0),
+	]
+	missed_in.apron_mm = 0
+	assert_bool(world.sim.is_exposed_outdoors(missed_in)).is_false()
+
+	# Bug 2c: SPAWNED passenger entering through entrance_door folds umbrella at
+	# doorway threshold, while outdoor EntranceLine waiter keeps umbrella open.
+	var door_id: int = world.sim.layout.passenger_entrances[0]
+	var door_cell := world.sim.layout.door_cell(world.grid, door_id)
+	var out := world.sim.layout.door_outward(world.grid, door_id)
+	var door_center := world.grid.cell_to_world(door_cell)
+	var door_edge := door_center + Vector3(out.x, 0.0, out.y) * 0.5
+	var just_outside := door_edge + Vector3(out.x, 0.0, out.y) * 0.25
+
+	var threshold_pax := world.passenger(world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	world.sim.entrance.forget(threshold_pax.id)
+	threshold_pax.carry_on = 0
+	threshold_pax.stage = Passenger.Stage.SPAWNED
+	threshold_pax.apron = [just_outside, door_edge, door_center]
+	threshold_pax.apron_mm = 0
+	assert_bool(world.sim.is_exposed_outdoors(threshold_pax)).is_false()
+
+	var waiter_pt := door_center + Vector3(out.x, 0.0, out.y) * 2.0 + Vector3(-out.y, 0.0, out.x)
+	var waiter_pax := world.passenger(world.sim.spawn_now(PassengerTestWorld.FLIGHT))
+	waiter_pax.carry_on = 0
+	waiter_pax.stage = Passenger.Stage.SPAWNED
+	waiter_pax.apron = [waiter_pt] as Array[Vector3]
+	waiter_pax.apron_mm = 0
+	if not world.sim.entrance.waiting(waiter_pax.id):
+		world.sim.entrance.order.append(waiter_pax.id)
+	assert_bool(world.sim.is_exposed_outdoors(waiter_pax)).is_true()
+
+	apron_pax.stage = Passenger.Stage.TO_GATE
+	apron_pax.at = Vector2i(6, 5)
+	views.snap()
+	views.draw()
+	assert_int(views.umbrellas.arm_for(indoor_exit.id)).is_equal(-1)
+	assert_int(views.umbrellas.arm_for(missed_in.id)).is_equal(-1)
+	assert_int(views.umbrellas.arm_for(threshold_pax.id)).is_equal(-1)
+	assert_int(views.umbrellas.arm_for(waiter_pax.id)).is_greater_equal(0)

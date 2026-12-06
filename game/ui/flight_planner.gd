@@ -695,14 +695,19 @@ func _add_hub_tag(button: Button) -> void:
 	_place_hub_tag.call_deferred(button, tag)
 
 
+static func _hub_tag_fits(button: Button, tag: Control) -> bool:
+	var min_size := tag.get_combined_minimum_size()
+	var tick := button.find_child("DepartureTick", false, false) as Control
+	var left_bound := (button.size.x * tick.anchor_right) if tick != null else 0.0
+	return button.size.x - left_bound >= min_size.x + 8.0
+
+
 static func _place_hub_tag(button: Button, tag: PanelContainer) -> void:
 	if not is_instance_valid(button) or not is_instance_valid(tag):
 		return
 	var min_size := tag.get_combined_minimum_size()
 	tag.size = min_size
-	var tick := button.find_child("DepartureTick", false, false) as Control
-	var left_bound := (tick.position.x + 2.0) if tick != null else 0.0
-	var fits := button.size.x - left_bound >= min_size.x + 8.0
+	var fits := _hub_tag_fits(button, tag)
 	tag.visible = fits
 	if fits:
 		tag.position = Vector2(button.size.x - min_size.x - 4.0, (button.size.y - min_size.y) * 0.5)
@@ -787,6 +792,7 @@ func _add_departure_tick(button: Button, bar: Dictionary) -> void:
 	label.offset_right = -LABEL_GAP
 	button.add_child(label)
 	button.resized.connect(_keep_label_clear.bind(button, label))
+	_keep_label_clear.call_deferred(button, label)
 
 
 ## The label child of a bar that carries a departure tick, or null for a bar
@@ -803,30 +809,41 @@ static func bar_text(bar: Button) -> String:
 
 ## Ends the label's room a few pixels before the departure tick (the label's right
 ## anchor sits at the tick and LABEL_GAP stops it short), so the text never runs
-## through the tick. The label is a child of the bar, not the button's own text,
-## so no per-bar margin is written into the HudGate theme StyleBoxes that every
-## button of that gate colour shares. The label takes its look from the theme, with
-## no per-node override: the Label type resolves to the same font, size and navy as a
-## gate button, and on a disabled bar the DISABLED_LABEL variation gives it the gate
-## button's softer disabled text. The text is the full "HH:MM  Destination" while
-## that fits before the tick; when it does not, the time goes (the tick already shows
-## it) and the destination stays, trimmed with an ellipsis only if even that does
-## not fit.
+## through the tick. When pre-tick room cannot even fit the short destination
+## name, expands across the full bar width (staying clear of HubTag if shown) so
+## destination names do not collapse to a single letter. The label takes its look
+## from the theme, with no per-node override.
 static func _keep_label_clear(button: Button, label: Label) -> void:
-	var left := button.get_theme_stylebox("normal").get_content_margin(SIDE_LEFT)
+	if not is_instance_valid(button) or not is_instance_valid(label) or button.size.x <= 0.0:
+		return
+	var style := button.get_theme_stylebox("normal")
+	var left := style.get_content_margin(SIDE_LEFT) if style != null else 0.0
+	var right_margin := style.get_content_margin(SIDE_RIGHT) if style != null else 0.0
 	label.offset_left = left
+	var tick := button.find_child("DepartureTick", false, false) as Control
+	var tick_anchor := tick.anchor_right if tick != null else 1.0
 	var font := label.get_theme_font("font")
 	var font_size := label.get_theme_font_size("font_size")
-	var room := button.size.x * label.anchor_right - LABEL_GAP - left
+	var pre_tick_room := button.size.x * tick_anchor - LABEL_GAP - left
 	var full: String = button.get_meta(FULL_TEXT)
-	var text := (
-		(
-			full
-			if font.get_string_size(full, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= room
-			else button.get_meta(SHORT_TEXT)
-		)
-		as String
-	)
+	var short_text: String = button.get_meta(SHORT_TEXT)
+	var full_w := font.get_string_size(full, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var short_w := font.get_string_size(short_text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var text := short_text
+	if full_w <= pre_tick_room:
+		label.anchor_right = tick_anchor
+		label.offset_right = -LABEL_GAP
+		text = full
+	elif short_w <= pre_tick_room:
+		label.anchor_right = tick_anchor
+		label.offset_right = -LABEL_GAP
+	else:
+		var right_pad := maxf(right_margin, LABEL_GAP)
+		var tag := button.find_child("HubTag", false, false) as Control
+		if tag != null and _hub_tag_fits(button, tag):
+			right_pad = maxf(right_pad, tag.get_combined_minimum_size().x + 8.0)
+		label.anchor_right = 1.0
+		label.offset_right = -right_pad
 	if label.text != text:
 		label.text = text
 

@@ -1692,6 +1692,7 @@ func _hud_obstacles() -> Array[Rect2]:
 		"BuildModeSign",
 		"FlightPanel",
 		"MoodToggle",
+		"MoodLegendCard",
 		"DeparturesToggle",
 		"PlannerToggle",
 		"DebugToggle",
