@@ -74,7 +74,15 @@ func _desk_of(gate: String) -> int:
 
 func test_the_gates_and_their_stands_are_saved_and_a_lost_gate_loads_back() -> void:
 	assert_array(_flights.gate_ids()).is_equal(["A", "B"])
-	# The starter's days not yet issued move to gate B.
+	# Advance today's starter occurrence into APPROACH at A so future days move to gate B.
+	for i in 6000:
+		var live := _flights.flight_ids()
+		if not live.is_empty() and _flights.state_of(live[0]) >= FlightSim.State.APPROACH:
+			break
+		SaveTestKit.step(_main)
+	assert_int(_flights.state_of(_flights.flight_ids()[0])).is_greater_equal(
+		FlightSim.State.APPROACH
+	)
 	assert_str(_flights.contract_of(STARTER)["gate"]).is_equal("A")
 	assert_bool(_flights.reassign_gate(STARTER, "B")).is_true()
 	var data := _taken()

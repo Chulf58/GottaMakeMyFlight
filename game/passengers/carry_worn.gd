@@ -131,30 +131,30 @@ const ON_HIPS_M: Array[Vector4] = [
 ## upward m from Arm joint) so Strap_Pad rests directly on each character's
 ## shoulder surface with zero body-mesh hits across idle, walk, 1-bag and 2-bag.
 const SHOULDER_ON_JOINT_M: Array[Vector2] = [
-	Vector2(0.016, 0.020),
-	Vector2(0.022, 0.034),
-	Vector2(0.016, 0.020),
-	Vector2(0.016, 0.020),
-	Vector2(0.016, 0.020),
-	Vector2(0.016, 0.020),
-	Vector2(0.016, 0.020),
-	Vector2(0.016, 0.020),
-	Vector2(0.016, 0.020),
-	Vector2(0.014, 0.022),
-	Vector2(0.014, 0.022),
-	Vector2(0.014, 0.022),
-	Vector2(0.014, 0.022),
-	Vector2(0.018, 0.028),
-	Vector2(0.014, 0.022),
-	Vector2(0.014, 0.022),
-	Vector2(0.014, 0.022),
-	Vector2(0.014, 0.022),
-	Vector2(0.014, 0.022),
+	Vector2(0.016, 0.028),
+	Vector2(-0.008, 0.028),
+	Vector2(-0.008, 0.028),
+	Vector2(-0.016, 0.028),
+	Vector2(0.016, 0.032),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.008, 0.028),
+	Vector2(0.016, 0.032),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.016, 0.028),
+	Vector2(-0.016, 0.028),
 ]
 ## Extra bar lift/outward per unit (1.0 - scale_by) when a smaller two-bag strap
 ## scales Strap_Reach's arch down over a full-sized shoulder.
-const STRAP_TWO_BAG_OUT_M := 0.016
-const STRAP_TWO_BAG_OVER_M := 0.022
+const STRAP_TWO_BAG_OUT_M := 0.008
+const STRAP_TWO_BAG_OVER_M := 0.018
 
 
 ## A shoulder bag hung on the shoulder of `side` (0 right, 1 left) of a body
@@ -162,10 +162,11 @@ const STRAP_TWO_BAG_OVER_M := 0.022
 ## tracks `joint` directly (per-body SHOULDER_ON_JOINT_M or STRAP_SHOULDER_OUT_M
 ## out and STRAP_OVER_ARM_M up), while the bag's top rim hangs STRAP_M below
 ## outside the hip (using the upright shoulder's offset `joint - shift` plus
-## STRAP_HIP_CLEAR_M, at least STRAP_OUT_M), tilting the bottom slightly outward
+## STRAP_HIP_CLEAR_M, at least STRAP_OUT_M, tucking inward inside narrow passages
+## when `tuck` > 0), tilting the bottom slightly outward
 ## when the shoulder is narrower or stoops inward (`shift`, stoop_shift()).
 ## `strap_base` is Strap_Reach's position in the bag. Returns [transform, the
-## strap length in the bag's units].
+## strap length in the bag's units, hang_tilt_rad].
 static func shoulder(
 	joint: Vector3,
 	centre: Vector3,
@@ -175,7 +176,8 @@ static func shoulder(
 	strap_base: Vector3,
 	shift := Vector3.ZERO,
 	clear := 0.0,
-	body := -1
+	body := -1,
+	tuck := 0.0
 ) -> Array:
 	var turn := Basis(Vector3.UP, yaw)
 	var out := turn * (Vector3.LEFT if side == 0 else Vector3.RIGHT)
@@ -186,27 +188,36 @@ static func shoulder(
 		else Vector2(CarryOnProps.STRAP_SHOULDER_OUT_M, CarryOnProps.STRAP_OVER_ARM_M)
 	)
 	var shrink := maxf(1.0 - scale_by, 0.0)
+	var booth_tuck := tuck * smoothstep(SecurityLooks.TWO_BAG_SCALE, 1.0, scale_by)
 	var sh_out := lerpf(
 		base.x + shrink * STRAP_TWO_BAG_OUT_M, CarryOnProps.STRAP_PICKUP_OUT_M, clear
 	)
-	var over_arm := lerpf(
-		base.y + shrink * STRAP_TWO_BAG_OVER_M, CarryOnProps.STRAP_PICKUP_OVER_M, clear
+	var over_arm := (
+		lerpf(base.y + shrink * STRAP_TWO_BAG_OVER_M, CarryOnProps.STRAP_PICKUP_OVER_M, clear)
+		+ 0.004 * booth_tuck
 	)
-	var hip_clear := lerpf(CarryOnProps.STRAP_HIP_CLEAR_M, CarryOnProps.STRAP_PICKUP_HIP_M, clear)
+	var hip_clear := lerpf(
+		lerpf(CarryOnProps.STRAP_HIP_CLEAR_M, 0.072, booth_tuck),
+		CarryOnProps.STRAP_PICKUP_HIP_M,
+		clear
+	)
+	var min_out := lerpf(CarryOnProps.STRAP_OUT_M, 0.245, booth_tuck)
 	var bar := joint + out * sh_out + Vector3.UP * over_arm
 	var upright_rel := joint - shift - centre
 	var hip_out := (
-		maxf(upright_rel.dot(out) + hip_clear, CarryOnProps.STRAP_OUT_M) + maxf(shift.dot(out), 0.0)
+		maxf(upright_rel.dot(out) + hip_clear, min_out) * lerpf(0.84, 1.0, scale_by)
+		+ maxf(shift.dot(out), 0.0)
 	)
 	var hang := centre + out * hip_out + forward * (joint - centre).dot(forward)
 	hang.y = bar.y
 	var root := hang - Vector3.UP * CarryOnProps.STRAP_M
 	var upright := Basis(out.cross(Vector3.UP), out, Vector3.UP)
 	var along := (bar - root).normalized()
+	var tilt := along.signed_angle_to(Vector3.UP, out.cross(Vector3.UP))
 	var basis := (Basis(Quaternion(Vector3.UP, along)) * upright).scaled(Vector3.ONE * scale_by)
 	var length := root.distance_to(bar) / scale_by
 	var at := root - basis * strap_base
-	return [Transform3D(basis, at), length]
+	return [Transform3D(basis, at), length, tilt]
 
 
 ## How far (world) `stoop` (CarryStoop, as it last bent its skeleton) moved a

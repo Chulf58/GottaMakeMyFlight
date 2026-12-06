@@ -542,3 +542,47 @@ func test_carry_backpack_glb_has_straps_within_clearance_bounds() -> void:
 	assert_int(verts.size()).is_greater(500)
 	assert_int(flank_strap_verts).is_greater(40)
 	pack.free()
+
+
+## 9. CarryArmPose: Arm.PULL enables finger curl so roller-pulling hands close
+## cleanly around Pull_Top instead of trailing flat open fingers.
+func test_roller_pull_arm_enables_finger_curl_around_bar() -> void:
+	for body: Node3D in [_male, _female]:
+		var pair := _body_skeleton(body, "walk")
+		var skel := pair[0] as Skeleton3D
+		var arm_r := CarryArm.new()
+		var arm_l := CarryArm.new()
+		arm_r.side = 0
+		arm_l.side = 1
+		skel.add_child(arm_r)
+		skel.add_child(arm_l)
+		body.set_meta(&"carry_rig", {"arms": [arm_r, arm_l]})
+		var props := CarryOnProps.new()
+		var pull_held := {
+			"bags": [{"kind": SecurityLooks.Kind.ROLLER, "carry": SecurityLooks.Carry.PULL}],
+			"homes": [SecurityLooks.Home.HAND],
+			"hands": [0],
+			"weight": 0.0,
+			"tuck_weight": 0.0,
+			"tuck": false,
+			"reach_on": [false, false],
+			"outs": [12.0, 12.0],
+		}
+		CarryArmPose.pose_arms(props, pull_held, body, 100.0)
+		assert_bool(arm_r.holds).is_true()
+		assert_float(arm_r.grip_curl).is_equal(1.0)
+		var fingers := skel.find_bone("Fingers.R")
+		var rest_q := skel.get_bone_rest(fingers).basis.get_rotation_quaternion()
+		var got_q := [rest_q]
+		var cb := func() -> void: got_q[0] = skel.get_bone_pose_rotation(fingers)
+		skel.skeleton_updated.connect(cb)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		skel.skeleton_updated.disconnect(cb)
+		assert_float(got_q[0].angle_to(rest_q)).is_greater(0.4)
+		props.free()
+		body.remove_meta(&"carry_rig")
+		skel.remove_child(arm_r)
+		skel.remove_child(arm_l)
+		arm_r.free()
+		arm_l.free()

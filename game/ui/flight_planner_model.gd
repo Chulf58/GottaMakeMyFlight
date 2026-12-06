@@ -19,7 +19,8 @@ const DAY := GameCalendar.TICKS_PER_DAY
 ## ("" for a one-off), flight, gate, day (the departure day), start, end (the
 ## hold, in ticks), departure (the tick it leaves), label ("10:00  Oslo"),
 ## airline, active (a running contract, so it can be moved or ended), from, to
-## (the visible part of the day as a fraction 0 to 1), cut_start, cut_end}.
+## (the visible part of the day as a fraction 0 to 1), cut_start, cut_end,
+## next_gate ("" when today matches the contract's future stand), next_bus_gate}.
 static func rows_for_day(sim: FlightSim, day: int) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	var by_gate := {}
@@ -56,11 +57,22 @@ static func bars_for_day(sim: FlightSim, day: int) -> Array[Dictionary]:
 			var hold := _hold(sim, row, departure_day)
 			if hold.end <= day_start or hold.start >= day_start + DAY:
 				continue
-			var charter: bool = (
-				row["contract"] != ""
-				and FlightContract.is_charter(sim.contract_of(row["contract"]))
+			var contract := sim.contract_of(row["contract"]) if row["contract"] != "" else {}
+			var charter: bool = not contract.is_empty() and FlightContract.is_charter(contract)
+			var next_gate := ""
+			var next_bus_gate := ""
+			if row["contract"] != "" and active.has(row["contract"]) and not charter:
+				var future_stand := BusGatePairing.stand_id_of(contract)
+				var future_gate := String(contract["gate"])
+				var row_stand := String(row.get("stand", row["gate"]))
+				var row_gate := String(row["gate"])
+				if future_stand != row_stand or future_gate != row_gate:
+					next_gate = future_stand
+					if future_gate != future_stand:
+						next_bus_gate = future_gate
+			bars.append(
+				_bar(row, departure_day, hold, day_start, active, charter, next_gate, next_bus_gate)
 			)
-			bars.append(_bar(row, departure_day, hold, day_start, active, charter))
 	return bars
 
 
@@ -93,7 +105,9 @@ static func _bar(
 	hold: Hold,
 	day_start: int,
 	active: Array[String],
-	charter := false
+	charter := false,
+	next_gate := "",
+	next_bus_gate := ""
 ) -> Dictionary:
 	var shown_start := maxi(hold.start, day_start)
 	var shown_end := mini(hold.end, day_start + DAY)
@@ -105,6 +119,8 @@ static func _bar(
 		"flight": row["flight"],
 		"gate": stand_id,
 		"bus_gate": bus_gate,
+		"next_gate": next_gate,
+		"next_bus_gate": next_bus_gate,
 		"day": departure_day,
 		"start": hold.start,
 		"end": hold.end,

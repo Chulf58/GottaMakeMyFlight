@@ -149,6 +149,18 @@ func test_speed_buttons_set_the_clock() -> void:
 	assert_bool(_world.clock.paused).is_true()
 
 
+func test_speed_button_tooltips_show_speed_multipliers() -> void:
+	var expected := {
+		"Speed1": "Speed 1x (Shift+1)",
+		"Speed2": "Speed 2x (Shift+2)",
+		"Speed3": "Speed 4.5x (Shift+3)",
+	}
+	for name: String in expected:
+		var button := _hud.find_child(name, true, false) as Button
+		assert_object(button).is_not_null()
+		assert_str(button.tooltip_text).is_equal(expected[name])
+
+
 func _build_mode(size: Vector2i) -> BuildMode:
 	var mode := BuildMode.new()
 	mode.grid_size = size

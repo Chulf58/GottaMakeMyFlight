@@ -772,6 +772,20 @@ func load_world(data: Variant) -> bool:
 ## False (with the reason shown) when the save is refused or the file cannot
 ## be written; an old save at `path` is then left as it was.
 func save_to_file(path: String) -> bool:
+	var hitch_t0 := Time.get_ticks_usec()
+	HitchLog.mark_event(
+		(
+			HitchLog.Event.AUTOSAVE
+			if SaveSlots.AUTOSAVE_FILES.has(path.get_file())
+			else HitchLog.Event.MANUAL_SAVE
+		)
+	)
+	var ok := _save_to_file_impl(path)
+	HitchLog.add_span(HitchLog.Span.SAVE_GAME, Time.get_ticks_usec() - hitch_t0)
+	return ok
+
+
+func _save_to_file_impl(path: String) -> bool:
 	var data := snapshot()
 	if data.is_empty():
 		saved.emit(path, false)

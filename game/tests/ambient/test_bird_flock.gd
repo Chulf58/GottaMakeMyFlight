@@ -260,7 +260,7 @@ func test_missing_dependencies_are_named() -> void:
 
 
 ## Through the real _process: a paused SimClock holds a flight and sets every
-## player to 0; at 3x a flight runs three times as fast and players run at 3.
+## player to 0; at Speed 3 a flight runs 4.5x as fast and players run at 4.5.
 func test_real_clock_pause_and_three_times_speed() -> void:
 	var clock := _clock
 	var f := _flock
@@ -279,11 +279,11 @@ func test_real_clock_pause_and_three_times_speed() -> void:
 	clock.set_paused(false)
 	clock.set_speed(3)
 	f._process(0.1)
-	print("3x: t ", t, " -> ", b["t"])
-	assert_float(float(b["t"]) - t).is_equal_approx(0.3, 1e-4)
+	print("4.5x: t ", t, " -> ", b["t"])
+	assert_float(float(b["t"]) - t).is_equal_approx(0.45, 1e-4)
 	for og in f.groups:
 		for bird in og["birds"]:
-			assert_float((bird["player"] as AnimationPlayer).speed_scale).is_equal(3.0)
+			assert_float((bird["player"] as AnimationPlayer).speed_scale).is_equal(4.5)
 
 
 ## Through the real _process, SimClock ticks and LandsideViews: building the

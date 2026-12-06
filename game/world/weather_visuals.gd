@@ -88,8 +88,10 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	_refresh_exterior_materials()
 	_apply_weather_now(delta)
+	HitchLog.add_span(HitchLog.Span.WEATHER_VIS, Time.get_ticks_usec() - hitch_t0)
 
 
 func ground_material() -> ShaderMaterial:
@@ -458,7 +460,7 @@ func _clamped_visual_delta(real_delta: float) -> float:
 			return 0.0
 		if clock.is_fast_forwarding() or clock.speed >= FAST_FORWARD_THRESHOLD:
 			return raw * MAX_VISUAL_SPEED_SCALE
-		return raw * minf(float(clock.speed), MAX_VISUAL_SPEED_SCALE)
+		return raw * minf(clock.speed_multiplier(), MAX_VISUAL_SPEED_SCALE)
 	return raw
 
 

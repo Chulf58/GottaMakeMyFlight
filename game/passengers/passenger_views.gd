@@ -273,9 +273,11 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	_in_process = true
 	draw()
 	_in_process = false
+	HitchLog.add_span(HitchLog.Span.PAX_VIEWS, Time.get_ticks_usec() - hitch_t0)
 
 
 func node_for(id: int) -> Node3D:
@@ -593,7 +595,7 @@ func draw() -> void:
 			node.rotation.y = _turns.drawn(id, alpha)
 		var player := node.get_meta(&"_anim_player") as AnimationPlayer
 		var base: float = node.get_meta(&"base_speed", 1.0)
-		player.speed_scale = 0.0 if paused else base * clock.speed
+		player.speed_scale = 0.0 if paused else base * clock.speed_multiplier()
 		var fade: ClipCrossfade = node.get_meta(&"crossfade")
 		fade.ease_to(now, CROSSFADE_SECONDS)
 		fade.drawn = true
@@ -1068,6 +1070,7 @@ func pick_body(camera: Camera3D, screen: Vector2) -> int:
 
 
 func _on_ticked(tick: int) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	if _last_sync_tick >= 0 and tick < _last_sync_tick:
 		_pending_flush = false
 		_pending_poses.clear()
@@ -1076,12 +1079,15 @@ func _on_ticked(tick: int) -> void:
 	sync(not stepping)
 	if stepping:
 		_pending_flush = true
+	HitchLog.add_span(HitchLog.Span.PAX_VIEWS, Time.get_ticks_usec() - hitch_t0)
 
 
 func _on_frame_flushed(_tick: int) -> void:
 	if _pending_flush:
+		var hitch_t0 := Time.get_ticks_usec()
 		_pending_flush = false
 		_flush_visuals()
+		HitchLog.add_span(HitchLog.Span.PAX_VIEWS, Time.get_ticks_usec() - hitch_t0)
 
 
 func _on_loaded(ok: bool) -> void:
@@ -1457,7 +1463,9 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 			player.seek(at, true)
 		elif activity != ActivityPoses.Kind.NONE and player.current_animation == clip:
 			var slack := (
-				(SEEK_SLACK_TICKS + (clock.speed if clock != null else 1)) * SimClock.STEP * base
+				(SEEK_SLACK_TICKS + (clock.speed_multiplier() if clock != null else 1.0))
+				* SimClock.STEP
+				* base
 			)
 			if absf(player.current_animation_position - at) > slack:
 				player.seek(at, true)

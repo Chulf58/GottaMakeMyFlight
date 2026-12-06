@@ -119,15 +119,31 @@ func test_the_same_contract_has_a_bar_on_every_day() -> void:
 		assert_int(bars[0]["day"]).is_equal(day)
 
 
-func test_an_issued_day_keeps_its_gate_after_a_move() -> void:
+func test_an_issued_scheduled_flight_moves_immediately_to_the_new_gate() -> void:
 	_accept("X", 600, "Oslo")
 	_run_to(GameCalendar.tick_at(0, 7 * 60, 0))
+	assert_int(_sim.state_of("X-d0")).is_equal(FlightSim.State.SCHEDULED)
+	assert_bool(_sim.reassign_gate("X", "C")).is_true()
+	var day0: Array = _row(FlightPlannerModel.rows_for_day(_sim, 0), "C")["bars"]
+	var day1: Array = _row(FlightPlannerModel.rows_for_day(_sim, 1), "C")["bars"]
+	assert_array(_row(FlightPlannerModel.rows_for_day(_sim, 0), "A")["bars"]).is_empty()
+	assert_int(day0.size()).is_equal(1)
+	assert_int(day1.size()).is_equal(1)
+	assert_str(day0[0]["next_gate"]).is_empty()
+
+
+func test_an_active_flight_keeps_its_gate_today_and_marks_tomorrow_move() -> void:
+	_accept("X", 600, "Oslo")
+	_run_to(_sim.state_start("X-d0", FlightSim.State.APPROACH))
+	assert_int(_sim.state_of("X-d0")).is_equal(FlightSim.State.APPROACH)
 	assert_bool(_sim.reassign_gate("X", "C")).is_true()
 	var day0: Array = _row(FlightPlannerModel.rows_for_day(_sim, 0), "A")["bars"]
 	var day1: Array = _row(FlightPlannerModel.rows_for_day(_sim, 1), "C")["bars"]
 	print("day 0 on A: ", day0.size(), " day 1 on C: ", day1.size())
 	assert_int(day0.size()).is_equal(1)
+	assert_str(day0[0]["next_gate"]).is_equal("C")
 	assert_int(day1.size()).is_equal(1)
+	assert_str(day1[0]["next_gate"]).is_empty()
 	assert_array(_row(FlightPlannerModel.rows_for_day(_sim, 0), "C")["bars"]).is_empty()
 
 

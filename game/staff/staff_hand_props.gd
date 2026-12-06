@@ -31,9 +31,9 @@ const SUITCASE_L_CARRY_META := &"ramp_suitcase_carry_l"
 const WEIGHT_MIN := 0.3
 const OUTLINE_PX := 1.0
 const OUTLINE_BIAS_M := 0.002
-const BROOM_SWEEP_POS := Vector3(0.025, 0.075, -0.14)
+const BROOM_SWEEP_POS := Vector3(-0.024, 0.088, -0.14)
 const BROOM_SWEEP_ROT_DEG := Vector3(90.0, 0.0, 0.0)
-const BROOM_CARRY_POS := Vector3(0.032, 0.095, 0.015)
+const BROOM_CARRY_POS := Vector3(-0.024, 0.095, 0.014)
 const BROOM_CARRY_ROT_DEG := Vector3(98.0, 0.0, -4.0)
 const BROOM_CARRY_UPPER_DEG := 4.0
 const BROOM_CARRY_HALF_WIDTH := 0.27
@@ -155,9 +155,6 @@ static func desired_prop(
 		return PropKind.NONE
 	if mode == StaffStationPose.Mode.BREAK_SEATED or mode == StaffStationPose.Mode.BREAK_CHAT:
 		return _break_prop_from_sub(sub_mode)
-	if role == StaffMember.Role.RAMP and mode == StaffStationPose.Mode.IDLE_FIDGET:
-		if sub_mode == StaffStationPose.SubMode.NONE:
-			return PropKind.CLIPBOARD
 	match mode:
 		StaffStationPose.Mode.SECURITY_SCAN:
 			if sub_mode != StaffStationPose.SubMode.SEC_PATDOWN:
@@ -224,6 +221,7 @@ static func update(
 	cleaner_bag: bool = false,
 	ramp_bag_colors: Array = [],
 ) -> void:
+	node.set_meta(&"staff_prop_tucked", tucked)
 	var kind := desired_prop(
 		mode,
 		sub_mode,
@@ -276,6 +274,7 @@ static func update(
 static func hide_all(node: Node3D) -> void:
 	if node == null:
 		return
+	node.set_meta(&"staff_prop_tucked", false)
 	_set_broom_carry(node, false)
 	_set_bag_carry(node, false)
 	_set_suitcase_carry(node, 0, false)
@@ -506,11 +505,11 @@ static func _add_prop(parent: BoneAttachment3D, prop: Node3D) -> Node3D:
 	return prop
 
 
-## Hand.R axes: +Y along fingers, +Z thumb side, +X palm normal.
+## Hand.R axes: +Y along fingers, +Z thumb side, -X palm normal.
 static func _build_wand() -> Node3D:
 	var root := Node3D.new()
 	root.name = "Wand"
-	root.position = Vector3(0.028, 0.085, 0.016)
+	root.position = Vector3(-0.024, 0.088, 0.012)
 	root.rotation_degrees = Vector3(-12.0, 0.0, 0.0)
 	var grip := _part(
 		"Grip",
@@ -539,8 +538,8 @@ static func _build_wand() -> Node3D:
 static func _build_boarding_pass() -> Node3D:
 	var root := Node3D.new()
 	root.name = "BoardingPass"
-	root.position = Vector3(0.024, 0.135, 0.018)
-	root.rotation_degrees = Vector3(0.0, 12.0, -8.0)
+	root.position = Vector3(-0.024, 0.095, 0.032)
+	root.rotation_degrees = Vector3(0.0, -10.0, 6.0)
 	var card := _part(
 		"Card",
 		_box_mesh("pass_card", Vector3(0.005, 0.13, 0.072)),
@@ -558,12 +557,12 @@ static func _build_boarding_pass() -> Node3D:
 	return root
 
 
-## Hand.L axes: +Y along fingers, +Z thumb (upward when gripping), -X palm normal.
+## Hand.L axes: +Y along fingers, +Z thumb (upward when gripping), +X palm normal.
 static func _build_clipboard() -> Node3D:
 	var root := Node3D.new()
 	root.name = "Clipboard"
-	root.position = Vector3(-0.028, 0.095, 0.020)
-	root.rotation_degrees = Vector3(0.0, -18.0, 14.0)
+	root.position = Vector3(0.030, 0.088, 0.036)
+	root.rotation_degrees = Vector3(0.0, 12.0, -10.0)
 	var board := _part(
 		"Board",
 		_box_mesh("clip_board", Vector3(0.012, 0.17, 0.22)),
@@ -574,13 +573,13 @@ static func _build_clipboard() -> Node3D:
 		"Paper",
 		_box_mesh("clip_paper", Vector3(0.005, 0.135, 0.18)),
 		COLOR_CLIPBOARD_PAPER,
-		Vector3(-0.006, 0.0, -0.006),
+		Vector3(0.006, 0.0, -0.006),
 	)
 	var clip := _part(
 		"Clip",
 		_box_mesh("clip_metal", Vector3(0.018, 0.056, 0.024)),
 		COLOR_CLIPBOARD_CLIP,
-		Vector3(-0.003, 0.0, 0.092),
+		Vector3(0.004, 0.0, 0.092),
 	)
 	root.add_child(board)
 	root.add_child(paper)
@@ -592,7 +591,7 @@ static func _build_clipboard() -> Node3D:
 static func _build_coffee_cup() -> Node3D:
 	var root := Node3D.new()
 	root.name = "CoffeeCup"
-	root.position = Vector3(0.036, 0.088, 0.018)
+	root.position = Vector3(-0.036, 0.090, 0.012)
 	root.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 	var body := _part(
 		"Body",
@@ -621,7 +620,7 @@ static func _build_coffee_cup() -> Node3D:
 static func _build_coffee_mug() -> Node3D:
 	var root := Node3D.new()
 	root.name = "CoffeeMug"
-	root.position = Vector3(0.036, 0.088, 0.018)
+	root.position = Vector3(-0.044, 0.092, 0.012)
 	root.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 	var body := _part(
 		"Body",
@@ -645,7 +644,7 @@ static func _build_coffee_mug() -> Node3D:
 		"Handle",
 		_box_mesh("mug_handle", Vector3(0.022, 0.052, 0.014)),
 		COLOR_MUG_BODY,
-		Vector3(-0.042, 0.0, 0.0),
+		Vector3(0.038, 0.0, 0.0),
 	)
 	root.add_child(body)
 	root.add_child(rim)
@@ -657,8 +656,8 @@ static func _build_coffee_mug() -> Node3D:
 static func _build_phone() -> Node3D:
 	var root := Node3D.new()
 	root.name = "Phone"
-	root.position = Vector3(0.030, 0.100, 0.015)
-	root.rotation_degrees = Vector3(8.0, 22.0, -14.0)
+	root.position = Vector3(-0.026, 0.100, 0.026)
+	root.rotation_degrees = Vector3(6.0, -14.0, 8.0)
 	var chassis := _part(
 		"Chassis",
 		_box_mesh("phone_chassis", Vector3(0.012, 0.145, 0.078)),
@@ -679,25 +678,25 @@ static func _build_phone() -> Node3D:
 static func _build_magazine() -> Node3D:
 	var root := Node3D.new()
 	root.name = "Magazine"
-	root.position = Vector3(0.034, 0.125, 0.022)
-	root.rotation_degrees = Vector3(10.0, -32.0, -16.0)
+	root.position = Vector3(-0.024, 0.084, 0.094)
+	root.rotation_degrees = Vector3(8.0, 12.0, -8.0)
 	var pages := _part(
 		"Pages",
-		_box_mesh("mag_pages", Vector3(0.018, 0.22, 0.17)),
+		_box_mesh("mag_pages", Vector3(0.016, 0.21, 0.165)),
 		COLOR_MAG_PAGES,
 		Vector3.ZERO,
 	)
 	var cover := _part(
 		"Cover",
-		_box_mesh("mag_cover", Vector3(0.006, 0.218, 0.168)),
+		_box_mesh("mag_cover", Vector3(0.005, 0.208, 0.163)),
 		COLOR_MAG_COVER,
-		Vector3(0.009, 0.0, 0.0),
+		Vector3(0.010, 0.0, 0.0),
 	)
 	var stripe := _part(
 		"Stripe",
-		_box_mesh("mag_stripe", Vector3(0.008, 0.038, 0.154)),
+		_box_mesh("mag_stripe", Vector3(0.006, 0.036, 0.150)),
 		COLOR_MAG_STRIPE,
-		Vector3(0.010, 0.062, 0.0),
+		Vector3(0.012, 0.060, 0.0),
 	)
 	root.add_child(pages)
 	root.add_child(cover)
@@ -708,19 +707,19 @@ static func _build_magazine() -> Node3D:
 static func _build_cloth() -> Node3D:
 	var root := Node3D.new()
 	root.name = "WipeCloth"
-	root.position = Vector3(0.032, 0.088, 0.014)
-	root.rotation_degrees = Vector3(12.0, 10.0, -8.0)
+	root.position = Vector3(-0.026, 0.088, 0.020)
+	root.rotation_degrees = Vector3(12.0, -10.0, 8.0)
 	var pad := _part(
 		"Pad",
-		_box_mesh("cloth_pad", Vector3(0.032, 0.13, 0.13)),
+		_box_mesh("cloth_pad", Vector3(0.020, 0.095, 0.095)),
 		COLOR_CLOTH_MAIN,
 		Vector3.ZERO,
 	)
 	var fold := _part(
 		"Fold",
-		_box_mesh("cloth_fold", Vector3(0.022, 0.095, 0.095)),
+		_box_mesh("cloth_fold", Vector3(0.014, 0.070, 0.070)),
 		COLOR_CLOTH_FOLD,
-		Vector3(-0.012, 0.01, 0.0),
+		Vector3(0.008, 0.01, 0.0),
 	)
 	root.add_child(pad)
 	root.add_child(fold)
@@ -734,9 +733,9 @@ static func _build_broom() -> Node3D:
 	root.rotation_degrees = BROOM_SWEEP_ROT_DEG
 	var pole := _part(
 		"Pole",
-		_cyl_mesh("broom_pole", 0.014, 0.014, 1.32),
+		_cyl_mesh("broom_pole", 0.014, 0.014, 1.44),
 		COLOR_BROOM_POLE,
-		Vector3(0.0, -0.24, 0.0),
+		Vector3(0.0, -0.18, 0.0),
 	)
 	var head := _part(
 		"Head",
@@ -759,11 +758,11 @@ static func _build_broom() -> Node3D:
 static func _build_rag() -> Node3D:
 	var root := Node3D.new()
 	root.name = "Rag"
-	root.position = Vector3(0.032, 0.09, 0.014)
-	root.rotation_degrees = Vector3(8.0, 12.0, -6.0)
+	root.position = Vector3(-0.026, 0.088, 0.020)
+	root.rotation_degrees = Vector3(8.0, -12.0, 6.0)
 	var cloth := _part(
 		"Cloth",
-		_box_mesh("rag_cloth", Vector3(0.045, 0.14, 0.12)),
+		_box_mesh("rag_cloth", Vector3(0.022, 0.10, 0.095)),
 		COLOR_RAG_CLOTH,
 		Vector3.ZERO,
 	)
@@ -774,7 +773,7 @@ static func _build_rag() -> Node3D:
 static func _build_marshal_wand(node_name: String, right_hand: bool) -> Node3D:
 	var root := Node3D.new()
 	root.name = node_name
-	root.position = Vector3(0.026 if right_hand else -0.026, 0.09, 0.018)
+	root.position = Vector3(-0.024 if right_hand else 0.024, 0.090, 0.014)
 	root.rotation_degrees = Vector3(-10.0, 0.0, 0.0)
 	var grip := _part(
 		"Grip",
@@ -797,7 +796,7 @@ static func _build_marshal_wand(node_name: String, right_hand: bool) -> Node3D:
 static func _build_carry_suitcase(node_name: String, right_hand: bool) -> Node3D:
 	var root := Node3D.new()
 	root.name = node_name
-	root.position = Vector3(0.038 if right_hand else -0.038, 0.16, 0.0)
+	root.position = Vector3(-0.022 if right_hand else 0.022, 0.145, 0.0)
 	var bag := BaggageViews.BAG_SCENE.instantiate() as Node3D
 	bag.name = "SuitcaseMesh"
 	bag.transform = Transform3D(
@@ -818,8 +817,8 @@ static func _build_carry_suitcase(node_name: String, right_hand: bool) -> Node3D
 static func _build_trash_bag() -> Node3D:
 	var root := Node3D.new()
 	root.name = "TrashBag"
-	# Centered inside gripped Hand.R palm so gathered neck sits in fist and sack hangs along +Y.
-	root.position = Vector3(0.026, 0.092, 0.012)
+	# Centered inside gripped Hand.R palm (-X) so gathered neck sits in fist and sack hangs along +Y.
+	root.position = Vector3(-0.024, 0.092, 0.012)
 	var crest := _part(
 		"Crest",
 		_cyl_mesh("bag_crest", 0.044, 0.022, 0.042),

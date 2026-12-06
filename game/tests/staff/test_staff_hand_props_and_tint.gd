@@ -574,3 +574,219 @@ func test_cleaner_patrol_and_walk_to_mess_carry_broom_upright_without_arm_swing(
 	StaffHandProps.hide_all(cnode)
 	assert_int(_views.hand_prop_of(cid)).is_equal(StaffHandProps.PropKind.NONE)
 	assert_bool(StaffHandProps.broom_carry_arm_of(cnode).active).is_false()
+
+
+func test_ramp_idle_fidget_none_has_no_clipboard_and_props_seat_in_palm() -> void:
+	var chars := auto_free(StaffCharacters.new()) as StaffCharacters
+	add_child(chars)
+	var ramp := chars._take(StaffMember.Role.RAMP)
+	(
+		StaffHandProps
+		. update(
+			ramp,
+			StaffStationPose.Mode.IDLE_FIDGET,
+			StaffStationPose.SubMode.NONE,
+			1.0,
+			15.0,
+			1,
+			false,
+			false,
+			StaffMember.Role.RAMP,
+		)
+	)
+	assert_int(StaffHandProps.active_prop(ramp)).is_equal(StaffHandProps.PropKind.NONE)
+
+	var sec := chars._take(StaffMember.Role.SECURITY)
+	var rec := StaffHandProps._ensure(sec)
+	var props: Dictionary = rec["props"]
+	var extra: Dictionary = rec["extra"]
+	# Every Hand.R prop sits on the palm side (-X); Hand.L props sit on +X.
+	for kind_r: int in [
+		StaffHandProps.PropKind.WAND,
+		StaffHandProps.PropKind.BOARDING_PASS,
+		StaffHandProps.PropKind.COFFEE_CUP,
+		StaffHandProps.PropKind.COFFEE_MUG,
+		StaffHandProps.PropKind.PHONE,
+		StaffHandProps.PropKind.MAGAZINE,
+		StaffHandProps.PropKind.CLOTH,
+		StaffHandProps.PropKind.RAG,
+		StaffHandProps.PropKind.MARSHAL_WANDS,
+		StaffHandProps.PropKind.TRASH_BAG,
+		StaffHandProps.PropKind.SUITCASES,
+		StaffHandProps.PropKind.BROOM,
+	]:
+		var pr := props[kind_r] as Node3D
+		assert_float(pr.position.x).override_failure_message(pr.name).is_less(0.0)
+	var clipboard := props[StaffHandProps.PropKind.CLIPBOARD] as Node3D
+	assert_float(clipboard.position.x).is_greater(0.0)
+	var marshal_l := (extra[StaffHandProps.PropKind.MARSHAL_WANDS] as Array)[0] as Node3D
+	assert_float(marshal_l.position.x).is_greater(0.0)
+	var suitcase_l := (extra[StaffHandProps.PropKind.SUITCASES] as Array)[0] as Node3D
+	assert_float(suitcase_l.position.x).is_greater(0.0)
+
+
+func _curl_angle(sk: Skeleton3D, bone_name: String) -> float:
+	var idx := sk.find_bone(bone_name)
+	if idx < 0:
+		return 0.0
+	var rest_q := sk.get_bone_rest(idx).basis.get_rotation_quaternion()
+	return sk.get_bone_pose_rotation(idx).angle_to(rest_q)
+
+
+func test_station_and_reaction_poses_curl_fingers_around_active_props() -> void:
+	var chars := auto_free(StaffCharacters.new()) as StaffCharacters
+	add_child(chars)
+	var sec := chars._take(StaffMember.Role.SECURITY)
+	var gate := chars._take(StaffMember.Role.GATE)
+	var ramp := chars._take(StaffMember.Role.RAMP)
+	var shop := chars._take(StaffMember.Role.SHOP)
+	var cleaner := chars._take(StaffMember.Role.CLEANER)
+
+	# Both male and female skeletons curl Fingers/Fingertips/Thumb/Thumb_Tip.
+	var pour_t := 20.0
+	for step in 6:
+		var cand := float(step) * StaffStationPose.SHOP_CYCLE_SEC * float(SimClock.TICK_RATE) + 20.0
+		if StaffStationPose.cafe_cup_active(cand, 1):
+			pour_t = cand
+			break
+
+	var cases := [
+		[
+			sec,
+			StaffStationPose.Mode.SECURITY_SCAN,
+			StaffStationPose.SubMode.SEC_ALARM,
+			20.0,
+			StaffMember.Role.SECURITY,
+			"Fingers.R"
+		],
+		[
+			sec,
+			StaffStationPose.Mode.REACTION_CLIPBOARD,
+			StaffStationPose.SubMode.NONE,
+			20.0,
+			StaffMember.Role.SECURITY,
+			"Fingers.L"
+		],
+		[
+			gate,
+			StaffStationPose.Mode.REACTION_CLIPBOARD,
+			StaffStationPose.SubMode.NONE,
+			20.0,
+			StaffMember.Role.GATE,
+			"Fingers.L"
+		],
+		[
+			ramp,
+			StaffStationPose.Mode.RAMP_MARSHAL,
+			StaffStationPose.SubMode.NONE,
+			20.0,
+			StaffMember.Role.RAMP,
+			"Fingers.L"
+		],
+		[
+			ramp,
+			StaffStationPose.Mode.RAMP_MARSHAL,
+			StaffStationPose.SubMode.NONE,
+			20.0,
+			StaffMember.Role.RAMP,
+			"Fingers.R"
+		],
+		[
+			shop,
+			StaffStationPose.Mode.SHOP,
+			StaffStationPose.SubMode.SHOP_CAFE,
+			pour_t,
+			StaffMember.Role.SHOP,
+			"Fingers.R"
+		],
+		[
+			shop,
+			StaffStationPose.Mode.BREAK_SEATED,
+			StaffStationPose.SubMode.BREAK_PHONE,
+			20.0,
+			StaffMember.Role.SHOP,
+			"Fingers.R"
+		],
+		[
+			shop,
+			StaffStationPose.Mode.REACTION_WIPE,
+			StaffStationPose.SubMode.NONE,
+			20.0,
+			StaffMember.Role.SHOP,
+			"Fingers.R"
+		],
+		[
+			cleaner,
+			StaffStationPose.Mode.CLEANER,
+			StaffStationPose.SubMode.CLEANER_SWEEP,
+			20.0,
+			StaffMember.Role.CLEANER,
+			"Fingers.R"
+		],
+		[
+			cleaner,
+			StaffStationPose.Mode.CLEANER,
+			StaffStationPose.SubMode.CLEANER_SWEEP,
+			20.0,
+			StaffMember.Role.CLEANER,
+			"Fingers.L"
+		],
+		[
+			cleaner,
+			StaffStationPose.Mode.CLEANER,
+			StaffStationPose.SubMode.CLEANER_BAG_TOSS,
+			20.0,
+			StaffMember.Role.CLEANER,
+			"Fingers.R"
+		],
+	]
+	for spec in cases:
+		var char_node: Node3D = spec[0]
+		var mode_val: StaffStationPose.Mode = spec[1]
+		var sub_val: StaffStationPose.SubMode = spec[2]
+		var sim_t: float = spec[3]
+		var role_val: StaffMember.Role = spec[4]
+		var bone_name: String = spec[5]
+		var sk := char_node.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+		StaffStationPose.pose(char_node, mode_val, 1.0, sim_t, Vector2.ZERO, 1, sub_val)
+		StaffHandProps.update(char_node, mode_val, sub_val, 1.0, sim_t, 1, false, false, role_val)
+		await _skeleton_tick(char_node, sk)
+		var ang := _curl_angle(sk, bone_name)
+		(
+			assert_float(ang)
+			. override_failure_message(
+				"mode=%d sub=%d bone=%s curl=%.3f" % [mode_val, sub_val, bone_name, ang]
+			)
+			. is_greater(0.35)
+		)
+
+	# When arch tuck hides a prop, the grip relaxes below full fist curl.
+	(
+		StaffHandProps
+		. update(
+			sec,
+			StaffStationPose.Mode.SECURITY_SCAN,
+			StaffStationPose.SubMode.SEC_ALARM,
+			1.0,
+			20.0,
+			1,
+			false,
+			true,
+			StaffMember.Role.SECURITY,
+		)
+	)
+	(
+		StaffStationPose
+		. pose(
+			sec,
+			StaffStationPose.Mode.SECURITY_SCAN,
+			1.0,
+			20.0,
+			Vector2.ZERO,
+			1,
+			StaffStationPose.SubMode.SEC_ALARM,
+		)
+	)
+	var sk_sec := sec.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	await _skeleton_tick(sec, sk_sec)
+	assert_float(_curl_angle(sk_sec, "Fingers.R")).is_less(0.55)

@@ -77,7 +77,7 @@ func test_the_speed_buttons_are_icons_with_translated_tooltips() -> void:
 		assert_str(button.tooltip_text).starts_with("[")
 	assert_str(_plain(buttons[0].tooltip_text)).starts_with("Pause (Space)")
 	assert_str(_plain(buttons[2].tooltip_text)).starts_with("Speed 2x (Shift+2)")
-	assert_str(_plain(buttons[3].tooltip_text)).starts_with("Speed 3x (Shift+3)")
+	assert_str(_plain(buttons[3].tooltip_text)).starts_with("Speed 4.5x (Shift+3)")
 
 
 func test_the_clock_text_is_routed_and_keeps_its_values() -> void:

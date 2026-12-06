@@ -673,8 +673,10 @@ func _update_mechanics(sim_t: float, snap: bool) -> void:
 func _sync_mechanic_anim_speeds(paused: bool) -> void:
 	var clk_speed := 1.0
 	if clock != null:
-		clk_speed = float(
-			SimClock.FAST_FORWARD_SPEED if clock.is_fast_forwarding() else clock.speed
+		clk_speed = (
+			float(SimClock.FAST_FORWARD_SPEED)
+			if clock.is_fast_forwarding()
+			else clock.speed_multiplier()
 		)
 	for m in _mechanics:
 		var player := m["player"] as AnimationPlayer

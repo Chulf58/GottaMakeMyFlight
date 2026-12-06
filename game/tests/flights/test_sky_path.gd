@@ -203,9 +203,10 @@ func test_the_same_sim_time_gives_the_same_pose_at_1x_3x_and_pause() -> void:
 			sim.add_flight("ONE", _starts())
 			clock.set_speed(speed)
 			var view := _view(sim, clock)
-			var left: float = (target + 1.0) * SimClock.STEP / speed
+			var rate := SimClock.rate_for(speed)
+			var left: float = (target + 1.0) * SimClock.STEP / rate
 			while left > 0.0:
-				var chunk := minf(left, 8.0 * SimClock.STEP / speed)
+				var chunk := minf(left, 8.0 * SimClock.STEP / rate)
 				clock.advance(chunk)
 				left -= chunk
 			if poses.size() == 2:

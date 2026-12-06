@@ -154,7 +154,7 @@ func test_a_frame_that_runs_three_ticks_draws_between_the_last_two() -> void:
 	var v := _land.landside.get_vehicle(id)
 	_land.world.clock.ticked.connect(func(_tick: int) -> void: seen.append(v.pos_mm))
 	_land.world.clock.set_speed(3)
-	_land.world.clock.advance(SimClock.STEP)
+	_land.world.clock.advance(SimClock.STEP * 3.0 / _land.world.clock.speed_multiplier())
 	var road := _land.landside.definition.road_in
 	print("three ticks in one frame: mm %s" % [seen])
 	assert_int(seen.size()).is_equal(3)

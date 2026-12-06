@@ -87,11 +87,14 @@ func test_the_stop_comes_before_a_spill_fire_ahead_of_the_flight() -> void:
 	_schedule_spill(fire)
 	print("stop=%d fire=%d flight stop=%d" % [_quiet.stop_tick(), fire, _flight_stop()])
 	assert_int(_quiet.stop_tick()).is_equal(fire - QuietNight.LEAD_TICKS)
-	# The clock fast-forwards to that stop and no further.
+	# The clock fast-forwards to that stop (plus up to the rescaled Speed 3 frame remainder).
 	_world.clock.set_speed(3)
-	while _world.clock.tick < fire - QuietNight.LEAD_TICKS:
+	var stop := fire - QuietNight.LEAD_TICKS
+	while _world.clock.tick < stop:
 		_world.clock.advance(FRAME)
-	assert_int(_world.clock.tick).is_equal(fire - QuietNight.LEAD_TICKS)
+	assert_int(_world.clock.tick).is_between(stop, stop + 2)
+	assert_int(_world.clock.tick).is_less(fire)
+	assert_bool(_world.clock.is_fast_forwarding()).is_false()
 	_world.clock.advance(FRAME)
 	assert_bool(_world.clock.is_fast_forwarding()).is_false()
 	# The control for the no-place case below: at its tick the spill happens.
