@@ -1,3 +1,4 @@
+# gdlint:disable = max-file-lines
 class_name PassengerHud
 extends CanvasLayer
 ## The passenger HUD. Top-right: one row with the in-game day and clock and the
@@ -385,6 +386,7 @@ func _retranslate() -> void:
 func _process(_delta: float) -> void:
 	if not is_inside_tree():
 		return
+	var hitch_t0 := Time.get_ticks_usec()
 	var key := _dirty_key()
 	if key != _process_key:
 		refresh()
@@ -392,6 +394,7 @@ func _process(_delta: float) -> void:
 		_reveal_frames -= 1
 		if _reveal_frames == 0:
 			_reveal_built()
+	HitchLog.add_span(HitchLog.Span.HUD, Time.get_ticks_usec() - hitch_t0)
 
 
 ## A followed passenger the sim has retired, or whose view is released on
@@ -898,7 +901,7 @@ func _dress_speed_button(button: Button, value: int) -> void:
 		button.tooltip_text = tr("Pause ({key})", "speed button").format({"key": PAUSE_KEY})
 	else:
 		button.tooltip_text = tr("Speed {speed}x ({key})", "speed button").format(
-			{"speed": value, "key": SPEED_KEY_PREFIX + str(value)}
+			{"speed": SimClock.rate_text(value), "key": SPEED_KEY_PREFIX + str(value)}
 		)
 
 

@@ -298,9 +298,10 @@ func test_mechanics_walk_and_inspect_synced_to_sim_clock() -> void:
 	assert_bool(saw_idle_live).is_true()
 	assert_float(m0.position.distance_to(p0)).is_greater(1.0)
 
+	var speed_1x := player0.speed_scale
 	_clock.speed = 3
 	_life.sync_to_clock()
-	assert_float(player0.speed_scale).is_greater(2.0)
+	assert_float(player0.speed_scale).is_equal_approx(speed_1x * 4.5, 0.001)
 
 	_clock.paused = true
 	var frozen_pos := m0.position

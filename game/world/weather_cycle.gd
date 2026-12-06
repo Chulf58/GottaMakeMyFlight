@@ -269,7 +269,9 @@ func _advance_cloud_offset(real_delta: float) -> void:
 		if clock.paused:
 			return
 		var sim_scale := (
-			float(SimClock.FAST_FORWARD_SPEED) if clock.is_fast_forwarding() else float(clock.speed)
+			float(SimClock.FAST_FORWARD_SPEED)
+			if clock.is_fast_forwarding()
+			else clock.speed_multiplier()
 		)
 		scale = minf(sim_scale, MAX_CLOUD_SPEED_SCALE)
 	_cloud_offset += CLOUD_DRIFT_VELOCITY * clamped_delta * scale

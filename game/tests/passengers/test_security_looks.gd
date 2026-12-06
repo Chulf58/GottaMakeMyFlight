@@ -217,7 +217,8 @@ func test_bag_moves_run_on_sim_time() -> void:
 		var clock := w.world.clock
 		var ids := w.send_all([[1, false, false]])
 		var p := w.world.passenger(ids[0])
-		var say := "at %dx" % speed
+		var rate := SimClock.rate_for(speed)
+		var say := "at %sx" % SimClock.rate_text(speed)
 		# A frame per tick, as at 1x, up to the tick before the change, so the
 		# bag has a drawn home to move from.
 		while clock.tick < changed - 1:
@@ -225,11 +226,13 @@ func test_bag_moves_run_on_sim_time() -> void:
 			views.draw()
 		assert_int(clock.tick).override_failure_message(say).is_equal(changed - 1)
 		assert_array(SecurityLooks.bag_homes(w.world.sim, p)).is_equal([SecurityLooks.Home.HAND])
-		# One frame that runs `speed` ticks, the first of them the change.
+		# One frame that runs floor(rate) ticks, the first of them the change.
 		clock.set_speed(speed)
 		w.world.step()
 		views.draw()
-		assert_int(clock.tick).override_failure_message(say).is_equal(changed - 1 + speed)
+		assert_int(clock.tick).override_failure_message(say).is_equal(
+			changed - 1 + int(floor(rate))
+		)
 		assert_int(p.security_phase).is_equal(SecurityRuntime.Phase.UNPACK)
 		var start := props.transfer_progress(ids[0], 0)
 		var placed := props.props_of(ids[0])["bags"][0].global_transform as Transform3D
@@ -265,7 +268,7 @@ func test_bag_moves_run_on_sim_time() -> void:
 		# It is on the tick of the change plus TRANSFER_TICKS that it is done.
 		assert_bool(clock.tick >= changed + CarryOnProps.TRANSFER_TICKS).is_true()
 		assert_float(start).override_failure_message(say).is_equal_approx(
-			(speed - 1) / CarryOnProps.TRANSFER_TICKS, 0.001
+			(rate - 1.0) / CarryOnProps.TRANSFER_TICKS, 0.001
 		)
 
 

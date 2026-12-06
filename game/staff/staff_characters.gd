@@ -196,11 +196,13 @@ func _notification(what: int) -> void:
 
 
 func _process(_delta: float) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	if _dirty:
 		_dirty = false
 		_pending_flush = false
 		sync(true, false, true)
 	draw()
+	HitchLog.add_span(HitchLog.Span.STAFF_VIEWS, Time.get_ticks_usec() - hitch_t0)
 
 
 func select(id: int) -> void:
@@ -1009,7 +1011,7 @@ func draw() -> void:
 		if String(node.get_meta(&"clip", "")) == BREAK_SIT_DOWN_CLIP and not player.is_playing():
 			_play_clip(node, BREAK_SIT_IDLE_CLIP, 1.0, now)
 		var base: float = node.get_meta(&"base_speed", 1.0)
-		player.speed_scale = 0.0 if paused else base * clock.speed
+		player.speed_scale = 0.0 if paused else base * clock.speed_multiplier()
 		_layout_chat_bubble(node, id, m, cam, unit)
 	_sync_follow_anchor()
 	_sync_contact_shadows(true)
@@ -1078,6 +1080,7 @@ func _sync_follow_anchor() -> void:
 
 
 func _on_ticked(_tick: int) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	var snap := _dirty
 	_dirty = false
 	var stepping := clock != null and clock.is_stepping_frame()
@@ -1086,12 +1089,15 @@ func _on_ticked(_tick: int) -> void:
 	sync(snap, false, not stepping)
 	if stepping:
 		_pending_flush = true
+	HitchLog.add_span(HitchLog.Span.STAFF_VIEWS, Time.get_ticks_usec() - hitch_t0)
 
 
 func _on_frame_flushed(_tick: int) -> void:
 	if _pending_flush:
+		var hitch_t0 := Time.get_ticks_usec()
 		_pending_flush = false
 		_flush_visuals()
+		HitchLog.add_span(HitchLog.Span.STAFF_VIEWS, Time.get_ticks_usec() - hitch_t0)
 
 
 ## Inside a tick the tick's own sync shows the change; between ticks the next

@@ -1033,6 +1033,7 @@ func contract_end_day(contract_id: String) -> int:
 
 
 func on_tick(new_tick: int) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	var from := tick
 	tick = new_tick
 	if runway.settle(tick):
@@ -1044,6 +1045,7 @@ func on_tick(new_tick: int) -> void:
 		_advance(flight)
 	_prune()
 	check_planning_changed()
+	HitchLog.add_span(HitchLog.Span.FLIGHT_SIM, Time.get_ticks_usec() - hitch_t0)
 
 
 ## Emits planning_changed when the gates, their stands, the side spurs, the
@@ -2580,6 +2582,7 @@ func _advance(flight: Dictionary) -> void:
 	var starts: Array = flight["starts"]
 	while flight["state"] < State.DEPARTED and tick >= starts[flight["state"] + 1]:
 		flight["state"] += 1
+		HitchLog.mark_event(HitchLog.Event.FLIGHT_STATE)
 		state_changed.emit(flight["id"], flight["state"])
 		if flight["state"] == State.DEBOARDING:
 			deboarding_started.emit(flight["id"], int(flight.get("arriving_passengers", 0)))
