@@ -6,9 +6,10 @@ extends GdUnitTestSuite
 ## use-any-stand-they-fit-neighbours-share-apron-space). More than three gates
 ## can be busy at once; an offer no pause fits, or one that would leave an
 ## existing occurrence with none, is refused with "taxi lane busy at that time";
-## reassigning and moving contracts go through the planner and never change an
-## issued occurrence; a save re-plans identically and a load whose plan fails is
-## refused; PlaneView stands at the hold line for the planned pause.
+## reassigning moves SCHEDULED occurrences immediately and keeps APPROACH+
+## occurrences at their gate and plan; moving contracts (gate removal) never
+## changes an issued occurrence; a save re-plans identically and a load whose
+## plan fails is refused; PlaneView stands at the hold line for the planned pause.
 ##
 ## With no stand_source FlightSim stands each gate on FlightGround.fallback():
 ## gate C on main.tscn's stand and the others 42 m apart along its row.
@@ -160,8 +161,10 @@ func _shared_stands() -> void:
 ## Accepting, reassigning and moving go through the planner. Y, an hour after
 ## X, cannot take gate A (X holds it) nor B (its stand is the one X is parked
 ## on), so it gets C. Moving Y onto B is refused TAXI_BUSY, onto the small gate
-## D for its plane; a move that fits changes no issued occurrence's gate or
-## plan, and a gate removal's moves (move_plan, move_contracts) do the same.
+## D for its plane; reassigning Y to F while Y-d0 is SCHEDULED moves Y-d0 to F
+## and re-plans it immediately, while move_contracts (gate removal) keeps the
+## issued occurrence on F and issues day 1 at C; an APPROACH+ occurrence keeps
+## its gate and plan on reassign_gate too.
 func test_reassign_and_moves_go_through_the_planner_and_keep_issued_plans() -> void:
 	_shared_stands()
 	assert_bool(_sim.accept_contract(TestFlightContracts.terms("X", 600))).is_true()
@@ -176,15 +179,25 @@ func test_reassign_and_moves_go_through_the_planner_and_keep_issued_plans() -> v
 	assert_str(_sim.reassign_problem("Y", "D")).is_equal("gate D takes no medium plane")
 	assert_str(_sim.reassign_problem("Y", "F")).is_empty()
 	assert_bool(_sim.reassign_gate("Y", "F")).is_true()
-	assert_dict(_live_plans(_sim)).is_equal(before)
+	assert_str(_sim.flight_gate("Y-d0")).is_equal("F")
+	assert_str(_sim.flight_stand_id("Y-d0")).is_equal("F")
+	assert_dict(_sim.taxi_plan("Y-d0")).is_not_empty()
+	var after_reassign := _live_plans(_sim)
 	var plan := _sim.move_plan(["F"] as Array[String], ["A", "B", "C", "D"] as Array[String])
 	print("moves off F: %s" % plan)
 	assert_dict(plan["moves"]).is_equal({"Y": "C"})
 	assert_bool(_sim.move_contracts(plan)).is_true()
-	assert_dict(_live_plans(_sim)).is_equal(before)
-	assert_str(_sim.flight_gate("Y-d0")).is_equal("C")
+	assert_dict(_live_plans(_sim)).is_equal(after_reassign)
+	assert_str(_sim.flight_gate("Y-d0")).is_equal("F")
 	_run_to(FlightTimetable.issue_tick(_sim.contract_of("Y"), 1, 0))
 	assert_str(_sim.flight_gate("Y-d1")).is_equal("C")
+	# Once Y-d1 enters APPROACH, reassign_gate keeps Y-d1 at C while moving day 2+ to F.
+	_run_to(_sim.state_start("Y-d1", FlightSim.State.APPROACH))
+	var before_approach := _live_plans(_sim)
+	assert_bool(_sim.reassign_gate("Y", "F")).is_true()
+	assert_dict(_live_plans(_sim)).is_equal(before_approach)
+	assert_str(_sim.flight_gate("Y-d1")).is_equal("C")
+	assert_str(_sim.contract_of("Y")["gate"]).is_equal("F")
 
 
 ## A day of six gates with pauses saves through JSON and loads into a sim that

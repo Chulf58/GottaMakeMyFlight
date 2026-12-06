@@ -218,6 +218,7 @@ func test_the_planner_bar_of_an_issued_flight_keeps_its_own_starts() -> void:
 	assert_bool(sim.reassign_gate("A", "D")).is_true()
 	run_to(sim, FlightTimetable.issue_tick(sim.contract_of("A"), 0, 0))
 	var long := sim.state_start("A-d0", FlightSim.State.SCHEDULED)
+	run_to(sim, sim.state_start("A-d0", FlightSim.State.APPROACH))
 	assert_bool(sim.reassign_gate("A", "C")).is_true()
 	var bars := {}
 	for bar: Dictionary in FlightPlannerModel.bars_for_day(sim, 0):

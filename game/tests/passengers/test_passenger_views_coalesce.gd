@@ -34,7 +34,7 @@ func test_multi_tick_advance_keeps_one_tick_span_and_base_speed() -> void:
 	_world.run_to(4)
 	_views.snap()
 	_world.clock.set_speed(3)
-	_world.clock.advance(SimClock.STEP + SimClock.STEP / 6.0)
+	_world.clock.advance(SimClock.STEP * 3.5 / _world.clock.speed_multiplier())
 	assert_int(_world.clock.tick).is_equal(7)
 	var before := _views.tick_position(id, false)
 	var after := _views.tick_position(id, true)
@@ -46,7 +46,7 @@ func test_multi_tick_advance_keeps_one_tick_span_and_base_speed() -> void:
 	var node := _views.node_for(id)
 	var player := node.get_node("AnimationPlayer") as AnimationPlayer
 	var base: float = node.get_meta(&"base_speed", 1.0)
-	assert_float(player.speed_scale).is_equal_approx(base * 3.0, 0.01)
+	assert_float(player.speed_scale).is_equal_approx(base * SimClock.rate_for(3), 0.01)
 	assert_float(node.position.distance_to(before.lerp(after, 0.5))).is_less(0.001)
 
 
@@ -59,7 +59,7 @@ func test_multi_tick_coalesces_visual_flush_and_direct_ticked_flushes_now() -> v
 	)
 	_world.clock.set_speed(3)
 	_world.clock.advance(SimClock.STEP)
-	assert_array(pending_during_ticks).is_equal([true, true, true])
+	assert_array(pending_during_ticks).is_equal([true, true, true, true])
 	assert_bool(_views._pending_flush).is_false()
 	assert_str(String(_views.node_for(id).get_meta(&"clip", ""))).is_equal("walk")
 	_views.node_for(id).set_meta(&"clip", "__stale__")

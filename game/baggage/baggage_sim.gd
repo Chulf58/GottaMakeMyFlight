@@ -212,6 +212,7 @@ func has_connected_bag_room() -> bool:
 
 
 func on_tick(new_tick: int) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	tick = new_tick
 	if routes_stale:
 		_reconcile()
@@ -224,6 +225,7 @@ func on_tick(new_tick: int) -> void:
 	_settle_due()
 	_retire_settled()
 	_prune_results()
+	HitchLog.add_span(HitchLog.Span.BAGGAGE_SIM, Time.get_ticks_usec() - hitch_t0)
 
 
 func shuttles() -> Array[BaggageShuttle]:

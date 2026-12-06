@@ -109,6 +109,7 @@ func on_flight_state(flight_id: String, state: int) -> void:
 ## starter contract; no automatic mid-day refills are drawn after the day's
 ## pick or pass.
 func on_tick(tick: int) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	if flights != null and flights.gate != null:
 		_connect_gate(flights.gate)
 	if not _was_open and flights != null and flights.opened_tick >= 0:
@@ -120,11 +121,13 @@ func on_tick(tick: int) -> void:
 		_end_contract_if_due()
 		_draw(day)
 		_maybe_offer_showcase(day, tick)
-		return
-	board.expire_charters(tick, day)
-	_maybe_offer_showcase(day, tick)
-	if tick % CHARTER_CHECK_INTERVAL_TICKS == 0:
-		try_open_charter()
+	else:
+		board.expire_charters(tick, day)
+		_maybe_offer_showcase(day, tick)
+		if tick % CHARTER_CHECK_INTERVAL_TICKS == 0:
+			HitchLog.mark_event(HitchLog.Event.CHARTER_CHECK)
+			try_open_charter()
+	HitchLog.add_span(HitchLog.Span.OFFER_DESK, Time.get_ticks_usec() - hitch_t0)
 
 
 ## Opens at most one same-day charter if the airport is open and a gate has a
@@ -332,6 +335,7 @@ func _end_contract_if_due() -> void:
 ## the flights' timetable once the airport is open, or pushes an error and
 ## draws nothing when the desk has no runway to ask.
 func _draw(day: int) -> void:
+	HitchLog.mark_event(HitchLog.Event.OFFER_DRAW)
 	var source := _runway_source()
 	if source == null:
 		push_error("OfferDesk: no runway set, so no offers are drawn")

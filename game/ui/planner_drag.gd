@@ -36,25 +36,20 @@ var _drag := {}
 var _over := ""
 
 
-## The text a drag over a row the flight fits shows: "Drop to move Rome to gate C. ...".
-static func drop_text(destination: String, gate_id: String) -> String:
-	if BusGatePairing.is_remote_stand_id(gate_id):
-		# gdlint:ignore = max-line-length
-		return (
-			TranslationServer
-			. translate(
-				"Drop to move {destination} to stand {gate}. Days already issued keep their stand."
-			)
-			. format({"destination": destination, "gate": gate_id})
-		)
-	# gdlint:ignore = max-line-length
-	return (
-		TranslationServer
-		. translate(
-			"Drop to move {destination} to gate {gate}. Days already issued keep their gate."
-		)
-		. format({"destination": destination, "gate": gate_id})
-	)
+## The text a drag over a row the flight fits shows: "Drop to move Rome to gate C.".
+static func drop_text(destination: String, gate_id: String, future_only := false) -> String:
+	var is_remote := BusGatePairing.is_remote_stand_id(gate_id)
+	var msg := "Drop to move {destination} to gate {gate}."
+	if future_only:
+		if is_remote:
+			# gdlint:ignore = max-line-length
+			msg = "Drop to move {destination} to stand {gate} from tomorrow (today's flight is already active)."
+		else:
+			# gdlint:ignore = max-line-length
+			msg = "Drop to move {destination} to gate {gate} from tomorrow (today's flight is already active)."
+	elif is_remote:
+		msg = "Drop to move {destination} to stand {gate}."
+	return TranslationServer.translate(msg).format({"destination": destination, "gate": gate_id})
 
 
 ## Why `contract_id` cannot move to `gate_id` in the player's words, or "".
@@ -183,12 +178,51 @@ func _on_hovered(track: PlannerTrack) -> void:
 	_over = track.gate
 	var text := track.refusal
 	if text == "":
-		text = tr("Drop the flight on another gate's row.")
-		if not track.home:
-			var destination: String = flights.contract_of(_drag["contract"])["destination"]
-			text = drop_text(destination, track.gate)
+		var contract_id := String(_drag["contract"])
+		var contract := flights.contract_of(contract_id)
+		var current := BusGatePairing.stand_id_of(contract)
+		var bar_gate := String(_drag["gate"])
+		if track.home:
+			if bar_gate != current and track.gate == current:
+				text = _already_future_text(track.gate)
+			elif bar_gate != current and track.gate == bar_gate:
+				text = _active_split_text(bar_gate, current)
+			else:
+				text = tr("Drop the flight on another gate's row.")
+		else:
+			var destination := String(contract["destination"])
+			var today := GameCalendar.day_of(flights.tick, flights.epoch)
+			var occ := FlightTimetable.occurrence_id(contract_id, today)
+			var future_only := flights.state_of(occ) > FlightSim.State.SCHEDULED
+			text = drop_text(destination, track.gate, future_only)
 	if message.text != text:
 		message.text = text
+
+
+func _already_future_text(gate_id: String) -> String:
+	var msg := (
+		"Stand {gate} is already this flight's future stand."
+		if BusGatePairing.is_remote_stand_id(gate_id)
+		else "Gate {gate} is already this flight's future gate."
+	)
+	return tr(msg).format({"gate": gate_id})
+
+
+func _active_split_text(today_gate: String, future_gate: String) -> String:
+	var today_lbl := (
+		tr("Remote {gate}", "remote stand name").format({"gate": today_gate})
+		if BusGatePairing.is_remote_stand_id(today_gate)
+		else tr("Gate {gate}", "gate name").format({"gate": today_gate})
+	)
+	var future_lbl := (
+		tr("Remote {gate}", "remote stand name").format({"gate": future_gate})
+		if BusGatePairing.is_remote_stand_id(future_gate)
+		else tr("Gate {gate}", "gate name").format({"gate": future_gate})
+	)
+	# gdlint:ignore = max-line-length
+	return tr("Today's flight is active at {today}; future days use {future}.").format(
+		{"today": today_lbl, "future": future_lbl}
+	)
 
 
 func _on_dropped(track: PlannerTrack, drag: Dictionary) -> void:

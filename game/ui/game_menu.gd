@@ -55,6 +55,10 @@ const ESC_KEY := "Esc"
 ## file-only-off-by-de). With one, the Settings page holds its switch and the
 ## Open log folder button; without one it holds neither.
 @export var quit_log: QuitLogRecorder
+## Optional: the frame-hitch log (decision hitchlog-lag-spike-telemetry-ships-
+## under-game-telemetry-defa). With one, the Settings page holds its switch
+## beside Quit log.
+@export var hitch_log: HitchLogRecorder
 ## Optional: the play camera whose angle preset the Settings selector drives.
 ## Falls back to sibling `../TycoonCamera` when left unset.
 @export var camera: TycoonCamera
@@ -118,6 +122,8 @@ var _credits_dialog: CreditsDialog
 var _camera_angle_label: Label
 var _quit_log_switch: CheckButton
 var _quit_log_note: Label
+var _hitch_log_switch: CheckButton
+var _hitch_log_note: Label
 var _open_log_btn: Button
 var _settings_back: Button
 var _load_back: Button
@@ -432,6 +438,12 @@ func _show() -> void:
 	_credits_btn = _button(_settings_page, "Credits", "Credits", _on_credits_pressed)
 	if quit_log != null:
 		_add_quit_log_controls()
+	if hitch_log != null:
+		_add_hitch_log_controls()
+	if quit_log != null or hitch_log != null:
+		_open_log_btn = _button(
+			_settings_page, "OpenLogFolder", tr("Open log folder"), _on_open_log_folder
+		)
 	_settings_back = _button(_settings_page, "Back", tr("Back"), press_back)
 	_load_page = _page("LoadPage", tr("Load", "menu"))
 	_load_page.visible = false
@@ -475,8 +487,7 @@ func _show() -> void:
 	dialog_changed.emit(true)
 
 
-## The quit log's switch, the one line saying what it records, and the button
-## that opens its folder.
+## The quit log's switch and the one line saying what it records.
 func _add_quit_log_controls() -> void:
 	_quit_log_switch = CheckButton.new()
 	_quit_log_switch.name = "QuitLog"
@@ -494,9 +505,26 @@ func _add_quit_log_controls() -> void:
 		"Records where you stop playing: the day, money, stars, builds, flights and alerts, never what you click or type. The file stays on this computer and nothing is sent."
 	)
 	_settings_page.add_child(_quit_log_note)
-	_open_log_btn = _button(
-		_settings_page, "OpenLogFolder", tr("Open log folder"), _on_open_log_folder
+
+
+## The hitch log's switch and the one line saying what it records.
+func _add_hitch_log_controls() -> void:
+	_hitch_log_switch = CheckButton.new()
+	_hitch_log_switch.name = "HitchLog"
+	_hitch_log_switch.text = tr("Hitch log")
+	_hitch_log_switch.focus_mode = Control.FOCUS_NONE
+	_hitch_log_switch.button_pressed = hitch_log.is_enabled()
+	_hitch_log_switch.toggled.connect(_on_hitch_log_toggled)
+	_settings_page.add_child(_hitch_log_switch)
+	_hitch_log_note = Label.new()
+	_hitch_log_note.name = "HitchLogNote"
+	_hitch_log_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hitch_log_note.custom_minimum_size = Vector2(MENU_SIZE.x - 40.0, 0.0)
+	_hitch_log_note.text = tr(
+		# gdlint:ignore = max-line-length
+		"Records subsystem timings whenever a frame takes longer than 33 ms, never what you click or type. The file stays on this computer and nothing is sent."
 	)
+	_settings_page.add_child(_hitch_log_note)
 
 
 func _on_quit_log_toggled(on: bool) -> void:
@@ -508,12 +536,25 @@ func _on_quit_log_toggled(on: bool) -> void:
 	_set_status_spec({"kind": &"quit_log_error", "args": {"path": quit_log.log_dir}})
 
 
-## Opens the quit log folder in the system's file browser, making it first so a
-## player who has never switched the log on still gets a folder.
-func _on_open_log_folder() -> void:
-	if quit_log == null:
+func _on_hitch_log_toggled(on: bool) -> void:
+	if hitch_log == null or hitch_log.set_enabled(on):
 		return
-	var folder := QuitLog.folder(quit_log.log_dir)
+	var switch: CheckButton = _settings_page.get_node("HitchLog")
+	switch.set_pressed_no_signal(false)
+	_set_status_spec({"kind": &"hitch_log_error", "args": {"path": hitch_log.log_dir}})
+
+
+## Opens the telemetry log folder in the system's file browser, making it first
+## so a player who has never switched a log on still gets a folder.
+func _on_open_log_folder() -> void:
+	var dir := ""
+	if quit_log != null:
+		dir = quit_log.log_dir
+	elif hitch_log != null:
+		dir = hitch_log.log_dir
+	else:
+		return
+	var folder := QuitLog.folder(dir)
 	DirAccess.make_dir_recursive_absolute(folder)
 	var err: Variant = open_folder.call(folder)
 	if err is int and err != OK:
@@ -592,6 +633,10 @@ func _render_status() -> void:
 	match _status_spec.get("kind", &""):
 		&"quit_log_error":
 			text = tr("Could not start the quit log in {path}").format(_status_spec.get("args", {}))
+		&"hitch_log_error":
+			text = tr("Could not start the hitch log in {path}").format(
+				_status_spec.get("args", {})
+			)
 		&"log_folder_error":
 			text = tr("Could not open the log folder: {path}").format(_status_spec.get("args", {}))
 		&"save_refused":
@@ -719,6 +764,8 @@ func _perform_exit() -> void:
 	var target := _exit_target
 	if quit_log != null:
 		quit_log.stop(QuitLogRecorder.REASON_QUIT_MENU)
+	if hitch_log != null:
+		hitch_log.stop(HitchLogRecorder.REASON_QUIT_MENU)
 	close()
 	if target == ExitTarget.MAIN_MENU:
 		if change_scene.is_valid():
@@ -755,6 +802,8 @@ func _free_layer() -> void:
 	_credits_dialog = null
 	_quit_log_switch = null
 	_quit_log_note = null
+	_hitch_log_switch = null
+	_hitch_log_note = null
 	_open_log_btn = null
 	_settings_back = null
 	_load_back = null
@@ -957,6 +1006,13 @@ func _retranslate() -> void:
 		_quit_log_note.text = tr(
 			# gdlint:ignore = max-line-length
 			"Records where you stop playing: the day, money, stars, builds, flights and alerts, never what you click or type. The file stays on this computer and nothing is sent."
+		)
+	if _hitch_log_switch != null:
+		_hitch_log_switch.text = tr("Hitch log")
+	if _hitch_log_note != null:
+		_hitch_log_note.text = tr(
+			# gdlint:ignore = max-line-length
+			"Records subsystem timings whenever a frame takes longer than 33 ms, never what you click or type. The file stays on this computer and nothing is sent."
 		)
 	if _open_log_btn != null:
 		_open_log_btn.text = tr("Open log folder")

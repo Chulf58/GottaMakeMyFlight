@@ -57,7 +57,8 @@ func test_a_move_across_an_issue_boundary_issues_nothing_early() -> void:
 	for state in FlightSim.STATE_COUNT:
 		assert_int(sim.state_start("X-d0", state)).is_equal(long[state])
 	assert_int(long[0]).is_greater_equal(issue)
-	# Back to C after the issue: the issued day keeps gate D and its long times.
+	# Back to C once X-d0 is approaching: the active day keeps gate D and its long times.
+	TestFlightTaxiPairs.run_to(sim, sim.state_start("X-d0", FlightSim.State.APPROACH))
 	assert_bool(sim.reassign_gate("X", "C")).is_true()
 	assert_array(sim.contract_of("X")["taxi"]).is_equal(TaxiTimes.BASE)
 	assert_int(sim.state_start("X-d0", FlightSim.State.SCHEDULED)).is_equal(long[0])
@@ -73,6 +74,7 @@ func test_an_occurrence_prunes_by_its_own_starts_after_its_taxi_out_shortened() 
 	assert_bool(sim.accept_contract(TestFlightContracts.terms("X", DEPARTS))).is_true()
 	assert_bool(sim.reassign_gate("X", "D")).is_true()
 	TestFlightTaxiPairs.run_to(sim, FlightTimetable.issue_tick(sim.contract_of("X"), 0, 0))
+	TestFlightTaxiPairs.run_to(sim, sim.state_start("X-d0", FlightSim.State.APPROACH))
 	assert_bool(sim.reassign_gate("X", "C")).is_true()
 	var own := sim.state_start("X-d0", FlightSim.State.DEPARTED)
 	var by_contract := FlightTimetable.starts_for(sim.contract_of("X"), 0, 0)
@@ -112,6 +114,7 @@ func test_an_occurrence_dropped_from_landed_is_unknown_not_rebuilt_from_its_cont
 	var flown: Array[int] = []
 	for state in FlightSim.STATE_COUNT:
 		flown.append(sim.state_start("X-d0", state))
+	TestFlightTaxiPairs.run_to(sim, sim.state_start("X-d0", FlightSim.State.APPROACH))
 	assert_bool(sim.reassign_gate("X", "C")).is_true()
 	var by_contract := FlightTimetable.starts_for(sim.contract_of("X"), 0, 0)
 	assert_int(by_contract[0]).is_not_equal(flown[0])

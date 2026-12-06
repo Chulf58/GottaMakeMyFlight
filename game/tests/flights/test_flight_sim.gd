@@ -50,7 +50,7 @@ func _on_doors(_id: String, clock: SimClock) -> void:
 func _run_to_tick(clock: SimClock, target: int) -> void:
 	var guard := 0
 	while clock.tick < target and guard < 100000:
-		clock.advance(SimClock.STEP / clock.speed)
+		clock.advance(SimClock.STEP / clock.speed_multiplier())
 		guard += 1
 	assert_int(clock.tick).is_equal(target)
 
@@ -103,8 +103,8 @@ func test_transitions_land_on_the_same_sim_ticks_at_1x_and_3x() -> void:
 	assert_array(_changes).is_equal(_transitions())
 	var frames_3x := _run_real_time(3)
 	assert_array(_changes).is_equal(_transitions())
-	# Three times the speed needs about a third of the frames.
-	assert_int(absi(frames_1x - frames_3x * 3)).is_less_equal(9)
+	# Speed 3 (4.5x) needs about 1/4.5 of the frames.
+	assert_int(absi(frames_1x - roundi(frames_3x * SimClock.rate_for(3)))).is_less_equal(9)
 
 
 func test_pause_freezes_the_state() -> void:
@@ -234,3 +234,55 @@ func test_snapshot_rejects_numbers_that_are_only_nearly_whole() -> void:
 		assert_bool(target.from_snapshot(bad)).is_false()
 		assert_int(target.flight_ids().size()).is_equal(0)
 		assert_int(target.tick).is_equal(0)
+
+
+func test_reassign_gate_moves_scheduled_occurrence_immediately_and_checks_day0_clash() -> void:
+	var clock := _new_clock()
+	var sim := _new_sim(clock)
+	sim.gate_source = func() -> Array[String]: return ["A", "B", "C"]
+	sim.open_airport()
+	var changed_count := [0]
+	sim.flights_changed.connect(func() -> void: changed_count[0] += 1)
+	assert_bool(sim.accept_contract(TestFlightContracts.terms("X", 600))).is_true()
+	_run_to_tick(clock, 200)
+	assert_int(sim.state_of("X-d0")).is_equal(FlightSim.State.SCHEDULED)
+	assert_str(sim.flight_gate("X-d0")).is_equal("A")
+	# A one-off on gate C on day 0 blocks moving X (with SCHEDULED X-d0) onto gate C.
+	var clash_starts := FlightSim.schedule_starts(GameCalendar.tick_at(0, 10 * 60, 0) - 2740)
+	assert_bool(sim.add_flight("ONE1", clash_starts, "C")).is_true()
+	assert_str(sim.reassign_problem("X", "C")).contains("clashes with flight ONE1 at gate C")
+	assert_bool(sim.reassign_gate("X", "C")).is_false()
+	assert_str(sim.flight_gate("X-d0")).is_equal("A")
+	# Gate B is free: moving X to B immediately reassigns X-d0's gate, stand, and starts.
+	assert_bool(sim.reassign_gate("X", "B")).is_true()
+	assert_int(changed_count[0]).is_equal(1)
+	assert_str(sim.flight_gate("X-d0")).is_equal("B")
+	assert_str(sim.flight_stand_id("X-d0")).is_equal("B")
+	assert_dict(sim.flight_stand("X-d0")).is_equal(sim.stand_grounds()["B"]["stand"])
+	assert_int(sim.state_start("X-d0", FlightSim.State.SCHEDULED)).is_equal(
+		FlightTimetable.starts_for(sim.contract_of("X"), 0, 0)[FlightSim.State.SCHEDULED]
+	)
+	# Gate A is now free for a new contract overlapping 10:00-11:02 on day 0.
+	assert_str(sim.accept_gate(TestFlightContracts.terms("Y", 630))).is_equal("A")
+	# Snapshot round-trips cleanly with the moved SCHEDULED occurrence.
+	var data: Dictionary = JSON.parse_string(JSON.stringify(sim.to_snapshot()))
+	var loaded := _new_sim(_new_clock())
+	loaded.gate_source = sim.gate_source
+	assert_bool(loaded.from_snapshot(data)).is_true()
+	assert_str(loaded.flight_gate("X-d0")).is_equal("B")
+
+
+func test_reassign_gate_keeps_approaching_and_boarded_occurrences_at_old_gate() -> void:
+	for target_state in [
+		FlightSim.State.APPROACH, FlightSim.State.AT_STAND, FlightSim.State.BOARDING
+	]:
+		var clock := _new_clock()
+		var sim := _new_sim(clock)
+		sim.gate_source = func() -> Array[String]: return ["A", "B", "C"]
+		sim.open_airport()
+		assert_bool(sim.accept_contract(TestFlightContracts.terms("X", 600))).is_true()
+		_run_to_tick(clock, sim.state_start("X-d0", target_state))
+		assert_int(sim.state_of("X-d0")).is_equal(target_state)
+		assert_bool(sim.reassign_gate("X", "C")).is_true()
+		assert_str(sim.flight_gate("X-d0")).is_equal("A")
+		assert_str(sim.contract_of("X")["gate"]).is_equal("C")

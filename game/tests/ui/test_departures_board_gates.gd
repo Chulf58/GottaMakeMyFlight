@@ -77,15 +77,35 @@ func test_departures_rows_have_no_inline_gate_buttons_and_planner_moves_contract
 	)
 
 
-func test_an_occurrence_already_issued_keeps_its_gate_after_a_move() -> void:
+func test_an_issued_scheduled_occurrence_moves_immediately() -> void:
 	_three_gates()
 	_accept_x_and_y()
 	_run_to(FlightTimetable.issue_tick(_sim.contract_of("Y"), 0, 0))
+	assert_int(_sim.state_of("Y-d0")).is_equal(FlightSim.State.SCHEDULED)
+	assert_str(_sim.flight_gate("Y-d0")).is_equal("B")
+	_planner.bar_button("Y", 0).pressed.emit()
+	(_planner.part("Move_C") as Button).pressed.emit()
+	assert_str(_sim.flight_gate("Y-d0")).is_equal("C")
+	assert_str(_sim.contract_of("Y")["gate"]).is_equal("C")
+	assert_str(_planner.message_text()).is_equal(
+		DeparturesBoard.MOVED_TEXT.format({"destination": "Rome", "gate": "C"})
+	)
+
+
+func test_an_approaching_occurrence_keeps_its_gate_today_and_moves_tomorrow() -> void:
+	_three_gates()
+	_accept_x_and_y()
+	_run_to(FlightTimetable.issue_tick(_sim.contract_of("Y"), 0, 0))
+	_run_to(_sim.state_start("Y-d0", FlightSim.State.APPROACH))
+	assert_int(_sim.state_of("Y-d0")).is_equal(FlightSim.State.APPROACH)
 	assert_str(_sim.flight_gate("Y-d0")).is_equal("B")
 	_planner.bar_button("Y", 0).pressed.emit()
 	(_planner.part("Move_C") as Button).pressed.emit()
 	assert_str(_sim.flight_gate("Y-d0")).is_equal("B")
 	assert_str(_sim.contract_of("Y")["gate"]).is_equal("C")
+	assert_str(_planner.message_text()).is_equal(
+		DeparturesBoard.MOVED_FUTURE_TEXT.format({"destination": "Rome", "gate": "C"})
+	)
 
 
 func test_a_clash_with_an_issued_flight_names_it_by_time_and_destination() -> void:

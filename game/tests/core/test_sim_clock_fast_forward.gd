@@ -120,7 +120,7 @@ func test_a_listener_that_pauses_stops_a_3x_frame_on_its_tick() -> void:
 	print("paused in a 3x frame: tick=%d alpha=%f" % [clock.tick, clock.alpha])
 	assert_int(clock.tick).is_equal(3)
 	assert_float(clock.alpha).is_less(1.0)
-	# Control: the frame had steps to spare (12 owed, 10 allowed).
+	# Control: the frame had steps to spare (18 owed, 10 allowed).
 	clock.set_paused(false)
 	clock.advance(0.2)
 	assert_int(clock.tick).is_equal(3 + SimClock.MAX_STEPS_PER_FRAME)
@@ -139,6 +139,32 @@ func test_the_leftover_at_the_stop_is_rescaled_at_once() -> void:
 	assert_int(clock.tick).is_equal(1)
 	clock.advance(SimClock.STEP * 0.1)
 	assert_int(clock.tick).is_equal(2)
+
+
+func test_the_leftover_at_the_stop_is_rescaled_to_speed_3_rate() -> void:
+	var clock := _new_clock()
+	clock.set_speed(3)
+	clock.fast_forward_source = _source_at(1)
+	clock.advance(SimClock.STEP * 1.5 / SimClock.FAST_FORWARD_SPEED)
+	assert_int(clock.tick).is_equal(1)
+	var expected_alpha := 0.5 * SimClock.rate_for(3) / SimClock.FAST_FORWARD_SPEED
+	assert_float(clock.alpha).is_equal_approx(expected_alpha, 0.0001)
+	clock.advance(SimClock.STEP * (0.9 - expected_alpha) / SimClock.rate_for(3))
+	assert_int(clock.tick).is_equal(1)
+	clock.advance(SimClock.STEP * 0.2 / SimClock.rate_for(3))
+	assert_int(clock.tick).is_equal(2)
+
+
+func test_stopping_after_ten_fast_ticks_runs_remaining_player_ticks() -> void:
+	var clock := _new_clock()
+	clock.set_speed(3)
+	# Stop on tick 12 of a 40-tick fast frame: 28 fast ticks remain, which is
+	# 28 * 4.5 / 120 = 1.05 player-speed ticks -> runs tick 13 and leaves 0.05.
+	clock.fast_forward_source = _source_at(12)
+	clock.advance(SimClock.STEP * 40.0 / SimClock.FAST_FORWARD_SPEED)
+	assert_int(clock.tick).is_equal(13)
+	assert_float(clock.alpha).is_equal_approx(0.05, 0.001)
+	assert_bool(clock.is_fast_forwarding()).is_false()
 
 
 func test_the_fast_forward_stops_on_the_stop_tick() -> void:
@@ -164,7 +190,8 @@ func test_after_the_stop_the_clock_runs_at_the_player_speed_again() -> void:
 	var at_stop := clock.tick
 	_frames(clock, 60)
 	print("after the stop: %d ticks in a second" % (clock.tick - at_stop))
-	assert_int(absi(clock.tick - at_stop - 3 * SimClock.TICK_RATE)).is_less_equal(1)
+	var expected := int(round(SimClock.rate_for(3) * SimClock.TICK_RATE))
+	assert_int(absi(clock.tick - at_stop - expected)).is_less_equal(1)
 	assert_bool(clock.is_fast_forwarding()).is_false()
 	assert_int(clock.speed).is_equal(3)
 

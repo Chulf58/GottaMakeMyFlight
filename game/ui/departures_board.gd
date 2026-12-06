@@ -30,7 +30,9 @@ const TOMORROW_HEADING := "Tomorrow"
 const EMPTY_TEXT := "No flights scheduled"
 const NONE_TEXT := "None"
 ## Shared msgids for FlightPlanner / PlannerDrag and their tests.
-const MOVED_TEXT := "{destination} now uses gate {gate} for the days not yet issued"
+const MOVED_TEXT := "{destination} moved to gate {gate}"
+# gdlint:ignore = max-line-length
+const MOVED_FUTURE_TEXT := "{destination} now uses gate {gate} from tomorrow (today's flight is already active)"
 const BUSY_TEXT := "Gate {gate} is busy when this flight needs it"
 const END_PROMPT := "End this contract?"
 const ENDED_TEXT := "{destination} contract ended. Flights already booked still fly"
@@ -531,6 +533,7 @@ func _watch_flights() -> void:
 		_watched_flights.contract_ended.connect(_bump_flights_rev_1)
 		_watched_flights.snapshot_loaded.connect(_bump_flights_rev_0)
 		_watched_flights.planning_changed.connect(_bump_flights_rev_0)
+		_watched_flights.flights_changed.connect(_bump_flights_rev_0)
 		_watched_flights.spur_moved.connect(_bump_flights_rev_1)
 
 
@@ -547,6 +550,8 @@ func _disconnect_flights(f: FlightSim) -> void:
 		f.snapshot_loaded.disconnect(_bump_flights_rev_0)
 	if f.planning_changed.is_connected(_bump_flights_rev_0):
 		f.planning_changed.disconnect(_bump_flights_rev_0)
+	if f.flights_changed.is_connected(_bump_flights_rev_0):
+		f.flights_changed.disconnect(_bump_flights_rev_0)
 	if f.spur_moved.is_connected(_bump_flights_rev_1):
 		f.spur_moved.disconnect(_bump_flights_rev_1)
 
@@ -850,28 +855,39 @@ static func move_outcome(sim: FlightSim, contract_id: String, gate_id: String) -
 	sim.reassign_gate(contract_id, gate_id)
 	var moved_contract := sim.contract_of(contract_id)
 	var destination: String = moved_contract["destination"]
+	var today := GameCalendar.day_of(sim.tick, sim.epoch)
+	var occ := FlightTimetable.occurrence_id(contract_id, today)
+	var future_only := (
+		sim.state_of(occ) >= 0
+		and (
+			sim.flight_gate(occ) != String(moved_contract["gate"])
+			or sim.flight_stand_id(occ) != BusGatePairing.stand_id_of(moved_contract)
+		)
+	)
 	if BusGatePairing.is_remote_contract(moved_contract):
+		var remote_msg := (
+			# gdlint:ignore = max-line-length
+			"{destination} now uses stand {stand} (Bus {gate}) from tomorrow (today's flight is already active)"
+			if future_only
+			else "{destination} moved to stand {stand} (Bus {gate})"
+		)
 		return {
 			"moved": true,
 			"text":
-			(
-				TranslationServer
-				. translate(
-					"{destination} now uses stand {stand} (Bus {gate}) for the days not yet issued"
-				)
-				. format(
-					{"destination": destination, "stand": gate_id, "gate": moved_contract["gate"]}
-				)
+			TranslationServer.translate(remote_msg).format(
+				{"destination": destination, "stand": gate_id, "gate": moved_contract["gate"]}
 			),
 		}
+	var msg := (
+		# gdlint:ignore = max-line-length
+		"{destination} now uses gate {gate} from tomorrow (today's flight is already active)"
+		if future_only
+		else "{destination} moved to gate {gate}"
+	)
 	return {
 		"moved": true,
 		"text":
-		(
-			TranslationServer
-			. translate("{destination} now uses gate {gate} for the days not yet issued")
-			. format({"destination": destination, "gate": gate_id})
-		),
+		TranslationServer.translate(msg).format({"destination": destination, "gate": gate_id}),
 	}
 
 
