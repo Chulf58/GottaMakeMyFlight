@@ -5,7 +5,12 @@ extends GdUnitTestSuite
 ## and SE Toon City urban zoning and connecting road-spur bounds.
 
 const SHADER_PATH := "res://shaders/airfield_ground_toon.gdshader"
+const TAXI_SHADER_PATH := "res://shaders/taxi_paving_toon.gdshader"
+const APRON_SHADER_PATH := "res://shaders/apron_concrete_toon.gdshader"
+const RAIN_SHADER_PATH := "res://shaders/weather_rain_streak.gdshader"
 const MATERIAL_PATH := "res://assets/airside/materials/airfield_ground_toon.tres"
+const TAXI_MATERIAL_PATH := "res://assets/airside/materials/taxi_paving_toon.tres"
+const APRON_MATERIAL_PATH := "res://assets/airside/materials/apron_concrete_toon.tres"
 const STARTER := preload("res://landside/starter_landside.tres")
 
 var _shader: Shader
@@ -64,6 +69,9 @@ func test_shader_uniform_contract_and_title_backdrop_isolation() -> void:
 		"urban_road_asphalt": TYPE_COLOR,
 		"urban_road_edge": TYPE_COLOR,
 		"urban_road_dash": TYPE_COLOR,
+		"weather_wetness": TYPE_FLOAT,
+		"weather_cloud_shadow": TYPE_FLOAT,
+		"weather_cloud_offset": TYPE_VECTOR2,
 	}
 	for uname: String in expected_types.keys():
 		(
@@ -107,6 +115,106 @@ func test_shader_uniform_contract_and_title_backdrop_isolation() -> void:
 	var backdrop_surround: Variant = backdrop_mat.get_shader_parameter("show_landside_surround")
 	assert_that(backdrop_surround).is_not_null()
 	assert_float(float(backdrop_surround)).is_equal_approx(0.0, 0.001)
+	assert_float(float(backdrop_mat.get_shader_parameter("weather_wetness"))).is_equal_approx(
+		0.0, 0.001
+	)
+	assert_float(float(backdrop_mat.get_shader_parameter("weather_cloud_shadow"))).is_equal_approx(
+		0.0, 0.001
+	)
+
+	var taxi_tres := load(TAXI_MATERIAL_PATH) as ShaderMaterial
+	var aprons := _title_backdrop.diorama_root().get_node("ApronsAndTaxiways") as MeshInstance3D
+	assert_object(aprons).is_not_null()
+	var paving_mat := aprons.mesh.surface_get_material(0) as ShaderMaterial
+	assert_object(paving_mat).is_not_null()
+	assert_object(paving_mat).is_not_same(taxi_tres)
+	assert_float(float(paving_mat.get_shader_parameter("weather_wetness"))).is_equal_approx(
+		0.0, 0.001
+	)
+	assert_float(float(paving_mat.get_shader_parameter("weather_cloud_shadow"))).is_equal_approx(
+		0.0, 0.001
+	)
+
+	var runway := _title_backdrop.diorama_root().get_node("RunwayMedium") as MeshInstance3D
+	assert_object(runway).is_not_null()
+	var runway_mat := runway.mesh.surface_get_material(0) as ShaderMaterial
+	assert_object(runway_mat).is_not_null()
+	assert_object(runway_mat).is_not_same(taxi_tres)
+	assert_float(float(runway_mat.get_shader_parameter("weather_wetness"))).is_equal_approx(
+		0.0, 0.001
+	)
+	assert_float(float(runway_mat.get_shader_parameter("weather_cloud_shadow"))).is_equal_approx(
+		0.0, 0.001
+	)
+
+	var prev_ground_wet: Variant = _material.get_shader_parameter("weather_wetness")
+	var prev_taxi_wet: Variant = taxi_tres.get_shader_parameter("weather_wetness")
+	_material.set_shader_parameter("weather_wetness", 0.85)
+	taxi_tres.set_shader_parameter("weather_wetness", 0.85)
+	assert_float(float(backdrop_mat.get_shader_parameter("weather_wetness"))).is_equal_approx(
+		0.0, 0.001
+	)
+	assert_float(float(paving_mat.get_shader_parameter("weather_wetness"))).is_equal_approx(
+		0.0, 0.001
+	)
+	_material.set_shader_parameter("weather_wetness", prev_ground_wet)
+	taxi_tres.set_shader_parameter("weather_wetness", prev_taxi_wet)
+
+
+func test_all_exterior_weather_shaders_and_rain_streak_compile_cleanly() -> void:
+	var exterior_paths := [SHADER_PATH, TAXI_SHADER_PATH, APRON_SHADER_PATH]
+	for path: String in exterior_paths:
+		var sh := load(path) as Shader
+		assert_object(sh).override_failure_message("failed load: %s" % path).is_not_null()
+		assert_bool(sh.get_rid().is_valid()).is_true()
+		var u_types := {}
+		for entry in sh.get_shader_uniform_list():
+			u_types[String(entry["name"])] = int(entry["type"])
+		assert_int(int(u_types.get("weather_wetness", -1))).is_equal(TYPE_FLOAT)
+		assert_int(int(u_types.get("weather_cloud_shadow", -1))).is_equal(TYPE_FLOAT)
+		assert_int(int(u_types.get("weather_cloud_offset", -1))).is_equal(TYPE_VECTOR2)
+		assert_float(_parse_uniform_float_default(sh.code, "weather_wetness")).is_equal_approx(
+			0.0, 0.001
+		)
+		assert_float(_parse_uniform_float_default(sh.code, "weather_cloud_shadow")).is_equal_approx(
+			0.0, 0.001
+		)
+		assert_bool(sh.code.contains("render_mode diffuse_lambert, specular_disabled;")).is_true()
+		assert_bool(sh.code.contains("SPECULAR = 0.0;")).is_true()
+		assert_bool(sh.code.contains("ATTENUATION")).is_true()
+		assert_bool(sh.code.contains("LIGHT_COLOR")).is_true()
+		assert_bool(sh.code.contains("weather_puddle_mask")).is_true()
+		assert_bool(sh.code.contains("weather_cloud_mask")).is_true()
+
+	var apron_mat := load(APRON_MATERIAL_PATH) as ShaderMaterial
+	assert_object(apron_mat).is_not_null()
+	assert_object(apron_mat.shader).is_not_null()
+
+	var rain_shader := load(RAIN_SHADER_PATH) as Shader
+	assert_object(rain_shader).is_not_null()
+	assert_bool(rain_shader.get_rid().is_valid()).is_true()
+	(
+		assert_bool(
+			rain_shader.code.contains("render_mode unshaded, cull_disabled, depth_draw_never;")
+		)
+		. is_true()
+	)
+	assert_bool(rain_shader.code.contains("discard;")).is_true()
+	var rain_types := {}
+	for entry in rain_shader.get_shader_uniform_list():
+		rain_types[String(entry["name"])] = int(entry["type"])
+	var expected_rain := {
+		"indoor_mask": TYPE_OBJECT,
+		"grid_origin": TYPE_VECTOR2,
+		"grid_inv_size": TYPE_VECTOR2,
+		"mask_enabled": TYPE_FLOAT,
+		"rain_alpha": TYPE_FLOAT,
+		"streak_color": TYPE_COLOR,
+		"indoor_cutoff_y": TYPE_FLOAT,
+	}
+	for rname: String in expected_rain.keys():
+		assert_bool(rain_types.has(rname)).is_true()
+		assert_int(int(rain_types[rname])).is_equal(int(expected_rain[rname]))
 
 
 func test_south_verge_trim_masks_all_nine_parking_pads_and_keeps_airfield_intact() -> void:
