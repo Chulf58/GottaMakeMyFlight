@@ -144,3 +144,26 @@ func test_roof_view_spawns_textured_props_on_terminal_and_hides_in_cutaway() -> 
 	assert_bool(details.visible).is_false()
 	roof.draw_level(0.0)
 	assert_bool(details.visible).is_true()
+
+
+func test_checkin_and_info_desk_floor_props_clear_customer_front_zone() -> void:
+	var grid := _enclosed_grid(Vector2i(14, 12), Rect2i(2, 2, 10, 8))
+	var info_id := grid.apply(BuildEdit.place_object(&"info_desk", Vector2i(3, 4), 0)).object_id
+	var checkin_id := (
+		grid.apply(BuildEdit.place_object(&"checkin_desk", Vector2i(7, 4), 0)).object_id
+	)
+	assert_int(info_id).is_greater(0)
+	assert_int(checkin_id).is_greater(0)
+
+	var view := auto_free(BuildView.new()) as BuildView
+	add_child(view)
+	view.refresh(grid)
+
+	for id: int in [info_id, checkin_id]:
+		var node := view.object_node(id)
+		var dressing := node.get_node_or_null("Dressing")
+		assert_object(dressing).is_not_null()
+		for prop in dressing.get_children():
+			var p3 := prop as Node3D
+			if p3 != null and p3.position.y < 0.5:
+				assert_float(p3.position.z).is_less_equal(0.45)

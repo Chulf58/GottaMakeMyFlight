@@ -974,7 +974,9 @@ func _is_remote_flight(flight_id: String) -> bool:
 
 ## Whether `p` is physically outdoors without overhead terminal or jet-bridge cover.
 func is_exposed_outdoors(p: Passenger) -> bool:
-	if p == null:
+	if p == null or p.is_moving():
+		return false
+	if grid != null and grid.in_bounds(p.at) and grid.is_indoor(p.at) and not _at_any_door_cell(p):
 		return false
 	var outdoors := false
 	if p.stage == Passenger.Stage.MISSED:
@@ -994,7 +996,7 @@ func is_exposed_outdoors(p: Passenger) -> bool:
 			)
 		elif p.walking_outside():
 			outdoors = not (p.stage == Passenger.Stage.DEPLANING and _is_docked_bridge(p))
-	return outdoors and not _apron_point_is_indoor(p)
+	return outdoors and not _apron_point_is_indoor(p) and not _near_doorway_threshold(p)
 
 
 ## Whether `p` hurries at `RAIN_HURRY_MULT` in outdoor simulated rain (excludes
@@ -1019,6 +1021,37 @@ func _apron_point_is_indoor(p: Passenger) -> bool:
 		return false
 	var cell := grid.world_to_cell(p.apron_position())
 	return grid.in_bounds(cell) and grid.is_indoor(cell)
+
+
+func _at_any_door_cell(p: Passenger) -> bool:
+	if grid == null or layout == null:
+		return false
+	for door_id: int in layout.entrances:
+		if layout.door_cell(grid, door_id) == p.at:
+			return true
+	for door_id: int in layout.exits:
+		if layout.door_cell(grid, door_id) == p.at:
+			return true
+	return false
+
+
+func _near_doorway_threshold(p: Passenger) -> bool:
+	if grid == null or layout == null or p.apron.is_empty():
+		return false
+	var pos := p.apron_position()
+	for door_list in [layout.entrances, layout.exits]:
+		for door_id: int in door_list:
+			var door_cell := layout.door_cell(grid, door_id)
+			if not grid.in_bounds(door_cell):
+				continue
+			var out := layout.door_outward(grid, door_id)
+			var edge := grid.cell_to_world(door_cell) + Vector3(out.x, 0.0, out.y) * 0.5
+			var rel := Vector2(pos.x - edge.x, pos.z - edge.z)
+			var along := rel.dot(Vector2(out.x, out.y))
+			var across := absf(rel.dot(Vector2(-out.y, out.x)))
+			if across < 0.75 and along >= -0.55 and along <= 0.55:
+				return true
+	return false
 
 
 ## Mood and the lateness forecast, once a simulated second per passenger.

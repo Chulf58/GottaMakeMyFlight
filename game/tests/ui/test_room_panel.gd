@@ -226,3 +226,28 @@ func test_the_panel_scrolls_when_constrained_and_restores_natural_height_when_fr
 	assert_int(scroll.vertical_scroll_mode).is_equal(ScrollContainer.SCROLL_MODE_DISABLED)
 	assert_float(scroll.custom_minimum_size.y).is_equal(0.0)
 	assert_float(panel.size.y).is_equal_approx(natural_h, 1.0)
+
+
+func test_viewport_resize_immediately_repositions_panel() -> void:
+	_cafe(Rect2i(3, 3, 2, 2))
+	_mode.set_tool(BuildMode.Tool.NONE)
+	_mode.update_room_focus(_mode.grid.cell_to_world(Vector2i(4, 4)))
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var panel := _menu.room_panel()
+	assert_bool(panel.visible).is_true()
+	var pos_1280 := panel.position
+	assert_float(panel.get_global_rect().end.x).is_equal_approx(
+		1280.0 - float(HudLayout.MARGIN), 1.0
+	)
+
+	# Resize viewport and verify RoomPanel moves immediately on size_changed
+	# without waiting for _process().
+	panel.set_process(false)
+	_port.size = Vector2i(1024, 600)
+	var new_rect := panel.get_global_rect()
+	assert_bool(panel.position.is_equal_approx(pos_1280)).is_false()
+	assert_float(new_rect.end.x).is_equal_approx(1024.0 - float(HudLayout.MARGIN), 1.0)
+	assert_float(new_rect.end.y).is_less_equal(600.0 - float(HudLayout.MARGIN) + 1.0)
+	panel.set_process(true)

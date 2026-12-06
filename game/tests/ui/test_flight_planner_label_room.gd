@@ -167,3 +167,63 @@ func test_a_disabled_bars_label_takes_the_disabled_text_from_the_theme() -> void
 	assert_bool(label.has_theme_color_override("font_color")).is_false()
 	assert_object(label.get_theme_color("font_color")).is_equal(off)
 	assert_object(off).is_not_equal(x.get_theme_color("font_color"))
+
+
+func test_narrow_pre_tick_bar_expands_label_past_tick_for_destination() -> void:
+	await _boot(Vector2i(1280, 720))
+	var rome_terms := TestFlightContracts.terms("R", 660)
+	rome_terms["destination"] = "Rome"
+	assert_bool(_sim.accept_contract(rome_terms)).is_true()
+	_planner.refresh()
+	await await_idle_frame()
+	await await_idle_frame()
+
+	var bar := _planner.bar_button("R", 0)
+	assert_object(bar).is_not_null()
+	assert_str(bar.gate).is_equal("B")
+	var tick := bar.find_child("DepartureTick", false, false) as Control
+	var label := FlightPlanner.bar_label(bar)
+	assert_object(tick).is_not_null()
+	assert_object(label).is_not_null()
+
+	# Move the departure tick early on a narrow bar so pre-tick room cannot fit "Rome".
+	tick.anchor_left = 0.14
+	tick.anchor_right = 0.14
+	bar.anchor_right = bar.anchor_left + 0.09
+	await await_idle_frame()
+	await await_idle_frame()
+
+	assert_str(label.text).is_equal("Rome")
+	assert_float(label.anchor_right).is_equal_approx(1.0, 0.01)
+	var font := label.get_theme_font("font")
+	var font_size := label.get_theme_font_size("font_size")
+	var rome_w := font.get_string_size("Rome", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	assert_float(label.size.x).is_greater_equal(rome_w)
+
+	# Hub-bar case: expanded label stays clear of a visible HubTag chip.
+	var hub_terms := TestFlightContracts.terms("H", 900)
+	hub_terms["destination"] = "Rome"
+	hub_terms[FlightContract.IS_HUB_KEY] = true
+	assert_bool(_sim.accept_contract(hub_terms)).is_true()
+	_planner.refresh()
+	await await_idle_frame()
+	await await_idle_frame()
+
+	var hub_bar := _planner.bar_button("H", 0)
+	assert_object(hub_bar).is_not_null()
+	var hub_tick := hub_bar.find_child("DepartureTick", false, false) as Control
+	var hub_label := FlightPlanner.bar_label(hub_bar)
+	var hub_tag := hub_bar.find_child("HubTag", false, false) as Control
+	assert_object(hub_tick).is_not_null()
+	assert_object(hub_label).is_not_null()
+	assert_object(hub_tag).is_not_null()
+	hub_tick.anchor_left = 0.14
+	hub_tick.anchor_right = 0.14
+	hub_bar.anchor_right = hub_bar.anchor_left + 0.12
+	await await_idle_frame()
+	await await_idle_frame()
+
+	assert_bool(hub_tag.visible).is_true()
+	assert_str(hub_label.text).is_equal("Rome")
+	assert_float(hub_label.anchor_right).is_equal_approx(1.0, 0.01)
+	assert_float(_rect(hub_label).end.x).is_less_equal(_rect(hub_tag).position.x)

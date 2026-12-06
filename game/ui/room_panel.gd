@@ -53,6 +53,9 @@ func _ready() -> void:
 	_lines.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.add_child(_lines)
 	visible = false
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_place):
+		vp.size_changed.connect(_place)
 	_place()
 
 

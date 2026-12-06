@@ -269,6 +269,38 @@ func test_a_save_with_a_passenger_in_a_boarding_door_file_loads_back() -> void:
 	assert_str(_save.message_text()).contains("not walking to that open exit")
 
 
+func test_loaded_toast_avoids_open_mood_legend_card() -> void:
+	var saved := _taken()
+	var mood := _main.get_node("MoodOverlay") as MoodOverlay
+	mood.set_shown(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var legend := _main.find_child("MoodLegendCard", true, false) as Control
+	assert_object(legend).is_not_null()
+	assert_bool(legend.is_visible_in_tree()).is_true()
+
+	var legend_rect := legend.get_global_rect()
+	var obstacles: Array[Rect2] = _save._hud_obstacles()
+	var found_legend := false
+	for rect in obstacles:
+		if rect.is_equal_approx(legend_rect):
+			found_legend = true
+			break
+	assert_bool(found_legend).is_true()
+
+	# Place the toast while MoodLegendCard covers the center slot: it must avoid it.
+	var label := _save.get("_label") as Label
+	var vp_w := _main.get_viewport().get_visible_rect().size.x
+	var prev_pos := legend.position
+	legend.position = Vector2(vp_w * 0.5 - legend.size.x * 0.5, float(TopRow.SHEET_TOP))
+	assert_bool(_save.load_world(saved)).override_failure_message(_save.message_text()).is_true()
+	await get_tree().process_frame
+	assert_bool(label.visible).is_true()
+	assert_bool(label.get_global_rect().intersects(legend.get_global_rect())).is_false()
+	legend.position = prev_pos
+	mood.set_shown(false)
+
+
 ## Finances that counts its restore() calls.
 class FinancesDouble:
 	extends Finances
