@@ -31,6 +31,7 @@ const MATERIALS := {
 	"TC_Building_17A_D": "res://assets/materials/tc_building_17a_toon.tres",
 	"TC_Skyscraper_1A_D": "res://assets/toon_city/materials/tc_skyscraper_1a_toon.tres",
 	"TC_Skyscraper_2A_D": "res://assets/toon_city/materials/tc_skyscraper_2a_toon.tres",
+	"TC_Clouds_D": "res://assets/toon_city/materials/tc_clouds_toon.tres",
 }
 const LOOPING_ANIMATIONS: Array[String] = ["idle", "walk", "run", "sit_idle", "shower"]
 const WELD_GRID := 10000.0

@@ -932,6 +932,142 @@ def build_terminal_ambience_bed(sr: int = 44100) -> tuple[int, list[float], list
     return sr, left, right, stats
 
 
+def _pink_noise(n: int, rng: random.Random) -> list[float]:
+    out = [0.0] * n
+    b0 = b1 = b2 = b3 = b4 = b5 = b6 = 0.0
+    for i in range(n):
+        w = rng.uniform(-1.0, 1.0)
+        b0 = 0.99886 * b0 + w * 0.0555179
+        b1 = 0.99332 * b1 + w * 0.0750759
+        b2 = 0.96900 * b2 + w * 0.1538520
+        b3 = 0.86650 * b3 + w * 0.3104856
+        b4 = 0.55000 * b4 + w * 0.5329522
+        b5 = -0.7616 * b5 - w * 0.0168980
+        out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.14
+        b6 = w * 0.115926
+    return out
+
+
+def build_rain_ambience(sr: int = 44100) -> tuple[int, list[float], list[float], dict]:
+    """24.0 s seamless 44100 Hz stereo cozy soft steady rain ambience bed (no thunder/hiss)."""
+    loop_s = 24.0
+    xfade_s = 3.0
+    loop_n = int(round(loop_s * sr))
+    xfade_n = int(round(xfade_s * sr))
+    bed_n = loop_n + xfade_n
+
+    rng_c = random.Random(20270801)
+    rng_l = random.Random(20270802)
+    rng_r = random.Random(20270803)
+    rng_d = random.Random(20270804)
+
+    # Warm pink-noise rain sheet: cascaded low-pass removes harsh white-noise hiss,
+    # high-pass removes muddy sub-rumble while preserving soft warm roof/pavement body.
+    def shape_sheet(raw: list[float]) -> list[float]:
+        lp = _one_pole_lowpass(_one_pole_lowpass(raw, 2350.0, sr), 1900.0, sr)
+        return _one_pole_highpass(lp, 125.0, sr)
+
+    sheet_c = shape_sheet(_pink_noise(bed_n, rng_c))
+    sheet_l = shape_sheet(_pink_noise(bed_n, rng_l))
+    sheet_r = shape_sheet(_pink_noise(bed_n, rng_r))
+
+    body_l = _one_pole_highpass(_one_pole_lowpass(sheet_l, 480.0, sr), 90.0, sr)
+    body_r = _one_pole_highpass(_one_pole_lowpass(sheet_r, 480.0, sr), 90.0, sr)
+
+    buf_l = [0.0] * bed_n
+    buf_r = [0.0] * bed_n
+    for i in range(bed_n):
+        t = i / sr
+        swell = (
+            0.92
+            + 0.05 * math.sin(TAU * (1.0 / loop_s) * t + 0.4)
+            + 0.03 * math.sin(TAU * (2.0 / loop_s) * t + 1.9)
+        )
+        base_l = 0.24 * sheet_c[i] + 0.76 * sheet_l[i] + 0.34 * body_l[i]
+        base_r = 0.24 * sheet_c[i] + 0.76 * sheet_r[i] + 0.34 * body_r[i]
+        buf_l[i] = base_l * swell
+        buf_r[i] = base_r * swell
+
+    # Gentle occasional soft raindrop patters (Minnaert water-bubble resonance + micro-splash)
+    drop_count = 320
+    for _ in range(drop_count):
+        start_s = rng_d.uniform(0.08, loop_s + xfade_s - 0.08)
+        start_idx = int(round(start_s * sr))
+        dur_s = rng_d.uniform(0.016, 0.032)
+        n_drop = int(round(dur_s * sr))
+        if start_idx + n_drop >= bed_n:
+            continue
+        f0 = rng_d.uniform(620.0, 1720.0)
+        amp = rng_d.uniform(0.012, 0.028)
+        tau = rng_d.uniform(0.0045, 0.0080)
+        lg, rg = _pan_gains(rng_d.uniform(-0.82, 0.82))
+        phase = 0.0
+        dt = 1.0 / sr
+        att_s = 0.0028
+        for k in range(n_drop):
+            td = k * dt
+            att = math.sin(0.5 * math.pi * td / att_s) if td < att_s else 1.0
+            rel = (
+                0.5 + 0.5 * math.cos(math.pi * (td - (dur_s - 0.004)) / 0.004)
+                if td > dur_s - 0.004
+                else 1.0
+            )
+            freq = f0 * (1.0 + 0.16 * (1.0 - math.exp(-td / 0.006)))
+            phase += TAU * freq * dt
+            val = math.sin(phase) * att * rel * math.exp(-td / tau) * amp
+            idx = start_idx + k
+            buf_l[idx] += val * lg
+            buf_r[idx] += val * rg
+
+    # Equal-power sine/cosine crossfade over 3.0 s so uncorrelated noise keeps constant RMS
+    left = [0.0] * loop_n
+    right = [0.0] * loop_n
+    for i in range(xfade_n):
+        ang = 0.5 * math.pi * i / xfade_n
+        w_in = math.sin(ang)
+        w_out = math.cos(ang)
+        left[i] = buf_l[i] * w_in + buf_l[loop_n + i] * w_out
+        right[i] = buf_r[i] * w_in + buf_r[loop_n + i] * w_out
+    for i in range(xfade_n, loop_n):
+        left[i] = buf_l[i]
+        right[i] = buf_r[i]
+
+    dc_l_raw = sum(left) / loop_n
+    dc_r_raw = sum(right) / loop_n
+    for i in range(loop_n):
+        left[i] -= dc_l_raw
+        right[i] -= dc_r_raw
+
+    # Normalize comfortably to -19.0 dBFS RMS (mid-point of -20..-18 dBFS target)
+    raw_rms = math.sqrt(max((sum(x * x for x in left) + sum(x * x for x in right)) / (2.0 * loop_n), 1e-12))
+    target_rms = 10.0 ** (-19.0 / 20.0)
+    gain = target_rms / raw_rms
+    for i in range(loop_n):
+        left[i] *= gain
+        right[i] *= gain
+
+    has_nan = any(not math.isfinite(x) for x in left) or any(not math.isfinite(x) for x in right)
+    peak = max(max(abs(x) for x in left), max(abs(x) for x in right))
+    peak_db = 20.0 * math.log10(max(peak, 1e-12))
+    rms_sq = (sum(x * x for x in left) + sum(x * x for x in right)) / (2.0 * loop_n)
+    rms_db = 10.0 * math.log10(max(rms_sq, 1e-12))
+    seam_diff = max(abs(left[0] - left[-1]), abs(right[0] - right[-1]))
+    stats = {
+        "duration_s": loop_s,
+        "sample_rate": sr,
+        "channels": 2,
+        "samples": loop_n,
+        "peak": peak,
+        "peak_db": peak_db,
+        "rms_db": rms_db,
+        "dc_l": sum(left) / loop_n,
+        "dc_r": sum(right) / loop_n,
+        "end_amp": seam_diff,
+        "has_nan": has_nan,
+    }
+    return sr, left, right, stats
+
+
 def build_terminal_lounge_music(sr: int = 44100) -> tuple[int, list[float], list[float], dict]:
     """Track 1: 80.0 s (32 bars @ 96 BPM, C major / A minor) Warm Rhodes & Vibraphone Lounge."""
     bpm = 96.0
@@ -2372,12 +2508,13 @@ def main() -> None:
         "staff_yawn.wav": build_staff_yawn,
     }
     ogg_builders = {
-        "terminal_ambience_bed.ogg": build_terminal_ambience_bed,
-        "terminal_lounge.ogg": build_terminal_lounge_music,
-        "music_morning_bossa.ogg": build_morning_bossa_music,
-        "music_sunny_marimba.ogg": build_sunny_marimba_music,
-        "music_breezy_stroll.ogg": build_breezy_stroll_music,
-        "music_sunset_acoustic.ogg": build_sunset_acoustic_music,
+	"terminal_ambience_bed.ogg": build_terminal_ambience_bed,
+	"rain_ambience.ogg": build_rain_ambience,
+	"terminal_lounge.ogg": build_terminal_lounge_music,
+	"music_morning_bossa.ogg": build_morning_bossa_music,
+	"music_sunny_marimba.ogg": build_sunny_marimba_music,
+	"music_breezy_stroll.ogg": build_breezy_stroll_music,
+	"music_sunset_acoustic.ogg": build_sunset_acoustic_music,
     }
     only: str | None = None
     if "--only" in sys.argv:
@@ -2386,7 +2523,7 @@ def main() -> None:
             raise SystemExit("--only requires a filename")
         only = sys.argv[idx + 1]
     for filename, fn in builders.items():
-        if only is not None and filename != only:
+        if only is not None and only not in (filename, Path(filename).stem):
             continue
         sr, samples = fn()
         target = OUT_DIR / filename
@@ -2398,7 +2535,7 @@ def main() -> None:
             f"({len(samples)} samples @ {sr} Hz, {size_kb:.1f} KB, boundary_delta={boundary_delta:.5f})"
         )
     for filename, fn in ogg_builders.items():
-        if only is not None and filename != only:
+        if only is not None and only not in (filename, Path(filename).stem):
             continue
         track_sr, track_l, track_r, stats = fn()
         if stats["has_nan"]:
