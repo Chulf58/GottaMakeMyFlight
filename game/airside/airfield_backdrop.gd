@@ -42,6 +42,23 @@ const FENCE_STEP_M := 7.85
 const APRON_RECT := Rect2(-142.0, -458.0, 284.0, 74.0)
 const APRON_TOP_Y := 0.0
 const APRON_SKIRT_Y := -0.12
+const CONNECTOR_APRON_Z := APRON_RECT.end.y
+const CONNECTOR_SOUTH_Z := StandPlacement.RUNWAY_Z - 18.0
+const CONNECTOR_RUNWAY_Z := StandPlacement.RUNWAY_Z - 32.0
+const CONNECTOR_APRON_FILLET_R := 4.0
+const CONNECTOR_RUNWAY_FILLET_R := 5.5
+const CONNECTOR_FILLET_SEGMENTS := 8
+const CONNECTOR_HOLD_SOLID_ZS := [-378.25, -377.55]
+const CONNECTOR_HOLD_DASH_ZS := [-376.85, -376.15]
+const CONNECTOR_HOLD_LINE_M := 0.35
+const CONNECTOR_HOLD_DASH_LEN_M := 1.5
+const CONNECTOR_HOLD_DASH_GAP_M := 1.5
+const CONNECTOR_HOLD_INSET_M := 1.6
+const NORTH_CONNECTORS := [
+	{"name": "WestServiceConnector", "x": -36.0, "half_width": 7.0, "clear_m": 15.5},
+	{"name": "CenterHangarConnector", "x": 12.0, "half_width": 12.0, "clear_m": 20.5},
+	{"name": "EastHangarConnector", "x": 84.0, "half_width": 12.0, "clear_m": 20.5},
+]
 const RUNWAY_MARKING_Y := 0.108
 const RUNWAY_WEAR_Y := 0.1075
 const LIGHT_GROUND_Y := -0.10
@@ -365,7 +382,13 @@ static func runway_edge_light_specs(runway_size: String) -> Array[Dictionary]:
 	var x := start_x
 	while x <= end_x + 0.1:
 		var stem := "runway_edge_light_amber" if absf(x) >= caution_x else "runway_edge_light_white"
-		specs.append({"stem": stem, "pos": Vector3(x, LIGHT_GROUND_Y, z_north), "yaw": 0.0})
+		var near_north_conn := false
+		for conn: Dictionary in NORTH_CONNECTORS:
+			if absf(x - float(conn["x"])) <= float(conn["clear_m"]):
+				near_north_conn = true
+				break
+		if not near_north_conn:
+			specs.append({"stem": stem, "pos": Vector3(x, LIGHT_GROUND_Y, z_north), "yaw": 0.0})
 		var near_stub := false
 		for sx: float in STUB_XS:
 			if absf(x - sx) < STUB_CLEAR_M:
@@ -451,7 +474,27 @@ static func taxi_edge_light_specs(
 					var cand := Vector2(x, rect.get_center().y + sz * TAXI_LIGHT_OFFSET_M)
 					_try_accept_taxi_light(cand, strips, pads, rwy_rect, site_rect, accepted, specs)
 				x += TAXI_EDGE_STEP_M
+	_append_north_connector_lights(rwy_rect, accepted, specs)
 	return specs
+
+
+static func _append_north_connector_lights(
+	rwy_rect: Rect2, accepted: Array[Vector2], specs: Array[Dictionary]
+) -> void:
+	for conn: Dictionary in NORTH_CONNECTORS:
+		var cx := float(conn["x"])
+		var hw := float(conn["half_width"])
+		for pair: Array in [[-381.5, hw + 3.5], [-376.0, hw + 3.0]]:
+			var lz := float(pair[0])
+			var off_x := float(pair[1])
+			for sx: float in [-1.0, 1.0]:
+				var cand := Vector2(cx + sx * off_x, lz)
+				if rwy_rect.has_point(cand):
+					continue
+				accepted.append(cand)
+				specs.append(
+					{"stem": "taxi_edge_light", "pos": Vector3(cand.x, LIGHT_GROUND_Y, cand.y)}
+				)
 
 
 static func _try_accept_taxi_light(
@@ -592,6 +635,12 @@ func _build_landmarks() -> void:
 	apron.mesh = _build_service_apron_mesh()
 	_landmarks_root.add_child(apron)
 
+	var connectors := MeshInstance3D.new()
+	connectors.name = "OperationsConnectors"
+	connectors.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	connectors.mesh = _build_service_connectors_mesh()
+	_landmarks_root.add_child(connectors)
+
 	var apron_marks := MeshInstance3D.new()
 	apron_marks.name = "OperationsApronMarkings"
 	apron_marks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -667,6 +716,106 @@ func _build_service_apron_mesh() -> ArrayMesh:
 	return out
 
 
+func _build_service_connectors_mesh() -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var index := PackedInt32Array()
+	var sw := TaxiPaving.SHOULDER_WIDTH_M
+	var sh_y := APRON_TOP_Y - TaxiPaving.SHOULDER_DROP_M
+	var fillet_uv := Vector2(TaxiPaving.ASPHALT_U, TaxiPaving.ASPHALT_V_FROM)
+	var sh_uv := TaxiPaving.SHOULDER_UV
+	var z_mid0 := CONNECTOR_APRON_Z + CONNECTOR_APRON_FILLET_R
+	var z_mid1 := CONNECTOR_RUNWAY_Z - CONNECTOR_RUNWAY_FILLET_R
+
+	for conn: Dictionary in NORTH_CONNECTORS:
+		var cx := float(conn["x"])
+		var hw := float(conn["half_width"])
+		var x0 := cx - hw
+		var x1 := cx + hw
+		_add_banded_ns_quad(
+			Rect2(x0, CONNECTOR_APRON_Z, 2.0 * hw, CONNECTOR_SOUTH_Z - CONNECTOR_APRON_Z),
+			APRON_TOP_Y,
+			verts,
+			normals,
+			uvs,
+			index
+		)
+		for sx: float in [-1.0, 1.0]:
+			var edge_x := x0 if sx < 0.0 else x1
+			var du := Vector2(sx, 0.0)
+			var outer_pts: Array[Vector2] = []
+
+			var corner_ap := Vector2(edge_x, CONNECTOR_APRON_Z)
+			var dv_ap := Vector2(0.0, 1.0)
+			var r_ap := CONNECTOR_APRON_FILLET_R
+			var c_ap := corner_ap + (du + dv_ap) * r_ap
+			var sh_c_ap := corner_ap + du * (r_ap + sw) + dv_ap * r_ap
+			for i in CONNECTOR_FILLET_SEGMENTS:
+				var a0 := (
+					(PI * 0.5)
+					* float(CONNECTOR_FILLET_SEGMENTS - i)
+					/ float(CONNECTOR_FILLET_SEGMENTS)
+				)
+				var a1 := (
+					(PI * 0.5)
+					* float(CONNECTOR_FILLET_SEGMENTS - i - 1)
+					/ float(CONNECTOR_FILLET_SEGMENTS)
+				)
+				var n0 := du * cos(a0) + dv_ap * sin(a0)
+				var n1 := du * cos(a1) + dv_ap * sin(a1)
+				var p0 := c_ap - n0 * r_ap
+				var p1 := c_ap - n1 * r_ap
+				var s0 := sh_c_ap - n0 * r_ap
+				var s1 := sh_c_ap - n1 * r_ap
+				_add_flat_tri_xz(
+					corner_ap, p0, p1, APRON_TOP_Y, fillet_uv, verts, normals, uvs, index
+				)
+				_add_flat_quad_xz(p0, p1, s1, s0, sh_y, sh_uv, verts, normals, uvs, index)
+				if i == 0:
+					outer_pts.append(s0)
+				outer_pts.append(s1)
+
+			var sh_rect := Rect2(edge_x - sw if sx < 0.0 else edge_x, z_mid0, sw, z_mid1 - z_mid0)
+			_add_flat_quad(sh_rect, sh_y, sh_uv, verts, normals, uvs, index)
+
+			var corner_rw := Vector2(edge_x, CONNECTOR_RUNWAY_Z)
+			var dv_rw := Vector2(0.0, -1.0)
+			var r_rw := CONNECTOR_RUNWAY_FILLET_R
+			var c_rw := corner_rw + (du + dv_rw) * r_rw
+			var sh_c_rw := corner_rw + du * (r_rw + sw) + dv_rw * r_rw
+			for i in CONNECTOR_FILLET_SEGMENTS:
+				var a0 := (PI * 0.5) * float(i) / float(CONNECTOR_FILLET_SEGMENTS)
+				var a1 := (PI * 0.5) * float(i + 1) / float(CONNECTOR_FILLET_SEGMENTS)
+				var n0 := du * cos(a0) + dv_rw * sin(a0)
+				var n1 := du * cos(a1) + dv_rw * sin(a1)
+				var p0 := c_rw - n0 * r_rw
+				var p1 := c_rw - n1 * r_rw
+				var s0 := sh_c_rw - n0 * r_rw
+				var s1 := sh_c_rw - n1 * r_rw
+				_add_flat_tri_xz(
+					corner_rw, p0, p1, APRON_TOP_Y, fillet_uv, verts, normals, uvs, index
+				)
+				_add_flat_quad_xz(p0, p1, s1, s0, sh_y, sh_uv, verts, normals, uvs, index)
+				if i == 0:
+					outer_pts.append(s0)
+				outer_pts.append(s1)
+
+			for k in range(outer_pts.size() - 1):
+				var a := outer_pts[k]
+				var b := outer_pts[k + 1]
+				if a.distance_squared_to(b) < 0.0001:
+					continue
+				var out_n := Vector3(b.y - a.y, 0.0, a.x - b.x).normalized() * sx
+				_add_vertical_skirt_quad(
+					a, b, sh_y, APRON_SKIRT_Y, out_n, sh_uv, verts, normals, uvs, index
+				)
+
+	var out := ArrayMesh.new()
+	_commit_surface(out, verts, normals, uvs, index, TaxiPaving.MATERIAL)
+	return out
+
+
 func _build_service_apron_markings_mesh() -> ArrayMesh:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -676,20 +825,23 @@ func _build_service_apron_markings_mesh() -> ArrayMesh:
 
 	var inset := 1.4
 	var w := 0.45
-	_add_flat_quad(
-		Rect2(
-			APRON_RECT.position.x + inset,
-			APRON_RECT.end.y - inset - w,
-			APRON_RECT.size.x - 2.0 * inset,
-			w
-		),
-		y,
-		YELLOW_UV,
-		verts,
-		normals,
-		uvs,
-		index
-	)
+	var south_spans: Array[Vector2] = [
+		Vector2(APRON_RECT.position.x + inset, APRON_RECT.end.x - inset)
+	]
+	for conn: Dictionary in NORTH_CONNECTORS:
+		var cx := float(conn["x"])
+		var mouth := float(conn["half_width"]) + CONNECTOR_APRON_FILLET_R
+		south_spans = _subtract_span(south_spans, cx - mouth, cx + mouth)
+	for span in south_spans:
+		_add_flat_quad(
+			Rect2(span.x, APRON_RECT.end.y - inset - w, span.y - span.x, w),
+			y,
+			YELLOW_UV,
+			verts,
+			normals,
+			uvs,
+			index
+		)
 	for sx: float in [APRON_RECT.position.x + inset, APRON_RECT.end.x - inset - w]:
 		_add_flat_quad(
 			Rect2(sx, APRON_RECT.position.y + inset, w, APRON_RECT.size.y - 2.0 * inset),
@@ -700,14 +852,224 @@ func _build_service_apron_markings_mesh() -> ArrayMesh:
 			uvs,
 			index
 		)
-	# Hangar lead-in centrelines and GSE stall bays.
-	for hx: float in [12.0, 96.0]:
-		_add_flat_quad(Rect2(hx - 0.25, -395.0, 0.5, 9.5), y, YELLOW_UV, verts, normals, uvs, index)
+
+	_add_connector_centerlines(y, verts, normals, uvs, index)
+	_add_connector_edge_markings(y, verts, normals, uvs, index)
+	_add_connector_hold_short_bars(y, verts, normals, uvs, index)
+
 	for bx: float in [-56.0, -48.0, -40.0]:
 		_add_flat_quad(Rect2(bx, -418.0, 0.25, 13.0), y, WHITE_UV, verts, normals, uvs, index)
 	var out := ArrayMesh.new()
 	_commit_surface(out, verts, normals, uvs, index, TaxiMarkings.material())
 	return out
+
+
+func _add_connector_centerlines(
+	y: float,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var hold_north := float(CONNECTOR_HOLD_SOLID_ZS[0]) - CONNECTOR_HOLD_LINE_M * 0.5 - 0.3
+	var hold_south := float(CONNECTOR_HOLD_DASH_ZS[1]) + CONNECTOR_HOLD_LINE_M * 0.5 + 0.3
+	_add_flat_quad(
+		Rect2(-36.25, -392.0, 0.5, hold_north - (-392.0)), y, YELLOW_UV, verts, normals, uvs, index
+	)
+	_add_flat_quad(
+		Rect2(-36.25, hold_south, 0.5, CONNECTOR_RUNWAY_Z - hold_south),
+		y,
+		YELLOW_UV,
+		verts,
+		normals,
+		uvs,
+		index
+	)
+	_add_flat_quad(
+		Rect2(11.75, -388.2, 0.5, hold_north - (-388.2)), y, YELLOW_UV, verts, normals, uvs, index
+	)
+	_add_flat_quad(
+		Rect2(11.75, hold_south, 0.5, CONNECTOR_RUNWAY_Z - hold_south),
+		y,
+		YELLOW_UV,
+		verts,
+		normals,
+		uvs,
+		index
+	)
+
+	# Hangar 2 lead-in from doorway (-411.0), MaintenancePlane stop T-bar (-393.0),
+	# and smooth S-curve onto Connector 2 (x = 84.0).
+	_add_flat_quad(Rect2(95.75, -411.0, 0.5, 17.8), y, YELLOW_UV, verts, normals, uvs, index)
+	_add_flat_quad(Rect2(94.4, -393.2, 3.2, 0.4), y, YELLOW_UV, verts, normals, uvs, index)
+	_add_flat_quad(Rect2(95.75, -392.8, 0.5, 5.8), y, YELLOW_UV, verts, normals, uvs, index)
+	var curve_segs := 16
+	var z_c0 := -387.0
+	var z_c1 := -379.0
+	for i in curve_segs:
+		var t0 := float(i) / float(curve_segs)
+		var t1 := float(i + 1) / float(curve_segs)
+		var s0 := t0 * t0 * (3.0 - 2.0 * t0)
+		var s1 := t1 * t1 * (3.0 - 2.0 * t1)
+		var p0 := Vector2(lerpf(96.0, 84.0, s0), lerpf(z_c0, z_c1, t0))
+		var p1 := Vector2(lerpf(96.0, 84.0, s1), lerpf(z_c0, z_c1, t1))
+		var dx0 := -12.0 * 6.0 * t0 * (1.0 - t0)
+		var dx1 := -12.0 * 6.0 * t1 * (1.0 - t1)
+		var dz := z_c1 - z_c0
+		var n0 := Vector2(-dz, dx0).normalized() * 0.25
+		var n1 := Vector2(-dz, dx1).normalized() * 0.25
+		_add_flat_quad_xz(
+			p0 + n0, p1 + n1, p1 - n1, p0 - n0, y, YELLOW_UV, verts, normals, uvs, index
+		)
+	_add_flat_quad(
+		Rect2(83.75, z_c1, 0.5, hold_north - z_c1), y, YELLOW_UV, verts, normals, uvs, index
+	)
+	_add_flat_quad(
+		Rect2(83.75, hold_south, 0.5, CONNECTOR_RUNWAY_Z - hold_south),
+		y,
+		YELLOW_UV,
+		verts,
+		normals,
+		uvs,
+		index
+	)
+
+
+func _add_connector_edge_markings(
+	y: float,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var half_w := TaxiMarkings.EDGE_LINE_W * 0.5
+	var z_mid0 := CONNECTOR_APRON_Z + CONNECTOR_APRON_FILLET_R
+	var z_mid1 := CONNECTOR_RUNWAY_Z - CONNECTOR_RUNWAY_FILLET_R
+	for conn: Dictionary in NORTH_CONNECTORS:
+		var cx := float(conn["x"])
+		var hw := float(conn["half_width"])
+		for sx: float in [-1.0, 1.0]:
+			var edge_x := cx + sx * hw
+			var du := Vector2(sx, 0.0)
+			for inset: float in [TaxiMarkings.EDGE_INSET_INNER_M, TaxiMarkings.EDGE_INSET_OUTER_M]:
+				var line_x := edge_x - sx * inset
+				_add_flat_quad(
+					Rect2(line_x - half_w, z_mid0, TaxiMarkings.EDGE_LINE_W, z_mid1 - z_mid0),
+					y,
+					YELLOW_UV,
+					verts,
+					normals,
+					uvs,
+					index
+				)
+				_add_connector_fillet_line_arc(
+					{
+						"corner": Vector2(edge_x, CONNECTOR_APRON_Z),
+						"du": du,
+						"dv": Vector2(0.0, 1.0),
+						"r": CONNECTOR_APRON_FILLET_R,
+						"inset": inset,
+						"half_w": half_w,
+						"y": y,
+					},
+					verts,
+					normals,
+					uvs,
+					index
+				)
+				_add_connector_fillet_line_arc(
+					{
+						"corner": Vector2(edge_x, CONNECTOR_RUNWAY_Z),
+						"du": du,
+						"dv": Vector2(0.0, -1.0),
+						"r": CONNECTOR_RUNWAY_FILLET_R,
+						"inset": inset,
+						"half_w": half_w,
+						"y": y,
+					},
+					verts,
+					normals,
+					uvs,
+					index
+				)
+
+
+func _add_connector_fillet_line_arc(
+	spec: Dictionary,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var corner: Vector2 = spec["corner"]
+	var du: Vector2 = spec["du"]
+	var dv: Vector2 = spec["dv"]
+	var r: float = spec["r"]
+	var inset: float = spec["inset"]
+	var half_w: float = spec["half_w"]
+	var y: float = spec["y"]
+	var center := corner + (du + dv) * r
+	var r_in := r + inset - half_w
+	var r_out := r + inset + half_w
+	for i in CONNECTOR_FILLET_SEGMENTS:
+		var a0 := (PI * 0.5) * float(i) / float(CONNECTOR_FILLET_SEGMENTS)
+		var a1 := (PI * 0.5) * float(i + 1) / float(CONNECTOR_FILLET_SEGMENTS)
+		var n0 := du * cos(a0) + dv * sin(a0)
+		var n1 := du * cos(a1) + dv * sin(a1)
+		_add_flat_quad_xz(
+			center - n0 * r_in,
+			center - n1 * r_in,
+			center - n1 * r_out,
+			center - n0 * r_out,
+			y,
+			YELLOW_UV,
+			verts,
+			normals,
+			uvs,
+			index
+		)
+
+
+func _add_connector_hold_short_bars(
+	y: float,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var half_l := CONNECTOR_HOLD_LINE_M * 0.5
+	var step := CONNECTOR_HOLD_DASH_LEN_M + CONNECTOR_HOLD_DASH_GAP_M
+	for conn: Dictionary in NORTH_CONNECTORS:
+		var cx := float(conn["x"])
+		var bar_hw := float(conn["half_width"]) - CONNECTOR_HOLD_INSET_M
+		for sz: float in CONNECTOR_HOLD_SOLID_ZS:
+			_add_flat_quad(
+				Rect2(cx - bar_hw, sz - half_l, 2.0 * bar_hw, CONNECTOR_HOLD_LINE_M),
+				y,
+				YELLOW_UV,
+				verts,
+				normals,
+				uvs,
+				index
+			)
+		var dash_count := int(floor((2.0 * bar_hw + CONNECTOR_HOLD_DASH_GAP_M) / step))
+		var total_w := (
+			float(dash_count) * CONNECTOR_HOLD_DASH_LEN_M
+			+ float(dash_count - 1) * CONNECTOR_HOLD_DASH_GAP_M
+		)
+		var x0 := cx - total_w * 0.5
+		for dz: float in CONNECTOR_HOLD_DASH_ZS:
+			for d in dash_count:
+				var dx := x0 + float(d) * step
+				_add_flat_quad(
+					Rect2(dx, dz - half_l, CONNECTOR_HOLD_DASH_LEN_M, CONNECTOR_HOLD_LINE_M),
+					y,
+					YELLOW_UV,
+					verts,
+					normals,
+					uvs,
+					index
+				)
 
 
 func _build_runway_markings_mesh(runway_size: String) -> ArrayMesh:
@@ -999,6 +1361,121 @@ static func _add_flat_quad(
 		normals.append(Vector3.UP)
 		uvs.append(uv)
 	index.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+
+
+static func _add_banded_ns_quad(
+	rect: Rect2,
+	y: float,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var base := verts.size()
+	verts.append(Vector3(rect.position.x, y, rect.position.y))
+	verts.append(Vector3(rect.end.x, y, rect.position.y))
+	verts.append(Vector3(rect.end.x, y, rect.end.y))
+	verts.append(Vector3(rect.position.x, y, rect.end.y))
+	for _i in 4:
+		normals.append(Vector3.UP)
+	(
+		uvs
+		. append_array(
+			[
+				Vector2(TaxiPaving.ASPHALT_U, TaxiPaving.ASPHALT_V_FROM),
+				Vector2(TaxiPaving.ASPHALT_U, TaxiPaving.ASPHALT_V_TO),
+				Vector2(TaxiPaving.ASPHALT_U, TaxiPaving.ASPHALT_V_TO),
+				Vector2(TaxiPaving.ASPHALT_U, TaxiPaving.ASPHALT_V_FROM),
+			]
+		)
+	)
+	index.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+
+
+static func _add_flat_tri_xz(
+	a: Vector2,
+	b: Vector2,
+	c: Vector2,
+	y: float,
+	uv: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var tri: Array[Vector2] = [a, b, c]
+	var area := (
+		(tri[0].x * tri[1].y - tri[1].x * tri[0].y)
+		+ (tri[1].x * tri[2].y - tri[2].x * tri[1].y)
+		+ (tri[2].x * tri[0].y - tri[0].x * tri[2].y)
+	)
+	if absf(area) < 0.0001:
+		return
+	if area < 0.0:
+		tri = [a, c, b]
+	var base := verts.size()
+	for p in tri:
+		verts.append(Vector3(p.x, y, p.y))
+		normals.append(Vector3.UP)
+		uvs.append(uv)
+	index.append_array(PackedInt32Array([base, base + 1, base + 2]))
+
+
+static func _add_flat_quad_xz(
+	a: Vector2,
+	b: Vector2,
+	c: Vector2,
+	d: Vector2,
+	y: float,
+	uv: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	_add_flat_tri_xz(a, b, c, y, uv, verts, normals, uvs, index)
+	_add_flat_tri_xz(a, c, d, y, uv, verts, normals, uvs, index)
+
+
+static func _add_vertical_skirt_quad(
+	a: Vector2,
+	b: Vector2,
+	top_y: float,
+	bot_y: float,
+	out_n: Vector3,
+	uv: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	index: PackedInt32Array
+) -> void:
+	var quad: Array[Vector3] = [
+		Vector3(a.x, top_y, a.y),
+		Vector3(b.x, top_y, b.y),
+		Vector3(b.x, bot_y, b.y),
+		Vector3(a.x, bot_y, a.y),
+	]
+	if (quad[2] - quad[0]).cross(quad[1] - quad[0]).dot(out_n) < 0.0:
+		quad.reverse()
+	var base := verts.size()
+	for pt in quad:
+		verts.append(pt)
+		normals.append(out_n)
+		uvs.append(uv)
+	index.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+
+
+static func _subtract_span(intervals: Array[Vector2], cut_a: float, cut_b: float) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for seg in intervals:
+		if cut_b <= seg.x or cut_a >= seg.y:
+			out.append(seg)
+			continue
+		if cut_a > seg.x + 0.1:
+			out.append(Vector2(seg.x, cut_a))
+		if cut_b < seg.y - 0.1:
+			out.append(Vector2(cut_b, seg.y))
+	return out
 
 
 static func _add_angled_quad(

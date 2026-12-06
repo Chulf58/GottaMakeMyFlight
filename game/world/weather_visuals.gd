@@ -1,7 +1,7 @@
 class_name WeatherVisuals
 extends Node3D
 ## Drives per-scene duplicated exterior shader materials (Ground, TaxiPaving,
-## RunwayView, OperationsApron, OwnedPaving), the BuildGrid R8 indoor-clipped
+## RunwayView, OperationsApron, OperationsConnectors, OwnedPaving), the BuildGrid R8 indoor-clipped
 ## rain-streak MultiMeshInstance3D, and drifting distant horizon Toon clouds
 ## from WeatherCycle without ever mutating shared .tres resources.
 
@@ -68,6 +68,7 @@ var _last_paving_mesh_id := 0
 var _last_shoulders_mesh_id := 0
 var _last_runway_child_id := 0
 var _operations_apron_bound := false
+var _operations_connectors_bound := false
 var _tracked_land: LandPlots
 var _first_lot_mesh: MeshInstance3D
 
@@ -196,11 +197,21 @@ func _ensure_taxi_materials() -> void:
 			_last_runway_child_id = c_id
 			if child is MeshInstance3D:
 				_override_taxi_surfaces(child as MeshInstance3D)
-	if not _operations_apron_bound and is_instance_valid(airfield_backdrop):
-		var ops := airfield_backdrop.find_child("OperationsApron", true, false) as MeshInstance3D
-		if ops != null:
-			_override_taxi_surfaces(ops)
-			_operations_apron_bound = true
+	if is_instance_valid(airfield_backdrop):
+		if not _operations_apron_bound:
+			var ops := (
+				airfield_backdrop.find_child("OperationsApron", true, false) as MeshInstance3D
+			)
+			if ops != null:
+				_override_taxi_surfaces(ops)
+				_operations_apron_bound = true
+		if not _operations_connectors_bound:
+			var conn := (
+				airfield_backdrop.find_child("OperationsConnectors", true, false) as MeshInstance3D
+			)
+			if conn != null:
+				_override_taxi_surfaces(conn)
+				_operations_connectors_bound = true
 
 
 func _override_taxi_surfaces(mi: MeshInstance3D) -> void:
