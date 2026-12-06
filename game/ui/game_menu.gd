@@ -64,9 +64,15 @@ const ESC_KEY := "Esc"
 ## Optional: the DayNightCycle controller toggled by the Settings switch.
 ## Falls back to sibling `../DayNightCycle` when left unset.
 @export var day_night_cycle: DayNightCycle
+## Optional: the WeatherCycle controller toggled by the Settings switch.
+## Falls back to sibling `../WeatherCycle` when left unset.
+@export var weather_cycle: WeatherCycle
 ## Settings file used when persisting the Day/Night toggle without a wired
 ## DayNightCycle node (overridden in tests).
 var day_night_settings_path := UserSettings.DEFAULT_PATH
+## Settings file used when persisting the Weather toggle without a wired
+## WeatherCycle node (overridden in tests).
+var weather_settings_path := UserSettings.DEFAULT_PATH
 ## Opens a folder in the system's file browser; tests swap in a recorder.
 var open_folder := Callable()
 ## Changes to a scene file; tests swap in a recorder. Defaults to the tree's
@@ -89,6 +95,7 @@ var exit_confirm_page: Control
 var camera_angle_picker: HBoxContainer
 var camera_angle_option: OptionButton
 var day_night_switch: CheckButton
+var weather_switch: CheckButton
 
 var _layer: CanvasLayer
 var _question_layer: CanvasLayer
@@ -224,8 +231,10 @@ func press_settings() -> void:
 	language_picker.visible = true
 	camera_angle_picker.visible = true
 	day_night_switch.visible = true
+	weather_switch.visible = true
 	_sync_camera_angle_picker()
 	_sync_day_night_switch()
+	_sync_weather_switch()
 	_settings_page.visible = true
 
 
@@ -238,6 +247,7 @@ func press_back() -> void:
 	language_picker.visible = false
 	camera_angle_picker.visible = false
 	day_night_switch.visible = false
+	weather_switch.visible = false
 	_settings_page.visible = false
 	_load_page.visible = false
 	exit_confirm_page.visible = false
@@ -391,6 +401,7 @@ func _show() -> void:
 	pages.add_child(language_picker)
 	_build_camera_angle_picker(pages)
 	_build_day_night_switch(pages)
+	_build_weather_switch(pages)
 	_settings_page = _page("SettingsPage", tr("Settings"))
 	_settings_page.visible = false
 	pages.add_child(_settings_page)
@@ -708,6 +719,7 @@ func _free_layer() -> void:
 	camera_angle_picker = null
 	camera_angle_option = null
 	day_night_switch = null
+	weather_switch = null
 	_camera_angle_label = null
 	_settings_page = null
 	_load_page = null
@@ -840,6 +852,46 @@ func _on_day_night_toggled(on: bool) -> void:
 		UserSettings.set_day_night_enabled(on, day_night_settings_path)
 
 
+func _build_weather_switch(pages: Control) -> void:
+	weather_switch = CheckButton.new()
+	weather_switch.name = "Weather"
+	weather_switch.text = tr("Weather")
+	weather_switch.focus_mode = Control.FOCUS_NONE
+	weather_switch.visible = false
+	weather_switch.toggled.connect(_on_weather_toggled)
+	pages.add_child(weather_switch)
+	_sync_weather_switch()
+
+
+func _resolve_weather_cycle() -> WeatherCycle:
+	if is_instance_valid(weather_cycle):
+		return weather_cycle
+	var sibling := get_node_or_null("../WeatherCycle") as WeatherCycle
+	if sibling != null:
+		weather_cycle = sibling
+	return weather_cycle
+
+
+func _sync_weather_switch() -> void:
+	if weather_switch == null:
+		return
+	var weather := _resolve_weather_cycle()
+	var on := (
+		weather.is_visuals_enabled()
+		if weather != null
+		else UserSettings.weather_enabled(weather_settings_path)
+	)
+	weather_switch.set_pressed_no_signal(on)
+
+
+func _on_weather_toggled(on: bool) -> void:
+	var weather := _resolve_weather_cycle()
+	if weather != null:
+		weather.set_visuals_enabled(on)
+	else:
+		UserSettings.set_weather_enabled(on, weather_settings_path)
+
+
 func _retranslate() -> void:
 	if not _shown or not is_instance_valid(_layer):
 		return
@@ -869,6 +921,8 @@ func _retranslate() -> void:
 	_sync_camera_angle_picker()
 	if day_night_switch != null:
 		day_night_switch.text = tr("Day/Night cycle")
+	if weather_switch != null:
+		weather_switch.text = tr("Weather")
 	_incidents_switch.text = tr("Incidents")
 	if _reset_hints_btn != null:
 		_reset_hints_btn.text = tr("Reset hints")

@@ -373,3 +373,110 @@ func test_daytime_shadow_ambient_fill_keeps_road_markings_readable() -> void:
 		var amb := s["ambient_color"] as Color
 		assert_float(sky_c).is_less_equal(0.60)
 		assert_float(amb.get_luminance()).is_greater_equal(0.75)
+
+
+func test_weather_modulation_softens_noon_and_enforces_night_floor_pitch_and_zero_fog() -> void:
+	var path := _temp_cfg("weather_day_night")
+	var root_node := auto_free(Node3D.new()) as Node3D
+	add_child(root_node)
+
+	var clock := SimClock.new()
+	clock.paused = true
+	clock.tick = 6 * 60 * GameCalendar.TICKS_PER_MINUTE
+	var sky_mat := ProceduralSkyMaterial.new()
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.fog_enabled = false
+	var we := WorldEnvironment.new()
+	we.environment = env
+	var sun := DirectionalLight3D.new()
+	var weather := WeatherCycle.new()
+	weather.settings_path = path
+	weather.clock = clock
+	var cycle := DayNightCycle.new()
+	cycle.settings_path = path
+	cycle.clock = clock
+	cycle.world_environment = we
+	cycle.sun = sun
+	cycle.weather_cycle = weather
+
+	root_node.add_child(clock)
+	root_node.add_child(we)
+	root_node.add_child(sun)
+	root_node.add_child(weather)
+	root_node.add_child(cycle)
+
+	# Sunny noon baseline.
+	weather.set_override(WeatherCycle.State.SUNNY)
+	cycle.apply_now()
+	assert_float(sun.light_energy).is_equal_approx(1.0, 0.001)
+	assert_float(sun.shadow_opacity).is_equal_approx(1.0, 0.001)
+	var sunny_sky := sky_mat.sky_top_color
+
+	# Rain at 12:00 softens sun energy by 30%, softens shadow opacity, cools sky, zero fog.
+	weather.set_override(WeatherCycle.State.RAIN)
+	cycle.apply_now()
+	assert_float(sun.light_energy).is_equal_approx(0.70, 0.001)
+	assert_float(sun.shadow_opacity).is_equal_approx(0.45, 0.001)
+	assert_bool(sky_mat.sky_top_color.is_equal_approx(sunny_sky)).is_false()
+	assert_float(env.ambient_light_energy).is_greater_equal(0.56)
+	assert_float(-sun.rotation_degrees.x).is_greater_equal(28.0)
+	assert_bool(env.fog_enabled).is_false()
+
+	# Rain at 00:00 strictly preserves 0.56 ambient floor, >= 28 deg pitch, and zero fog.
+	clock.tick = 18 * 60 * GameCalendar.TICKS_PER_MINUTE
+	cycle.apply_now()
+	assert_float(env.ambient_light_energy).is_greater_equal(0.56)
+	assert_float(-sun.rotation_degrees.x).is_greater_equal(28.0)
+	assert_bool(env.fog_enabled).is_false()
+
+	# Disabling weather visuals restores clear sky & full sun energy.
+	weather.set_visuals_enabled(false)
+	clock.tick = 6 * 60 * GameCalendar.TICKS_PER_MINUTE
+	cycle.apply_now()
+	assert_float(sun.light_energy).is_equal_approx(1.0, 0.001)
+	assert_float(sun.shadow_opacity).is_equal_approx(1.0, 0.001)
+
+
+func test_game_menu_weather_toggle_persists_syncs_and_translates() -> void:
+	var path := _temp_cfg("game_menu_weather")
+	var kit := IncidentPanelKit.new()
+	kit.build(self)
+
+	var weather := WeatherCycle.new()
+	weather.settings_path = path
+	weather.clock = kit.clock
+	kit.port.add_child(weather)
+
+	var menu := GameMenu.new()
+	menu.director = kit.director
+	menu.clock = kit.clock
+	menu.save_game = kit.save
+	menu.weather_cycle = weather
+	menu.weather_settings_path = path
+	kit.port.add_child(menu)
+
+	menu.open()
+	menu.press_settings()
+	assert_object(menu.weather_switch).is_not_null()
+	assert_bool(menu.weather_switch.visible).is_true()
+	assert_bool(menu.weather_switch.button_pressed).is_true()
+	assert_str(menu.weather_switch.text).is_equal("Weather")
+
+	menu.weather_switch.button_pressed = false
+	assert_bool(weather.is_visuals_enabled()).is_false()
+	assert_bool(UserSettings.weather_enabled(path)).is_false()
+
+	menu.weather_switch.button_pressed = true
+	assert_bool(weather.is_visuals_enabled()).is_true()
+	assert_bool(UserSettings.weather_enabled(path)).is_true()
+
+	PseudoLocale.enable(0.4)
+	menu._retranslate()
+	assert_str(menu.weather_switch.text).starts_with("[")
+	assert_str(menu.weather_switch.text).contains("Weather")
+	kit.port.free()

@@ -13,7 +13,17 @@ signal enabled_changed(enabled: bool)
 
 const NOON_HOUR := 12.0
 const MIN_SHADOW_PITCH_DEG := 28.0
-const NIGHT_AMBIENT_FLOOR := 0.55
+const NIGHT_AMBIENT_FLOOR := 0.56
+const OVERCAST_SUN_ENERGY_SCALE := 0.70
+const OVERCAST_SHADOW_SCALE := 0.45
+const OVERCAST_AMBIENT_SCALE := 0.90
+const OVERCAST_SKY_BLEND := 0.45
+const OVERCAST_SKY_TOP_DAY := Color(0.42, 0.49, 0.58)
+const OVERCAST_SKY_HORIZON_DAY := Color(0.58, 0.62, 0.67)
+const OVERCAST_GROUND_HORIZON_DAY := Color(0.52, 0.56, 0.60)
+const OVERCAST_SKY_TOP_NIGHT := Color(0.10, 0.14, 0.24)
+const OVERCAST_SKY_HORIZON_NIGHT := Color(0.16, 0.21, 0.33)
+const OVERCAST_GROUND_HORIZON_NIGHT := Color(0.14, 0.19, 0.29)
 
 const KEYFRAMES := [
 	{
@@ -174,6 +184,7 @@ const KEYFRAMES := [
 @export var airfield_backdrop: AirfieldBackdrop
 @export var build_mode: BuildMode
 @export var build_view: BuildView
+@export var weather_cycle: WeatherCycle
 
 var settings_path := UserSettings.DEFAULT_PATH
 var _enabled := true
@@ -273,10 +284,11 @@ func last_sample() -> Dictionary:
 
 
 func apply_now() -> void:
-	var s := sample(effective_hour())
+	var s := _modulated_sample(sample(effective_hour()))
 	_last_sample = s
 	if is_instance_valid(sun):
-		sun.rotation_degrees = Vector3(-float(s["sun_pitch_deg"]), float(s["sun_yaw_deg"]), 0.0)
+		var pitch := maxf(MIN_SHADOW_PITCH_DEG, float(s["sun_pitch_deg"]))
+		sun.rotation_degrees = Vector3(-pitch, float(s["sun_yaw_deg"]), 0.0)
 		sun.light_color = s["sun_color"]
 		sun.light_energy = float(s["sun_energy"])
 		sun.shadow_opacity = float(s["shadow_opacity"])
@@ -284,7 +296,7 @@ func apply_now() -> void:
 		var env := world_environment.environment
 		env.ambient_light_color = s["ambient_color"]
 		env.ambient_light_sky_contribution = float(s["ambient_sky_contribution"])
-		env.ambient_light_energy = float(s["ambient_energy"])
+		env.ambient_light_energy = maxf(NIGHT_AMBIENT_FLOOR, float(s["ambient_energy"]))
 		if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
 			var sky_mat := env.sky.sky_material as ProceduralSkyMaterial
 			sky_mat.sky_top_color = s["sky_top"]
@@ -299,6 +311,37 @@ func apply_now() -> void:
 	var view := _resolve_build_view()
 	if is_instance_valid(view) and not is_equal_approx(view.night_glow(), glow):
 		view.set_night_glow(glow)
+
+
+func _overcast_factor() -> float:
+	if not is_instance_valid(weather_cycle):
+		return 0.0
+	return clampf((weather_cycle.cloud_cover() - 0.30) / 0.48, 0.0, 1.0)
+
+
+func _modulated_sample(base: Dictionary) -> Dictionary:
+	var overcast := _overcast_factor()
+	if overcast <= 0.0:
+		return base
+	var out := base.duplicate()
+	var night_glow := float(base["night_glow"])
+	var blend := OVERCAST_SKY_BLEND * overcast
+	var target_top := OVERCAST_SKY_TOP_DAY.lerp(OVERCAST_SKY_TOP_NIGHT, night_glow)
+	var target_hor := OVERCAST_SKY_HORIZON_DAY.lerp(OVERCAST_SKY_HORIZON_NIGHT, night_glow)
+	var target_gnd := OVERCAST_GROUND_HORIZON_DAY.lerp(OVERCAST_GROUND_HORIZON_NIGHT, night_glow)
+	out["sun_pitch_deg"] = maxf(MIN_SHADOW_PITCH_DEG, float(base["sun_pitch_deg"]))
+	out["sun_energy"] = float(base["sun_energy"]) * lerpf(1.0, OVERCAST_SUN_ENERGY_SCALE, overcast)
+	out["shadow_opacity"] = (
+		float(base["shadow_opacity"]) * lerpf(1.0, OVERCAST_SHADOW_SCALE, overcast)
+	)
+	out["ambient_energy"] = maxf(
+		NIGHT_AMBIENT_FLOOR,
+		float(base["ambient_energy"]) * lerpf(1.0, OVERCAST_AMBIENT_SCALE, overcast)
+	)
+	out["sky_top"] = (base["sky_top"] as Color).lerp(target_top, blend)
+	out["sky_horizon"] = (base["sky_horizon"] as Color).lerp(target_hor, blend)
+	out["ground_horizon"] = (base["ground_horizon"] as Color).lerp(target_gnd, blend)
+	return out
 
 
 func _resolve_build_view() -> BuildView:
