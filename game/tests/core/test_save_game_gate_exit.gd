@@ -10,7 +10,9 @@ extends GdUnitTestSuite
 
 const SEED := 41_102_026
 const OTHER_SEED := 77
-const LIMIT_TICKS := 5000
+# Extended highway in f6289ccc (+336 ticks) cuts starter flight GMF101's seat slack below
+# SLACK_TICKS, so we take the earliest day-0 offer (12:15, boarding ~6393) within 8000 ticks.
+const LIMIT_TICKS := 8000
 ## Ticks left before boarding a seated passenger must have to be moved.
 const SLACK_TICKS := 400
 ## Where the seat row is set down (terminal cells), as the strip probe does.
@@ -29,11 +31,16 @@ func before() -> void:
 	while flights.opened_tick < 0 and clock.tick < LIMIT_TICKS:
 		SaveTestKit.step(_main)
 	var board := (_main.get_node("OfferDesk") as OfferDesk).board
-	var accepted := false
+	var earliest: Dictionary = {}
 	for offer in board.open_offers():
-		if not accepted and flights.accept_problem(OfferBoard.terms_of(offer)) == "":
-			assert_bool(board.accept(offer["id"], flights)).is_true()
-			accepted = true
+		if flights.accept_problem(OfferBoard.terms_of(offer)) == "":
+			if (
+				earliest.is_empty()
+				or int(offer["departure_minute"]) < int(earliest["departure_minute"])
+			):
+				earliest = offer
+	assert_bool(earliest.is_empty()).is_false()
+	assert_bool(board.accept(earliest["id"], flights)).is_true()
 	while _seated() == null and clock.tick < LIMIT_TICKS:
 		SaveTestKit.step(_main)
 
