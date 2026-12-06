@@ -511,7 +511,29 @@ static func _ramp_problem(
 		)
 		if problem != "":
 			return problem
+	var has_available_ramp := false
+	for m: StaffMember in ramp_by_id.values():
+		if (
+			not m.leaving
+			and m.state != StaffMember.State.OFF_SHIFT
+			and m.state != StaffMember.State.LEAVING_SHIFT
+			and m.state != StaffMember.State.WALKING_OUT
+			and (
+				m.ramp_job == StaffMember.RampJob.NONE or m.ramp_job == StaffMember.RampJob.MARSHAL
+			)
+		):
+			has_available_ramp = true
+			break
 	for shuttle: BaggageShuttle in baggage["shuttles"]:
+		var is_paused_phase := (
+			shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM
+			or shuttle.phase == BaggageShuttle.Phase.TRANSFER_OUT
+			or shuttle.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT
+			or shuttle.phase == BaggageShuttle.Phase.TRANSFER_IN
+			or (shuttle.inbound and shuttle.phase == BaggageShuttle.Phase.RETURNING)
+		)
+		if shuttle.driver_staff_id == 0 and is_paused_phase and not has_available_ramp:
+			continue
 		var worker: StaffMember = ramp_by_id.get(shuttle.driver_staff_id)
 		if (
 			shuttle.driver_staff_id <= 0

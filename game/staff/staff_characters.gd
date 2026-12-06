@@ -178,6 +178,7 @@ func _ready() -> void:
 	if staff != null:
 		staff.staff_changed.connect(_mark_dirty)
 		staff.member_trained.connect(_on_member_trained)
+		_register_driver_position_source()
 		if staff.sim != null:
 			staff.sim.grid.graph_changed.connect(_on_graph_changed)
 			_messes = MessViews.new()
@@ -187,8 +188,13 @@ func _ready() -> void:
 		sync(true)
 
 
+func _exit_tree() -> void:
+	_unregister_driver_position_source()
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
+		_unregister_driver_position_source()
 		if is_instance_valid(follow_anchor) and not follow_anchor.is_inside_tree():
 			follow_anchor.free()
 		if is_instance_valid(_ring) and not _ring.is_inside_tree():
@@ -623,6 +629,7 @@ func bin_yaw(spot: Vector2i, bin: Vector2i) -> float:
 ## Records positions for the members on the floor and updates their poses. With
 ## `snap` both recorded positions are set to now, so nothing glides.
 func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true) -> void:
+	_register_driver_position_source()
 	var seen := {}
 	var pose_ctx := StaffStationPose.build_context(staff, _flights(), plane_fleet, _baggage())
 	var tick_now := _tick()
@@ -670,9 +677,33 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 				)
 			else:
 				_ramp_idle_slots.erase(id)
-				job_started = not bool(_ramp_state.get(id, {}).get("was_busy", false))
-				ramp_pose = _ramp_pose(m, ramp_snap)
-				_ramp_state[id] = {"was_busy": true, "returning": false, "tick": int(tick_now)}
+				var prev_rs: Dictionary = _ramp_state.get(id, {})
+				job_started = not bool(prev_rs.get("was_busy", false))
+				var same_tick_busy := (
+					not ramp_snap
+					and not job_started
+					and _cur.has(id)
+					and int(prev_rs.get("tick", -1)) == int(tick_now)
+					and int(prev_rs.get("job", -1)) == m.ramp_job
+					and int(prev_rs.get("shuttle_id", 0)) == m.ramp_shuttle_id
+				)
+				if same_tick_busy:
+					ramp_pose = {
+						"pos": _cur[id],
+						"yaw": float(_cur_yaw.get(id, 0.0)),
+						"clip":
+						str(_nodes[id].get_meta(&"clip", "idle")) if _nodes.has(id) else "idle",
+						"speed": 1.0,
+					}
+				else:
+					ramp_pose = _ramp_pose(m, ramp_snap)
+				_ramp_state[id] = {
+					"was_busy": true,
+					"returning": false,
+					"tick": int(tick_now),
+					"job": m.ramp_job,
+					"shuttle_id": m.ramp_shuttle_id,
+				}
 			if ramp_pose.is_empty():
 				continue
 			seen[id] = true
@@ -1298,6 +1329,69 @@ func _assign_ramp_idle_slot(id: int) -> int:
 	return slot
 
 
+func _peek_ramp_idle_slot(id: int) -> int:
+	if _ramp_idle_slots.has(id):
+		return int(_ramp_idle_slots[id])
+	if staff == null:
+		return 0
+	var used := {}
+	for existing_slot: int in _ramp_idle_slots.values():
+		used[existing_slot] = true
+	var slot := 0
+	for mid in staff.member_ids():
+		var m := staff.get_member(mid)
+		if m == null or m.role != StaffMember.Role.RAMP or m.ramp_job != StaffMember.RampJob.NONE:
+			continue
+		if m.state == StaffMember.State.OFF_SHIFT or _ramp_idle_slots.has(mid):
+			continue
+		while used.has(slot):
+			slot += 1
+		if mid == id:
+			return slot
+		used[slot] = true
+	return 0
+
+
+func driver_world_position(staff_id: int) -> Vector3:
+	if _cur.has(staff_id):
+		return _cur[staff_id] as Vector3
+	if staff == null:
+		return Vector3.INF
+	var m := staff.get_member(staff_id)
+	if (
+		m == null
+		or m.role != StaffMember.Role.RAMP
+		or m.state == StaffMember.State.OFF_SHIFT
+		or m.state == StaffMember.State.LEAVING_SHIFT
+		or m.state == StaffMember.State.WALKING_OUT
+	):
+		return Vector3.INF
+	if m.ramp_job == StaffMember.RampJob.NONE:
+		var grid := _grid()
+		var fl := _flights()
+		if not (grid is SiteGrid) and (fl == null or not fl.stand_source.is_valid()):
+			return Vector3.INF
+		var loop := _cached_ramp_loop()
+		var slot_idx := _peek_ramp_idle_slot(staff_id)
+		var pose := RampPatrol.sample(loop, _tick(), slot_idx, grid)
+		return pose.get("pos", Vector3.INF) as Vector3
+	return Vector3.INF
+
+
+func _register_driver_position_source() -> void:
+	if staff == null or staff.ramp_dispatch == null:
+		return
+	if not staff.ramp_dispatch.driver_position_source.is_valid():
+		staff.ramp_dispatch.driver_position_source = Callable(self, &"driver_world_position")
+
+
+func _unregister_driver_position_source() -> void:
+	if staff == null or not is_instance_valid(staff.ramp_dispatch):
+		return
+	if staff.ramp_dispatch.driver_position_source == Callable(self, &"driver_world_position"):
+		staff.ramp_dispatch.driver_position_source = Callable()
+
+
 ## Sim time now, between ticks: the tick and the clock's alpha.
 func _now() -> float:
 	return clock.tick + clock.alpha if clock != null else 0.0
@@ -1575,17 +1669,22 @@ func _step_return_path(
 
 func _cached_ramp_loop() -> Dictionary:
 	var fl := _flights()
+	var grid := _grid()
+	var use_fl: FlightSim = fl
 	var key := ""
 	if fl != null:
 		if fl.stand_source.is_valid() or fl.remote_ground_source.is_valid():
 			key = str(fl.stand_grounds())
+		elif grid != null and not (grid is SiteGrid):
+			use_fl = null
+			key = "fallback:%s" % str(grid.flood_area())
 		else:
 			var fids := fl.flight_ids()
 			if not fids.is_empty():
 				key = str(fl.flight_stand(fids[0]))
 	if _ramp_loop.is_empty() or key != _ramp_loop_key:
 		_ramp_loop_key = key
-		_ramp_loop = RampPatrol.build_loop(fl, _grid(), staff)
+		_ramp_loop = RampPatrol.build_loop(use_fl, grid, staff)
 	return _ramp_loop
 
 
@@ -1668,12 +1767,21 @@ func _shuttle_pose(m: StaffMember, snap := false) -> Dictionary:
 	if shuttle == null:
 		_ramp_approach.erase(m.id)
 		return {}
-	var target_pose := shuttle.agent_pose_at(bag_sim.tick, bag_sim.grid, bag_sim)
+	var is_entry := shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM
+	var is_wait_approach := (
+		shuttle.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT
+		and bag_sim.tick < shuttle.next_load_tick
+	)
+	var pose_tick := shuttle.transfer_start_tick if is_entry and not snap else bag_sim.tick
+	var target_pose := shuttle.agent_pose_at(pose_tick, bag_sim.grid, bag_sim)
 	if snap or not _cur.has(m.id) or bag_sim.grid == null:
 		_set_ramp_tracking(m.id, shuttle)
 		return target_pose
 	var cur_pos: Vector3 = _cur[m.id]
 	var target_pos: Vector3 = target_pose["pos"]
+	if (is_entry or is_wait_approach) and cur_pos.distance_to(target_pos) <= 0.05:
+		target_pose["clip"] = "idle"
+		target_pose["speed"] = 1.0
 	var step_m := BaggageShuttle.RAMP_WALK_MPS / float(SimClock.TICK_RATE)
 	var cur_indoor := bag_sim.grid.is_indoor(bag_sim.grid.world_to_cell(cur_pos))
 	var target_indoor := bag_sim.grid.is_indoor(bag_sim.grid.world_to_cell(target_pos))
@@ -1686,17 +1794,27 @@ func _shuttle_pose(m: StaffMember, snap := false) -> Dictionary:
 		or shuttle.phase == BaggageShuttle.Phase.UNLOADING
 		or shuttle.phase == BaggageShuttle.Phase.RETURNING
 	)
-	if push_phase and not hits_wall and tracking and cur_pos.distance_to(target_pos) <= 3.5:
+	var same_phase := int(app.get("phase", -1)) == shuttle.phase
+	var max_track := 3.5 if shuttle.phase == BaggageShuttle.Phase.OUTBOUND else 0.95
+	if (
+		push_phase
+		and not hits_wall
+		and tracking
+		and same_phase
+		and cur_pos.distance_to(target_pos) <= max_track
+	):
 		_set_ramp_tracking(m.id, shuttle)
 		return target_pose
 	var ready_to_push := (
 		push_phase
 		and not hits_wall
 		and cur_pos.distance_to(target_pos) <= 3.5
-		and (cur_indoor or (same_shuttle and shuttle.phase == BaggageShuttle.Phase.OUTBOUND))
+		and (cur_indoor or (same_shuttle and push_phase))
 	)
 	if ready_to_push:
-		var catchup_m := 0.90 if cur_indoor else 0.65
+		var catchup_m := (
+			0.95 if same_phase and shuttle.phase == BaggageShuttle.Phase.RETURNING else 0.65
+		)
 		return _push_attach_pose(m.id, cur_pos, target_pose, shuttle, bag_sim.grid, catchup_m)
 	var in_room_transfer := (
 		(
@@ -1744,6 +1862,18 @@ func _shuttle_pose(m: StaffMember, snap := false) -> Dictionary:
 	return res
 
 
+static func _remaining_path_length(cur_pos: Vector3, path: Array, idx: int) -> float:
+	if path.is_empty() or idx >= path.size():
+		return 0.0
+	var p_idx := path[idx] as Vector3
+	var total := Vector2(p_idx.x - cur_pos.x, p_idx.z - cur_pos.z).length()
+	for i in range(idx + 1, path.size()):
+		var a := path[i - 1] as Vector3
+		var b := path[i] as Vector3
+		total += Vector2(b.x - a.x, b.z - a.z).length()
+	return total
+
+
 func _advance_shuttle_approach(
 	id: int,
 	cur_pos: Vector3,
@@ -1756,6 +1886,8 @@ func _advance_shuttle_approach(
 	shuttle: BaggageShuttle,
 	grid: BuildGrid,
 ) -> Dictionary:
+	var bag_sim := _baggage()
+	var cur_tick := bag_sim.tick if bag_sim != null else int(_tick())
 	var app: Dictionary = _ramp_approach.get(id, {})
 	var prev_path: Array = app.get("path", [])
 	var target_moved := (
@@ -1790,19 +1922,53 @@ func _advance_shuttle_approach(
 			"idx": 1,
 			"active": true,
 		}
-	var step := _step_return_path(cur_pos, app["path"], int(app["idx"]), step_m, grid)
+	var move_step := step_m
+	var entry_due := (
+		shuttle.transfer_start_tick
+		if shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM
+		else (shuttle.next_load_tick if shuttle.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT else -1)
+	)
+	if entry_due > cur_tick:
+		var rem_dist := _remaining_path_length(cur_pos, app["path"], int(app["idx"]))
+		var rem_ticks := maxi(1, entry_due - cur_tick)
+		move_step = maxf(step_m, rem_dist / float(rem_ticks))
+	var step := _step_return_path(cur_pos, app["path"], int(app["idx"]), move_step, grid)
 	if step.is_empty():
-		var arrived := (
-			cur_indoor == target_indoor
-			and not hits_wall
-			and cur_pos.distance_to(target_pos) <= maxf(step_m * 2.5, 0.5)
-		)
-		if arrived:
-			_set_ramp_tracking(id, shuttle)
-			return target_pose
+		var snap_m := minf(maxf(move_step, 0.25), 0.85)
+		if cur_indoor == target_indoor and not hits_wall:
+			var dist := cur_pos.distance_to(target_pos)
+			if dist <= snap_m:
+				_set_ramp_tracking(id, shuttle)
+				return target_pose
+			if dist <= maxf(move_step * 2.5, 0.5):
+				var next_pos := cur_pos.move_toward(target_pos, snap_m)
+				next_pos.y = BaggageShuttle.ground_y(grid, next_pos)
+				var dir := Vector2(next_pos.x - cur_pos.x, next_pos.z - cur_pos.z)
+				var yaw := (
+					atan2(dir.x, dir.y)
+					if dir.length_squared() > 1e-5
+					else float(target_pose["yaw"])
+				)
+				return {
+					"pos": next_pos,
+					"yaw": yaw,
+					"clip": "walk",
+					"speed":
+					clampf(
+						(dir.length() * SimClock.TICK_RATE) / CLIP_WALK_MPS[StaffMember.Role.RAMP],
+						0.8,
+						2.5
+					),
+				}
 		var next_path := _build_shuttle_approach(cur_pos, shuttle, target_pos, grid)
+		if entry_due > cur_tick and next_path.size() >= 2:
+			var next_rem := _remaining_path_length(cur_pos, next_path, 1)
+			var next_ticks := maxi(1, entry_due - cur_tick)
+			move_step = maxf(step_m, next_rem / float(next_ticks))
 		step = (
-			_step_return_path(cur_pos, next_path, 1, step_m, grid) if next_path.size() >= 2 else {}
+			_step_return_path(cur_pos, next_path, 1, move_step, grid)
+			if next_path.size() >= 2
+			else {}
 		)
 		if step.is_empty():
 			return _hold_or_target(
@@ -1818,7 +1984,9 @@ func _advance_shuttle_approach(
 	app["idx"] = int(step["idx"])
 	_ramp_approach[id] = app
 	var pose: Dictionary = step["pose"]
-	pose["speed"] = BaggageShuttle.RAMP_WALK_MPS / CLIP_WALK_MPS[StaffMember.Role.RAMP]
+	pose["speed"] = clampf(
+		(move_step * SimClock.TICK_RATE) / CLIP_WALK_MPS[StaffMember.Role.RAMP], 0.8, 2.5
+	)
 	return pose
 
 

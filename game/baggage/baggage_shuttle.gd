@@ -379,6 +379,57 @@ static func route_length(pts: Array[Vector3]) -> float:
 	return total
 
 
+static func entry_stand_pos(
+	origin: Vector3, yaw: float, pickup: Vector3, is_inbound: bool
+) -> Vector3:
+	return _cart_stand_pos(origin, yaw, pickup) if is_inbound else _end_stand_pos(pickup, origin)
+
+
+static func walk_ticks_for_distance(dist_m: float) -> int:
+	if dist_m <= 0.0:
+		return 0
+	var step_m := RAMP_WALK_MPS / float(SimClock.TICK_RATE)
+	return ceili(dist_m / step_m)
+
+
+static func approach_distance(
+	grid: BuildGrid,
+	from_pos: Vector3,
+	bay_door_id: int,
+	bay_outside: Vector3,
+	dest: Vector3,
+) -> Dictionary:
+	if grid == null:
+		return {"same_room": false, "apron_m": 0.0, "total_m": 0.0}
+	var from_cell := grid.world_to_cell(from_pos)
+	var dest_cell := grid.world_to_cell(dest)
+	if (
+		grid.is_indoor(from_cell)
+		and grid.is_indoor(dest_cell)
+		and not segment_hits_wall(grid, from_pos, dest, false)
+		and _segment_all_indoor(grid, from_pos, dest)
+	):
+		var d := Vector2(dest.x - from_pos.x, dest.z - from_pos.z).length()
+		return {"same_room": true, "apron_m": 0.0, "total_m": d}
+	var apron_pts := plan_route(grid, from_pos, bay_outside)
+	var apron_m := (
+		route_length(apron_pts)
+		if apron_pts.size() >= 2
+		else Vector2(bay_outside.x - from_pos.x, bay_outside.z - from_pos.z).length()
+	)
+	var entry_pts := (
+		entry_path_from_apron(grid, bay_door_id, dest)
+		if bay_door_id > 0
+		else ([bay_outside, dest] as Array[Vector3])
+	)
+	var entry_m := (
+		route_length(entry_pts)
+		if entry_pts.size() >= 2
+		else Vector2(dest.x - bay_outside.x, dest.z - bay_outside.z).length()
+	)
+	return {"same_room": false, "apron_m": apron_m, "total_m": apron_m + entry_m}
+
+
 ## True when segment `a -> b` crosses any grid wall edge (or clips a wall corner).
 static func segment_hits_wall(
 	grid: BuildGrid, a: Vector3, b: Vector3, allow_doors := false
@@ -400,11 +451,7 @@ static func segment_hits_wall(
 
 
 func _entry_agent_pose(at_tick: int, grid: BuildGrid) -> Dictionary:
-	var dest := (
-		_cart_stand_pos(origin_world, origin_yaw, pickup_world)
-		if inbound
-		else _end_stand_pos(pickup_world, origin_world)
-	)
+	var dest := entry_stand_pos(origin_world, origin_yaw, pickup_world, inbound)
 	var pts: Array[Vector3] = []
 	for pt in [bay_outside_world, bay_door_world, bay_inside_world, dest]:
 		if pt != Vector3.ZERO or pts.is_empty():
@@ -778,6 +825,18 @@ static func _apron_segment_clear(grid: BuildGrid, a: Vector3, b: Vector3) -> boo
 		and not _segment_hits_indoor(grid, a + offset, b + offset)
 		and not _segment_hits_indoor(grid, a - offset, b - offset)
 	)
+
+
+static func _segment_all_indoor(grid: BuildGrid, a: Vector3, b: Vector3) -> bool:
+	if grid == null:
+		return false
+	var dist := Vector2(b.x - a.x, b.z - a.z).length()
+	var steps := maxi(2, int(ceilf(dist / 0.25)))
+	for i in range(steps + 1):
+		var p := a.lerp(b, float(i) / float(steps))
+		if not grid.is_indoor(grid.world_to_cell(p)):
+			return false
+	return true
 
 
 static func _segment_hits_indoor(grid: BuildGrid, a: Vector3, b: Vector3) -> bool:

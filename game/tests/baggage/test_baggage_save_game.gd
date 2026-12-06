@@ -279,3 +279,177 @@ func test_malformed_shuttle_in_world_save_is_refused() -> void:
 	bad_wp["baggage"]["shuttles"] = [s_wp]
 	assert_bool(_save.load_world(bad_wp)).is_false()
 	assert_str(_save.message_text()).contains("baggage:")
+
+
+func test_paused_driverless_shuttle_round_trips_through_whole_world_save() -> void:
+	assert_bool(_save.load_world(_data)).is_true()
+	var mode := _main.get_node("BuildMode") as BuildMode
+	var offset := ReferenceTerminal.offset_on(mode.grid)
+	var placed := mode.grid.apply(
+		BuildEdit.place_object(&"baggage_cart", Vector2i(17, 14) + offset, 0)
+	)
+	assert_bool(placed.ok).is_true()
+	var staff := _main.get_node("Staff") as StaffSim
+	var dispatch := _main.get_node("RampDispatch") as RampDispatch
+	var clock := _main.get_node("SimClock") as SimClock
+	var ramp_id := staff.hire(StaffMember.Role.RAMP)
+	while _bags.shuttles().is_empty() and clock.tick < LIMIT:
+		SaveTestKit.step(_main)
+	assert_int(_bags.shuttles().size()).is_equal(1)
+	var shuttle := _bags.shuttles()[0]
+	var worker := staff.get_member(ramp_id)
+	assert_int(worker.ramp_job).is_equal(StaffMember.RampJob.SHUTTLE)
+
+	# Recall path check: OFF_SHIFT followed by StaffSim._recall_shift_if_due never leaves
+	# ramp_job == SHUTTLE with state != ON_DUTY.
+	worker.state = StaffMember.State.OFF_SHIFT
+	SaveTestKit.step(_main)
+	assert_int(worker.state).is_equal(StaffMember.State.ON_DUTY)
+	assert_int(worker.ramp_job).is_equal(StaffMember.RampJob.SHUTTLE)
+	assert_int(shuttle.driver_staff_id).is_equal(ramp_id)
+
+	# Pause driverless by releasing the off-shift worker before save, then save/load & resume.
+	worker.state = StaffMember.State.OFF_SHIFT
+	dispatch._reconcile_claims()
+	assert_int(shuttle.driver_staff_id).is_equal(0)
+	assert_int(worker.ramp_job).is_equal(StaffMember.RampJob.NONE)
+	var paused_snap: Dictionary = JSON.parse_string(JSON.stringify(_save.snapshot()))
+	assert_bool(_save.load_world(paused_snap)).is_true()
+	var loaded_shuttle := _bags.shuttles()[0]
+	assert_int(loaded_shuttle.driver_staff_id).is_equal(0)
+
+	# Stepping recalls the off-shift ramp agent, reassigns the paused shuttle, and finishes loading.
+	SaveTestKit.step(_main)
+	var loaded_worker := (_main.get_node("Staff") as StaffSim).get_member(ramp_id)
+	assert_int(loaded_shuttle.driver_staff_id).is_equal(ramp_id)
+	assert_int(loaded_worker.state).is_equal(StaffMember.State.ON_DUTY)
+	assert_int(loaded_worker.ramp_job).is_equal(StaffMember.RampJob.SHUTTLE)
+	while not _bags.shuttles().is_empty() and clock.tick < LIMIT:
+		SaveTestKit.step(_main)
+	assert_int(_bags.loaded_total).is_greater(0)
+	assert_bool(_save.load_world(_data)).is_true()
+
+
+func test_inbound_shuttle_pauses_in_to_bag_room_and_saves_cleanly_on_outbound() -> void:
+	assert_bool(_save.load_world(_data)).is_true()
+	var mode := _main.get_node("BuildMode") as BuildMode
+	var offset := ReferenceTerminal.offset_on(mode.grid)
+	var claim_rect := Rect2i(Vector2i(9, 13) + offset, Vector2i(6, 4))
+	(
+		assert_bool(mode.grid.apply(BuildEdit.place_room(claim_rect, BeltShaper.BAGGAGE_CLAIM)).ok)
+		. is_true()
+	)
+	(
+		assert_bool(
+			(
+				mode
+				. grid
+				. apply(
+					BuildEdit.place_object(BeltShaper.CLAIM_CAROUSEL, Vector2i(10, 14) + offset, 0)
+				)
+				. ok
+			)
+		)
+		. is_true()
+	)
+	var end_res := mode.grid.apply(
+		BuildEdit.place_object(BeltShaper.END, Vector2i(17, 15) + offset, 1)
+	)
+	assert_bool(end_res.ok).override_failure_message(end_res.reason_text()).is_true()
+	for seg in [
+		[Vector2i(16, 15), Vector2i(14, 15)],
+		[Vector2i(14, 15), Vector2i(14, 13)],
+		[Vector2i(14, 13), Vector2i(12, 13)],
+	]:
+		var seg_plan := BeltShaper.plan_line(mode.grid, seg[0] + offset, seg[1] + offset, 0)
+		(
+			assert_bool(seg_plan.result.ok)
+			. override_failure_message(seg_plan.result.reason_text())
+			. is_true()
+		)
+		for r in mode.grid.apply_batch(seg_plan.edits):
+			assert_bool(r.ok).override_failure_message(r.reason_text()).is_true()
+	var reshape_cells: Array[Vector2i] = [
+		Vector2i(17, 15) + offset,
+		Vector2i(16, 15) + offset,
+		Vector2i(15, 15) + offset,
+		Vector2i(14, 15) + offset,
+		Vector2i(14, 14) + offset,
+		Vector2i(14, 13) + offset,
+		Vector2i(13, 13) + offset,
+		Vector2i(12, 13) + offset,
+	]
+	for r in mode.grid.apply_batch(BeltShaper.reshape_edits(mode.grid, reshape_cells)):
+		assert_bool(r.ok).override_failure_message(r.reason_text()).is_true()
+	var cart_res := mode.grid.apply(
+		BuildEdit.place_object(&"baggage_cart", Vector2i(19, 14) + offset, 0)
+	)
+	assert_bool(cart_res.ok).override_failure_message(cart_res.reason_text()).is_true()
+	assert_bool(BaggageInbound.has_connected_claim(_bags)).is_true()
+	var clock := _main.get_node("SimClock") as SimClock
+	var flights := _main.get_node("FlightSim") as FlightSim
+	var staff := _main.get_node("Staff") as StaffSim
+	var dispatch := _main.get_node("RampDispatch") as RampDispatch
+	var fid := flights.flight_ids()[0]
+	var r1 := staff.hire(StaffMember.Role.RAMP)
+	var r2 := staff.hire(StaffMember.Role.RAMP)
+	while (
+		_bags.shuttles().size() > 0
+		or clock.tick < flights.state_start(fid, FlightSim.State.AT_STAND)
+	):
+		SaveTestKit.step(_main)
+		if clock.tick >= LIMIT:
+			break
+	if not _has_inbound_shuttle():
+		BaggageInbound.spawn_for_flight(_bags, fid)
+	while not _has_inbound_shuttle() and clock.tick < LIMIT:
+		SaveTestKit.step(_main)
+	assert_bool(_has_inbound_shuttle()).is_true()
+	var in_shuttle := _first_inbound_shuttle()
+	assert_int(in_shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+	assert_int(in_shuttle.start_tick).is_equal(in_shuttle.transfer_start_tick)
+
+	# Pause across transfer_start_tick, then reassign and save/load on OUTBOUND.
+	var old_driver := in_shuttle.driver_staff_id
+	var other_driver := r2 if old_driver == r1 else r1
+	staff.get_member(old_driver).state = StaffMember.State.OFF_SHIFT
+	staff.get_member(other_driver).state = StaffMember.State.OFF_SHIFT
+	var orig_transfer := in_shuttle.transfer_start_tick
+	while clock.tick < orig_transfer:
+		dispatch._reconcile_claims()
+		staff.get_member(old_driver).state = StaffMember.State.OFF_SHIFT
+		staff.get_member(other_driver).state = StaffMember.State.OFF_SHIFT
+		SaveTestKit.step(_main)
+	# Step at/after orig_transfer while driverless so BaggageSim bumps start_tick too.
+	staff.get_member(old_driver).state = StaffMember.State.OFF_SHIFT
+	staff.get_member(other_driver).state = StaffMember.State.OFF_SHIFT
+	SaveTestKit.step(_main)
+	assert_int(in_shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+	assert_int(in_shuttle.transfer_start_tick).is_greater(orig_transfer)
+	assert_int(in_shuttle.start_tick).is_equal(in_shuttle.transfer_start_tick)
+
+	# Let other_driver return on shift and take over, then save/load on the tick it enters OUTBOUND.
+	staff.get_member(old_driver).state = StaffMember.State.OFF_SHIFT
+	staff.get_member(other_driver).state = StaffMember.State.IDLE
+	dispatch._reconcile_claims()
+	assert_int(in_shuttle.driver_staff_id).is_equal(other_driver)
+	assert_int(in_shuttle.start_tick).is_equal(in_shuttle.transfer_start_tick)
+
+	while in_shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM and clock.tick < LIMIT:
+		SaveTestKit.step(_main)
+	assert_int(in_shuttle.phase).is_equal(BaggageShuttle.Phase.OUTBOUND)
+	assert_int(in_shuttle.start_tick).is_less_equal(clock.tick)
+	var out_snap: Dictionary = JSON.parse_string(JSON.stringify(_save.snapshot()))
+	assert_bool(_save.load_world(out_snap)).is_true()
+	assert_bool(_save.load_world(_data)).is_true()
+
+
+func _has_inbound_shuttle() -> bool:
+	return _first_inbound_shuttle() != null
+
+
+func _first_inbound_shuttle() -> BaggageShuttle:
+	for s in _bags.shuttles():
+		if s.inbound:
+			return s
+	return null
