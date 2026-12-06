@@ -74,8 +74,8 @@ func test_road_extension_and_bus_stop_assets_have_valid_meshes() -> void:
 	var bay := auto_free(LandsidePlaces.BUS_BAY.instantiate()) as Node3D
 	var bay_bounds := _world_mesh_bounds(bay)
 	assert_bool(bay_bounds.has("size")).is_true()
-	assert_float((bay_bounds["size"] as Vector3).x).is_equal_approx(15.0, 0.05)
-	assert_float((bay_bounds["size"] as Vector3).z).is_equal_approx(3.2, 0.05)
+	assert_float((bay_bounds["size"] as Vector3).x).is_equal_approx(16.0, 0.05)
+	assert_float((bay_bounds["size"] as Vector3).z).is_equal_approx(3.0, 0.05)
 
 	var shelter := auto_free(LandsidePlaces.BUS_SHELTER.instantiate()) as Node3D
 	var shelter_bounds := _world_mesh_bounds(shelter)
@@ -101,8 +101,20 @@ func test_starter_bus_stop_mounts_clear_of_terminal_and_sidewalk() -> void:
 	var bay_bounds := _world_mesh_bounds(bay)
 	var b_min: Vector3 = bay_bounds["min"]
 	var b_max: Vector3 = bay_bounds["max"]
-	assert_float(b_min.x).is_equal_approx(-34.5, 0.05)
-	assert_float(b_max.x).is_equal_approx(-19.5, 0.05)
+	assert_float(b_min.x).is_equal_approx(-36.0, 0.05)
+	assert_float(b_max.x).is_equal_approx(-20.0, 0.05)
+	assert_float(b_min.z).is_equal_approx(-58.7, 0.01)
+	assert_float(b_max.z).is_equal_approx(-55.7, 0.01)
+
+	var curb_bay0 := places.starter_bay(0)
+	assert_object(curb_bay0).is_not_null()
+	var curb_bounds := _world_mesh_bounds(curb_bay0)
+	var c_min: Vector3 = curb_bounds["min"]
+	var c_max: Vector3 = curb_bounds["max"]
+	assert_float(b_max.x - b_min.x).is_equal_approx(c_max.x - c_min.x, 0.01)
+	assert_float(b_min.z).is_equal_approx(c_min.z, 0.01)
+	assert_float(b_max.z).is_equal_approx(c_max.z, 0.01)
+	assert_float(b_max.x).is_equal_approx(c_min.x, 0.01)
 
 	var shelter_bounds := _world_mesh_bounds(shelter)
 	var s_min: Vector3 = shelter_bounds["min"]
@@ -188,7 +200,7 @@ func test_landside_places_mounts_dressing_clear_of_protected_footprints() -> voi
 			for cx in CROSSWALK_XS:
 				if absf(pos.x - cx) < 1.2 + half_p.x * 0.5:
 					bad.append("%s blocks crosswalk x=%.1f" % [name_s, cx])
-			if _in_rect(pos, half_p, -34.5, -19.5, -58.5, -55.3):
+			if _in_rect(pos, half_p, -36.0, -20.0, -58.7, -55.7):
 				bad.append("%s enters starter bus bay" % name_s)
 			if _in_rect(pos, half_p, -30.0, -24.7, -59.48, -58.6):
 				bad.append("%s enters starter bus shelter" % name_s)

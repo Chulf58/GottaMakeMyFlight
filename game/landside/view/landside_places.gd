@@ -24,6 +24,7 @@ const BUS_BAY := preload("res://assets/landside/landside_bus_bay.glb")
 const BUS_SHELTER := preload("res://assets/landside/landside_bus_shelter.glb")
 const SURFACE := preload("res://assets/landside/tp_parking_01a.glb")
 const MULTI := preload("res://assets/landside/tc_parking_2a.glb")
+const BUS_SHELTER_X := -27.0
 const BUS_SHELTER_Z := -59.05
 const SIDEWALK_TOP_Y := 0.20
 ## The bay's two berths, centre to centre, and the berths' distance from the
@@ -117,7 +118,7 @@ func refresh() -> void:
 		_bus_stop_bay = bus_bay
 		var shelter: Node3D = BUS_SHELTER.instantiate()
 		shelter.name = "StarterBusStopShelter"
-		shelter.position = Vector3(centre.x, SIDEWALK_TOP_Y, BUS_SHELTER_Z)
+		shelter.position = Vector3(BUS_SHELTER_X, SIDEWALK_TOP_Y, BUS_SHELTER_Z)
 		add_child(shelter)
 		_bus_stop_shelter = shelter
 	for spot in landside.curbs_built.size():
