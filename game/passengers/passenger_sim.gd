@@ -476,6 +476,7 @@ func on_tick(new_tick: int) -> void:
 	tick_usec_max = maxi(tick_usec_max, tick_usec_last)
 	tick_usec_total += tick_usec_last
 	ticks_measured += 1
+	HitchLog.add_span(HitchLog.Span.PAX_SIM, tick_usec_last)
 
 
 ## Moves `revision`: the passengers' state changed. The sim calls it itself

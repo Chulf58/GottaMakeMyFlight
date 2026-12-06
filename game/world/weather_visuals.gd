@@ -88,8 +88,10 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	_refresh_exterior_materials()
 	_apply_weather_now(delta)
+	HitchLog.add_span(HitchLog.Span.WEATHER_VIS, Time.get_ticks_usec() - hitch_t0)
 
 
 func ground_material() -> ShaderMaterial:

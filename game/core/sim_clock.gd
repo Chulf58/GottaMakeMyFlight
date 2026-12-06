@@ -130,10 +130,13 @@ func advance(real_delta: float) -> void:
 	if paused:
 		fast_forward_until = -1
 		return
+	var hitch_t0 := Time.get_ticks_usec()
 	fast_forward_until = -1
 	if fast_forward_source.is_valid():
 		fast_forward_until = int(fast_forward_source.call())
 	var fast := is_fast_forwarding()
+	if fast:
+		HitchLog.mark_event(HitchLog.Event.QUIET_NIGHT_FF)
 	_accumulator += real_delta * (FAST_FORWARD_SPEED if fast else speed)
 	var steps := 0
 	_stepping_frame = true
@@ -158,6 +161,8 @@ func advance(real_delta: float) -> void:
 	_stepping_frame = false
 	if steps > 0:
 		frame_flushed.emit(tick)
+	HitchLog.set_steps(steps)
+	HitchLog.add_span(HitchLog.Span.SIM_TOTAL, Time.get_ticks_usec() - hitch_t0)
 
 
 ## Holds the calendar: E follows the tick until start_calendar(). AirportGate
