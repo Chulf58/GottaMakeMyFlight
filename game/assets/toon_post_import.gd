@@ -32,6 +32,15 @@ const MATERIALS := {
 	"TC_Skyscraper_1A_D": "res://assets/toon_city/materials/tc_skyscraper_1a_toon.tres",
 	"TC_Skyscraper_2A_D": "res://assets/toon_city/materials/tc_skyscraper_2a_toon.tres",
 	"TC_Clouds_D": "res://assets/toon_city/materials/tc_clouds_toon.tres",
+	"TC_Car_3B_D": "res://assets/toon_city/materials/tc_car_3b_toon.tres",
+	"TC_Car_6D_D": "res://assets/toon_city/materials/tc_car_6d_toon.tres",
+	"TC_Car_7D_D": "res://assets/toon_city/materials/tc_car_7d_toon.tres",
+	"TC_Car_14C_D": "res://assets/toon_city/materials/tc_car_14c_toon.tres",
+	"TC_Building_8A_D": "res://assets/toon_city/materials/tc_building_8a_toon.tres",
+	"TI_Road_1A_D": "res://assets/airside/props/works/ti_road_1a_toon.tres",
+	"TI_Forklift_1A_D": "res://assets/airside/props/materials/ti_forklift_1a_toon.tres",
+	"TI_Container_1A_D": "res://assets/airside/props/materials/ti_container_1a_toon.tres",
+	"TFP_Atlas_1A_D": "res://assets/birds/tfp_atlas_toon.tres",
 }
 const LOOPING_ANIMATIONS: Array[String] = ["idle", "walk", "run", "sit_idle", "shower"]
 const WELD_GRID := 10000.0
