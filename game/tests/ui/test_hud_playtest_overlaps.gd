@@ -3,7 +3,7 @@ extends GdUnitTestSuite
 ## Regression tests for the 4 HUD layout/rendering bugs from the 1.0 playtest:
 ## 1. CertificationDrawer height overflow & PlannerToggle horizontal overlap.
 ## 2. StaffCard vertical stretch & Runway overlap.
-## 3. RoomPanel covered by LeftColumn / PlannerToggle / StaffHintCard.
+## 3. RoomPanel docked bottom-right and clear of HUD chrome / Inspect / AlertStack.
 ## 4a. RatingBadge StarRow gold fill visibility at 4.5 rating.
 ## 4b. OfferPanel bottom clearance above CategoryBar & horizontal clearance of PlannerToggle.
 
@@ -58,6 +58,14 @@ func after_test() -> void:
 	if menu.staff_open:
 		menu.press_staff()
 	menu.room_panel().show_room(0)
+	var hud := _main.get_node("PassengerHud") as PassengerHud
+	hud.views.selected_id = 0
+	hud._built.clear()
+	hud.refresh()
+	var stack := _main.find_child("AlertStack", true, false) as AlertStack
+	if stack != null:
+		for i in 2:
+			stack.drop_notice(StringName("n_room_%d" % i))
 	(_main.get_node("MoodOverlay") as MoodOverlay).set_shown(false)
 	_port.size = LAYOUTS[0]
 	await _settle()
@@ -140,9 +148,11 @@ func test_staff_card_stays_compact_and_clear_of_runway_after_hiring_and_firing()
 	mode.require_unlocks = prev_unlocks
 
 
-func test_room_panel_clears_left_column_planner_hint_and_mood_legend() -> void:
+func test_room_panel_docks_bottom_right_and_clears_hud_and_inspect() -> void:
 	var mode := _main.get_node("BuildMode") as BuildMode
 	var menu := _main.get_node("BuildMenu") as BuildMenu
+	var hud := _main.get_node("PassengerHud") as PassengerHud
+	var stack := _main.find_child("AlertStack", true, false) as AlertStack
 	var grid := mode.grid
 	LandKit.own_all(grid.land)
 	var edits: Array[BuildEdit] = []
@@ -157,11 +167,6 @@ func test_room_panel_clears_left_column_planner_hint_and_mood_legend() -> void:
 	(_main.get_node("MoodOverlay") as MoodOverlay).set_shown(true)
 	mode.set_tool(BuildMode.Tool.NONE)
 	menu.room_panel().show_room(room_res.room_id)
-	await _settle()
-
-	var panel := menu.room_panel()
-	assert_bool(panel.is_visible_in_tree()).is_true()
-	var rect := panel.get_global_rect()
 	var blockers := [
 		"MoneySlot",
 		"RatingCard",
@@ -172,19 +177,67 @@ func test_room_panel_clears_left_column_planner_hint_and_mood_legend() -> void:
 		"MoodLegendCard",
 		"BuildModeSign",
 		"RunwayButton",
+		"OffersToggle",
+		"FlightPanel",
+		"AlertsHeader",
+		"DebugCorner",
+		"DebugPanel",
 		"CategoryBar",
 	]
-	for node_name: String in blockers:
-		var ctrl := _main.find_child(node_name, true, false) as Control
-		if ctrl == null or not ctrl.is_visible_in_tree():
-			continue
-		(
-			assert_bool(rect.intersects(ctrl.get_global_rect()))
-			. override_failure_message(
-				"RoomPanel %s overlaps %s %s" % [rect, node_name, ctrl.get_global_rect()]
+	var panel := menu.room_panel()
+	for layout: Vector2i in LAYOUTS:
+		_port.size = layout
+		await _settle()
+		assert_bool(panel.is_visible_in_tree()).is_true()
+		var rect := panel.get_global_rect()
+		assert_bool(Rect2(Vector2.ZERO, Vector2(layout)).encloses(rect)).is_true()
+		assert_float(rect.end.x).is_equal_approx(float(layout.x - HudLayout.MARGIN), 1.0)
+		assert_float(rect.position.x).is_greater_equal(float(layout.x) * 0.5)
+		for node_name: String in blockers:
+			var ctrl := _main.find_child(node_name, true, false) as Control
+			if ctrl == null or not ctrl.is_visible_in_tree():
+				continue
+			(
+				assert_bool(rect.intersects(ctrl.get_global_rect()))
+				. override_failure_message(
+					"RoomPanel %s overlaps %s %s" % [rect, node_name, ctrl.get_global_rect()]
+				)
+				. is_false()
 			)
-			. is_false()
+		var stack_rect := stack.room_rect()
+		if stack_rect.has_area():
+			assert_bool(rect.intersects(stack_rect)).is_false()
+
+	var pax_sim := _main.get_node("PassengerSim") as PassengerSim
+	var pid := pax_sim.spawn_now("GMF101")
+	hud.views.selected_id = pid
+	hud.refresh()
+	for i in 2:
+		var notice := OfferPanel.coral_card(
+			StringName("n_room_%d" % i), "Room notice %d" % i, "Detail line %d" % i
 		)
+		stack.post_notice(StringName("n_room_%d" % i), notice, 0.0, "Room notice %d" % i, "Detail")
+	var inspect := hud.find_child("PassengerInspect", true, false) as PassengerInspect
+	for layout: Vector2i in LAYOUTS:
+		_port.size = layout
+		await _settle()
+		assert_bool(panel.is_visible_in_tree()).is_true()
+		assert_bool(inspect.is_visible_in_tree()).is_true()
+		var rect := panel.get_global_rect()
+		var ir := inspect.get_global_rect()
+		var sr := stack.room_rect()
+		assert_bool(Rect2(Vector2.ZERO, Vector2(layout)).encloses(rect)).is_true()
+		assert_bool(rect.intersects(ir)).is_false()
+		if sr.has_area():
+			assert_bool(rect.intersects(sr)).is_false()
+		assert_bool(rect.intersects(menu.bar().get_global_rect())).is_false()
+		if rect.end.x >= float(layout.x - HudLayout.MARGIN) - 1.0:
+			assert_float(rect.end.y).is_less_equal(ir.position.y - float(HudLayout.GAP) + 1.0)
+		else:
+			var rail_left := float(
+				layout.x - HudLayout.MARGIN - HudLayout.RAIL_W - HudLayout.GROUP_GAP
+			)
+			assert_float(rect.end.x).is_less_equal(rail_left + 1.0)
 
 
 func test_rating_badge_stars_render_4_5_with_unclipped_gold_interior() -> void:

@@ -114,15 +114,74 @@ func test_the_panel_hides_when_the_pointer_leaves_the_room() -> void:
 	assert_bool(_menu.room_panel().visible).is_false()
 
 
-func test_the_panel_sits_clear_of_the_left_column_and_below_the_money_slot() -> void:
-	_cafe()
+func test_the_panel_docks_bottom_right_clear_of_bar_and_tray() -> void:
+	var room_id := _cafe()
 	_mode.set_tool(BuildMode.Tool.NONE)
 	_mode.update_room_focus(_mode.grid.cell_to_world(Vector2i(4, 4)))
 	await get_tree().process_frame
 	await get_tree().process_frame
-	var rect: Rect2 = _menu.room_panel().get_global_rect()
+	var panel := _menu.room_panel()
+	var rect: Rect2 = panel.get_global_rect()
+	var bar_rect := _menu.bar().get_global_rect()
 	var money := (_menu.money_label().get_parent() as Control).get_global_rect()
-	print("room panel %s, money slot %s" % [rect, money])
-	assert_float(rect.position.x).is_greater_equal(TopRow.SHEET_MIN_LEFT)
-	assert_float(rect.position.y).is_greater_equal(money.end.y)
-	assert_float(rect.end.y).is_less(720.0 - BuildMenu.MARGIN - BuildMenu.BAR_H)
+	print("room panel %s, bar %s" % [rect, bar_rect])
+	assert_bool(panel.is_in_group(BottomDocks.RIGHT_HOVER_GROUP)).is_true()
+	assert_float(rect.end.x).is_equal_approx(1280.0 - float(HudLayout.MARGIN), 1.0)
+	assert_float(rect.position.x).is_greater_equal(
+		bar_rect.end.x + float(HudLayout.GROUP_GAP) - 1.0
+	)
+	assert_float(rect.end.y).is_equal_approx(720.0 - float(HudLayout.MARGIN), 1.0)
+	assert_bool(rect.intersects(bar_rect)).is_false()
+	assert_bool(rect.intersects(money)).is_false()
+
+	_menu.press_category(_food())
+	panel.show_room(room_id)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var tray_rect := _menu.tray().get_global_rect()
+	rect = panel.get_global_rect()
+	assert_bool(_menu.is_tray_open()).is_true()
+	assert_bool(rect.intersects(tray_rect)).is_false()
+	assert_float(rect.end.y).is_less_equal(tray_rect.position.y - float(HudLayout.GAP) + 1.0)
+
+
+func test_the_panel_stacks_above_right_floor_inspect_and_under_hover_tooltip() -> void:
+	var room_id := _cafe()
+	var inspect := PanelContainer.new()
+	inspect.add_to_group(BottomDocks.RIGHT_FLOOR_GROUP)
+	inspect.position = Vector2(
+		1280.0 - float(HudLayout.MARGIN) - float(HudLayout.RAIL_W),
+		720.0 - float(BuildMenu.MARGIN + BuildMenu.BAR_H + HudLayout.GAP) - 140.0
+	)
+	inspect.size = Vector2(float(HudLayout.RAIL_W), 140.0)
+	_port.add_child(inspect)
+	_mode.set_tool(BuildMode.Tool.NONE)
+	_mode.update_room_focus(_mode.grid.cell_to_world(Vector2i(4, 4)))
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var panel := _menu.room_panel()
+	var rect := panel.get_global_rect()
+	var inspect_rect := inspect.get_global_rect()
+	assert_int(panel.room_id()).is_equal(room_id)
+	assert_float(rect.end.x).is_equal_approx(1280.0 - float(HudLayout.MARGIN), 1.0)
+	assert_bool(rect.intersects(inspect_rect)).is_false()
+	assert_float(rect.end.y).is_less_equal(inspect_rect.position.y - float(HudLayout.GAP) + 1.0)
+
+	var tip := AnchoredTooltip.new()
+	_port.add_child(tip)
+	await get_tree().process_frame
+	var clearance := BottomDocks.menu_clearance(_menu, Vector2(1280.0, 720.0))
+	tip.show_bottom_right(
+		"Check-in Desk: serves departing passengers.",
+		clearance["bar_w"],
+		clearance["tray_open"],
+		clearance["stack_top"],
+		tip
+	)
+	await get_tree().process_frame
+	var tip_rect := tip.get_global_rect()
+	assert_bool(tip.visible).is_true()
+	assert_bool(tip_rect.intersects(rect)).is_false()
+	assert_bool(tip_rect.intersects(inspect_rect)).is_false()
+	assert_float(tip_rect.end.y).is_less_equal(rect.position.y - float(HudLayout.GAP) + 1.0)

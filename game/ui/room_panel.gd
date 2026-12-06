@@ -5,13 +5,12 @@ extends PanelContainer
 ## store-mechanics-draw-a-room-then-furnish-it-required-pieces): seats and base
 ## spend for a cafe, browse spots and base spend for a shop (a kiosk,
 ## pharmacy, duty free or fashion store; RoomTypes.RoomType.shop), the count of belt
-## ends for a bag room, stalls, sinks and the upkeep per day as one room total
-## for a toilet. Esc closes it. BuildMenu
-## creates it top-left under the money slot; it is hidden while no room is
-## followed. It reads RoomRules and follows the grid's own signals, so
-## furniture placed while it is open shows on the next frame.
+## the count of belt ends for a bag room, stalls, sinks and the upkeep per day
+## as one room total for a toilet. Esc closes it. BuildMenu creates it docked
+## bottom-right via BottomDocks; it is hidden while no room is followed. It reads
+## RoomRules and follows the grid's own signals, so furniture placed while it is
+## open shows on the next frame.
 
-const POSITION := Vector2(TopRow.SHEET_MIN_LEFT, TopRow.SHEET_TOP)
 const WIDTH := 280.0
 const BAG_ROOM := &"bag_room"
 const BAGGAGE_CLAIM := &"baggage_claim"
@@ -34,15 +33,14 @@ var _watched_staff: StaffSim
 var _room_id := 0
 var _dirty := false
 var _lines := VBoxContainer.new()
-var _legend_card: Control
 
 
 func _ready() -> void:
 	name = "RoomPanel"
-	position = POSITION
 	custom_minimum_size = Vector2(WIDTH, 0.0)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = BuildMenu.HUD_THEME
+	add_to_group(BottomDocks.RIGHT_HOVER_GROUP)
 	_lines.add_theme_constant_override("separation", 2)
 	_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_lines)
@@ -143,21 +141,17 @@ func _place() -> void:
 	var tree := get_tree() if is_inside_tree() else null
 	var vp := get_viewport()
 	var view := vp.get_visible_rect().size if vp != null else Vector2(1280.0, 720.0)
-	var min_x := LeftColumn.clear_right(tree, TopRow.SHEET_MIN_LEFT)
-	var card_w := maxf(size.x, WIDTH)
-	var max_x := maxf(float(HudLayout.MARGIN), view.x - card_w - float(HudLayout.MARGIN))
-	var x := clampf(min_x, float(HudLayout.MARGIN), max_x)
-	var y := TopRow.SHEET_TOP
-	if (_legend_card == null or not is_instance_valid(_legend_card)) and vp != null:
-		_legend_card = vp.find_child("MoodLegendCard", true, false) as Control
-	if _legend_card != null and _legend_card.is_visible_in_tree():
-		var lr := _legend_card.get_global_rect()
-		if lr.end.x > x and lr.position.x < x + card_w:
-			y = maxf(y, lr.end.y + float(HudLayout.GAP))
-	var bottom_limit := view.y - float(BuildMenu.MARGIN + BuildMenu.BAR_H + BuildMenu.GAP)
-	if size.y > 0.0:
-		y = minf(y, maxf(TopRow.SHEET_TOP, bottom_limit - size.y))
-	var target := Vector2(x, y)
+	var card_size := Vector2(maxf(size.x, WIDTH), maxf(size.y, get_combined_minimum_size().y))
+	var clearance := BottomDocks.menu_clearance(get_parent() as BuildMenu, view)
+	var target := BottomDocks.right_corner_position(
+		tree,
+		view,
+		card_size,
+		clearance["bar_w"],
+		clearance["tray_open"],
+		clearance["stack_top"],
+		self
+	)
 	if not position.is_equal_approx(target):
 		position = target
 
