@@ -1,4 +1,4 @@
-[gd_scene load_steps=60 format=3]
+[gd_scene load_steps=61 format=3]
 
 [ext_resource type="PackedScene" path="res://camera/tycoon_camera.tscn" id="1_cam"]
 [ext_resource type="Script" path="res://core/sim_clock.gd" id="2_clock"]
@@ -58,6 +58,7 @@
 [ext_resource type="Script" path="res://economy/airport_goals.gd" id="59_goals"]
 [ext_resource type="Script" path="res://world/day_night_cycle.gd" id="60_daynight"]
 [ext_resource type="Script" path="res://world/weather_cycle.gd" id="61_weather"]
+[ext_resource type="Script" path="res://world/weather_visuals.gd" id="62_weathervis"]
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
 size = Vector2(2400, 2400)
@@ -78,6 +79,10 @@ tonemap_mode = 2
 [node name="SimClock" type="Node" parent="."]
 script = ExtResource("2_clock")
 
+[node name="WeatherCycle" type="Node" parent="." node_paths=PackedStringArray("clock")]
+script = ExtResource("61_weather")
+clock = NodePath("../SimClock")
+
 [node name="DayNightCycle" type="Node" parent="." node_paths=PackedStringArray("clock", "world_environment", "sun", "airfield_backdrop", "build_mode", "weather_cycle")]
 script = ExtResource("60_daynight")
 clock = NodePath("../SimClock")
@@ -87,9 +92,17 @@ airfield_backdrop = NodePath("../Airside/AirfieldBackdrop")
 build_mode = NodePath("../BuildMode")
 weather_cycle = NodePath("../WeatherCycle")
 
-[node name="WeatherCycle" type="Node" parent="." node_paths=PackedStringArray("clock")]
-script = ExtResource("61_weather")
+[node name="WeatherVisuals" type="Node3D" parent="." node_paths=PackedStringArray("weather_cycle", "clock", "ground", "airfield_backdrop", "airside", "runway_view", "owned_paving", "build_mode", "camera")]
+script = ExtResource("62_weathervis")
+weather_cycle = NodePath("../WeatherCycle")
 clock = NodePath("../SimClock")
+ground = NodePath("../Ground")
+airfield_backdrop = NodePath("../Airside/AirfieldBackdrop")
+airside = NodePath("../Airside")
+runway_view = NodePath("../Airside/RunwayView")
+owned_paving = NodePath("../OwnedPaving")
+build_mode = NodePath("../BuildMode")
+camera = NodePath("../TycoonCamera")
 
 [node name="DayLedger" type="Node" parent="." node_paths=PackedStringArray("clock", "finances")]
 script = ExtResource("29_dayledger")
@@ -261,7 +274,7 @@ script = ExtResource("30_landside")
 definition = ExtResource("32_landsidedef")
 finances = NodePath("../Finances")
 
-[node name="PassengerSim" type="Node" parent="." node_paths=PackedStringArray("clock", "flights", "build_mode", "finances", "staff", "landside", "bus_shuttle", "baggage")]
+[node name="PassengerSim" type="Node" parent="." node_paths=PackedStringArray("clock", "flights", "build_mode", "finances", "staff", "landside", "bus_shuttle", "baggage", "weather_cycle")]
 script = ExtResource("10_pax")
 clock = NodePath("../SimClock")
 flights = NodePath("../FlightSim")
@@ -271,6 +284,7 @@ staff = NodePath("../Staff")
 landside = NodePath("../LandsideSim")
 bus_shuttle = NodePath("../BusShuttleSim")
 baggage = NodePath("../BaggageSim")
+weather_cycle = NodePath("../WeatherCycle")
 
 [node name="QuietNight" type="Node" parent="." node_paths=PackedStringArray("clock", "flights", "passengers", "incidents")]
 script = ExtResource("46_quietnight")
@@ -357,7 +371,7 @@ flights = NodePath("../FlightSim")
 finances = NodePath("../Finances")
 rating = NodePath("../AirportRating")
 
-[node name="PassengerViews" type="Node3D" parent="." node_paths=PackedStringArray("clock", "sim", "save_game", "incidents", "mood_overlay", "hover_target", "build_mode")]
+[node name="PassengerViews" type="Node3D" parent="." node_paths=PackedStringArray("clock", "sim", "save_game", "incidents", "mood_overlay", "hover_target", "build_mode", "weather_cycle")]
 script = ExtResource("11_paxview")
 clock = NodePath("../SimClock")
 sim = NodePath("../PassengerSim")
@@ -366,6 +380,7 @@ incidents = NodePath("../IncidentDirector")
 mood_overlay = NodePath("../MoodOverlay")
 hover_target = NodePath("../HoverTarget")
 build_mode = NodePath("../BuildMode")
+weather_cycle = NodePath("../WeatherCycle")
 
 [node name="BaggageViews" type="Node3D" parent="." node_paths=PackedStringArray("clock", "sim", "save_game")]
 script = ExtResource("27_bagview")

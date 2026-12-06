@@ -70,10 +70,13 @@ const LOOP_THUMB_BONE := "Thumb_Tip"
 ## How much (0 to 1) a hand holding a case or pulling a roller bar curls its
 ## fingers around the grip instead of hanging straight open.
 @export var grip_curl := 0.0
+## Upright outdoor umbrella hold on this arm (driven by UmbrellaProps / CarryArmPose).
+@export var umbrella := false
 ## A hand-led bag move (CarryLead): how far (0 to 1) the arm turns from the
 ## pose above to reach reach_target (world) with its grip (CarryOnProps.
 ## grip_of: GRIP_ALONG_M past the Fingers bone), wrist straight, elbow out.
 @export var reach_weight := 0.0
+var umbrella_lift_m := 0.0
 var reach_target := Vector3.ZERO
 ## The reach holds a backpack by its grab loop (CarryLead plan "loops",
 ## _reach_loop()): the hand level and the elbow down (LOOP_POLE), so the fingers
@@ -118,30 +121,33 @@ func _process_modification_with_delta(_delta: float) -> void:
 	var pose := skeleton.get_bone_global_pose(bones[0])
 	var outward := -1.0 if side == 0 else 1.0
 	var weight := clampf(front_weight, 0.0, 1.0)
-	var low := _side(skeleton, bones, pose, outward) if holds else _animated(skeleton, bones)
-	var high := _front(skeleton, bones, pose, outward) if weight > 0.0 else low
-	# The arm turns between the two poses with the bag's move (front_weight),
-	# each bone placed on its blended parent.
-	var chain: Array[Transform3D] = []
-	var parent := Transform3D()
-	for i in bones.size():
-		var basis := _blend(low[i].basis, high[i].basis, weight)
-		var origin: Vector3 = (
-			low[i].origin if i == 0 else (parent * skeleton.get_bone_rest(bones[i])).origin
-		)
-		parent = Transform3D(basis, origin)
-		chain.append(parent)
 	var reach := clampf(reach_weight, 0.0, 1.0)
-	if reach > 0.0:
-		var reached := _reach(skeleton, chain, outward)
-		for i in chain.size():
-			var basis := _blend(chain[i].basis, reached[i].basis, reach)
+	var chain: Array[Transform3D] = []
+	if umbrella and weight <= 0.0 and reach <= 0.0:
+		chain = _umbrella(skeleton, bones, pose, outward)
+	else:
+		var low := _side(skeleton, bones, pose, outward) if holds else _animated(skeleton, bones)
+		var high := _front(skeleton, bones, pose, outward) if weight > 0.0 else low
+		# The arm turns between the two poses with the bag's move (front_weight),
+		# each bone placed on its blended parent.
+		var parent := Transform3D()
+		for i in bones.size():
+			var basis := _blend(low[i].basis, high[i].basis, weight)
 			var origin: Vector3 = (
-				chain[i].origin
-				if i == 0
-				else (chain[i - 1] * skeleton.get_bone_rest(bones[i])).origin
+				low[i].origin if i == 0 else (parent * skeleton.get_bone_rest(bones[i])).origin
 			)
-			chain[i] = Transform3D(basis, origin)
+			parent = Transform3D(basis, origin)
+			chain.append(parent)
+		if reach > 0.0:
+			var reached := _reach(skeleton, chain, outward)
+			for i in chain.size():
+				var basis := _blend(chain[i].basis, reached[i].basis, reach)
+				var origin: Vector3 = (
+					chain[i].origin
+					if i == 0
+					else (chain[i - 1] * skeleton.get_bone_rest(bones[i])).origin
+				)
+				chain[i] = Transform3D(basis, origin)
 	for i in bones.size():
 		skeleton.set_bone_global_pose(bones[i], chain[i])
 	if loop_grip and reach > 0.0:
@@ -474,6 +480,49 @@ func _front(
 		next.basis = _pointed(next.basis, ahead, 1.0)
 		out.append(next)
 	return out
+
+
+func _umbrella(
+	skeleton: Skeleton3D, bones: Array[int], pose: Transform3D, outward: float
+) -> Array[Transform3D]:
+	var arm_rest := Transform3D(skeleton.get_bone_global_rest(bones[0]).basis, pose.origin)
+	var fore_in_arm := skeleton.get_bone_rest(bones[1])
+	var hand_in_fore := skeleton.get_bone_rest(bones[2])
+	var shoulder := arm_rest.origin
+	var elbow_rest := (arm_rest * fore_in_arm).origin
+	var wrist_rest := ((arm_rest * fore_in_arm) * hand_in_fore).origin
+	var upper_len := shoulder.distance_to(elbow_rest)
+	var fore_len := elbow_rest.distance_to(wrist_rest)
+	var skel_scale := maxf(skeleton.global_transform.basis.get_scale().x, 0.001)
+	var target := Vector3(
+		outward * (absf(shoulder.x) + 0.10 / skel_scale),
+		shoulder.y + (0.12 + umbrella_lift_m) / skel_scale,
+		shoulder.z + 0.30 / skel_scale,
+	)
+	var pole := Vector3(outward * 0.40, -1.0, 0.12)
+	var joints := CarryStoop.two_bone(shoulder, upper_len, fore_len, target, pole)
+	var arm := arm_rest
+	arm.basis = CarryStoop.aim(arm.basis, elbow_rest - shoulder, joints[0] - shoulder)
+	var fore := arm * fore_in_arm
+	var wrist_now := (fore * hand_in_fore).origin
+	fore.basis = CarryStoop.aim(fore.basis, wrist_now - fore.origin, joints[1] - fore.origin)
+	var hand := fore * hand_in_fore
+	hand.basis = _umbrella_hand_basis(skeleton, hand.basis, outward)
+	return [arm, fore, hand]
+
+
+func _umbrella_hand_basis(skeleton: Skeleton3D, basis: Basis, outward: float) -> Basis:
+	var pointed := _pointed(basis, Vector3(0.0, 0.18, 1.0), 1.0)
+	var fingers := skeleton.find_bone(CarryOnProps.GRIP_BONES[side])
+	if fingers < 0:
+		return pointed
+	var bent := pointed * skeleton.get_bone_rest(fingers).basis * Basis(_bend(65.0))
+	var axis := pointed.y.normalized()
+	var out := bent.y - axis * bent.y.dot(axis)
+	if out.length() < 0.001:
+		return pointed
+	var inward := Vector3(-outward, 0.0, 0.0)
+	return Basis(axis, out.signed_angle_to(inward, axis)) * pointed
 
 
 ## `basis` turned by `weight` of the shortest turn that points its bone axis
