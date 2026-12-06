@@ -1,3 +1,4 @@
+# gdlint:disable = max-public-methods
 class_name TitleScreen
 extends Control
 ## The title screen, the project's main scene (decision title-menu-with-continue-
@@ -33,6 +34,7 @@ var feedback_url: String = DemoMode.FEEDBACK_URL
 ## Collapsible audio settings card below the main menu panel.
 var audio_card: AudioSettingsCard
 var language_picker: LanguagePicker
+var credits_dialog: CreditsDialog
 
 var _main_page: VBoxContainer
 var _mode_page: VBoxContainer
@@ -100,6 +102,8 @@ func press_new_airport() -> void:
 	_load_page.visible = false
 	_set_audio_bar_visible(false)
 	audio_card.visible = false
+	if credits_dialog != null:
+		credits_dialog.close()
 	_mode_page.visible = true
 
 
@@ -134,6 +138,8 @@ func press_load() -> void:
 	_mode_page.visible = false
 	_set_audio_bar_visible(false)
 	audio_card.visible = false
+	if credits_dialog != null:
+		credits_dialog.close()
 	_load_page.visible = true
 
 
@@ -145,7 +151,15 @@ func press_back() -> void:
 
 
 func press_audio() -> void:
+	if credits_dialog != null:
+		credits_dialog.close()
 	audio_card.visible = not audio_card.visible
+
+
+func press_credits() -> void:
+	audio_card.visible = false
+	if credits_dialog != null:
+		credits_dialog.open()
 
 
 func press_quit() -> void:
@@ -264,6 +278,7 @@ func _build() -> void:
 	_audio_bar.add_theme_constant_override("separation", 12)
 	_audio_bar_panel.add_child(_audio_bar)
 	_add_button(_audio_bar, "Audio", tr("Audio", "menu"), press_audio)
+	_add_button(_audio_bar, "Credits", "Credits", press_credits, &"HudButtonCompact")
 	language_picker = LanguagePicker.new()
 	language_picker.name = "LanguagePicker"
 	_audio_bar.add_child(language_picker)
@@ -273,6 +288,9 @@ func _build() -> void:
 	audio_card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	audio_card.visible = false
 	column.add_child(audio_card)
+	credits_dialog = CreditsDialog.new()
+	credits_dialog.name = "CreditsDialog"
+	add_child(credits_dialog)
 
 
 func _set_audio_bar_visible(shown: bool) -> void:

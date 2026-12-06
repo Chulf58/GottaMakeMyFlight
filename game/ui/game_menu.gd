@@ -113,6 +113,8 @@ var _status: Label
 var _status_spec := {}
 var _incidents_switch: CheckButton
 var _reset_hints_btn: Button
+var _credits_btn: Button
+var _credits_dialog: CreditsDialog
 var _camera_angle_label: Label
 var _quit_log_switch: CheckButton
 var _quit_log_note: Label
@@ -167,7 +169,9 @@ func _input(event: InputEvent) -> void:
 		return
 	get_viewport().set_input_as_handled()
 	if event.is_action_pressed("build_tool_none"):
-		if exit_confirm_page != null and exit_confirm_page.visible:
+		if _credits_dialog != null and _credits_dialog.is_open():
+			_credits_dialog.close()
+		elif exit_confirm_page != null and exit_confirm_page.visible:
 			_on_exit_cancel_pressed()
 		else:
 			close()
@@ -243,6 +247,8 @@ func press_back() -> void:
 		return
 	_set_status("")
 	_exit_target = ExitTarget.NONE
+	if _credits_dialog != null:
+		_credits_dialog.close()
 	audio_card.visible = false
 	language_picker.visible = false
 	camera_angle_picker.visible = false
@@ -286,6 +292,14 @@ func incidents_switch() -> CheckButton:
 ## The Reset hints button on the Settings page, or null while closed.
 func reset_hints_button() -> Button:
 	return _reset_hints_btn
+
+
+func credits_button() -> Button:
+	return _credits_btn
+
+
+func credits_dialog() -> CreditsDialog:
+	return _credits_dialog
 
 
 ## The version in Project Settings (application/config/version), "" when unset.
@@ -415,6 +429,7 @@ func _show() -> void:
 	_reset_hints_btn = _button(
 		_settings_page, "ResetHints", tr("Reset hints"), _on_reset_hints_pressed
 	)
+	_credits_btn = _button(_settings_page, "Credits", "Credits", _on_credits_pressed)
 	if quit_log != null:
 		_add_quit_log_controls()
 	_settings_back = _button(_settings_page, "Back", tr("Back"), press_back)
@@ -452,6 +467,9 @@ func _show() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.visible = false
 	pages.add_child(_status)
+	_credits_dialog = CreditsDialog.new()
+	_credits_dialog.name = "CreditsDialog"
+	root.add_child(_credits_dialog)
 	add_child(_layer)
 	QuitLog.note("game_menu_open")
 	dialog_changed.emit(true)
@@ -622,6 +640,11 @@ func _on_reset_hints_pressed() -> void:
 			HudFlagSetting.save_flag(HudFlagSetting.PATH, Hints.SEEN_PREFIX + id, false, Hints.WHO)
 
 
+func _on_credits_pressed() -> void:
+	if _credits_dialog != null:
+		_credits_dialog.open()
+
+
 func _on_feedback_pressed() -> void:
 	if not feedback_url.is_empty() and open_url.is_valid():
 		open_url.call(feedback_url)
@@ -728,6 +751,8 @@ func _free_layer() -> void:
 	_status_spec = {}
 	_incidents_switch = null
 	_reset_hints_btn = null
+	_credits_btn = null
+	_credits_dialog = null
 	_quit_log_switch = null
 	_quit_log_note = null
 	_open_log_btn = null

@@ -313,6 +313,12 @@ if not any(p in required for p in paths):
     sys.stderr.write("ERROR: neither res://core/demo_mode.gdc nor res://core/demo_mode.gd found in PCK\n")
     sys.exit(1)
 
+required_ofl = ("res://ui/fonts/OFL.txt", "res://ui/fonts/OFL-NotoCJK.txt")
+missing_ofl = [p for p in required_ofl if p not in paths]
+if missing_ofl:
+    sys.stderr.write(f"ERROR: missing required font license file(s) in PCK: {missing_ofl}\n")
+    sys.exit(1)
+
 def has_locale_in_pck(code):
     imported_pat = re.compile(rf"^res://\.godot/imported/{re.escape(code)}\.po-[0-9a-f]+\.translation$")
     direct_paths = {f"res://locale/{code}.po", f"res://locale/{code}.translation"}
@@ -354,7 +360,20 @@ print(len(paths))
 PY
 )"
 
-# Step 6: Manifest & optional zip
+# Step 6: Third-party licenses, manifest & optional zip
+LICENSES_SRC="$ROOT/THIRD_PARTY_LICENSES.txt"
+LICENSES_DST="$ABS_OUT_DIR/THIRD_PARTY_LICENSES.txt"
+if [ ! -s "$LICENSES_SRC" ]; then
+	echo "ERROR: missing or empty third-party licenses file: $LICENSES_SRC" >&2
+	exit 1
+fi
+cp "$LICENSES_SRC" "$LICENSES_DST"
+if [ ! -s "$LICENSES_DST" ]; then
+	echo "ERROR: failed to copy third-party licenses file to $LICENSES_DST" >&2
+	exit 1
+fi
+echo "[step 6] Copied $LICENSES_DST"
+
 SAVE_VERSION="$(
 	python3 - "$ROOT/game/core/save_game.gd" <<'PY'
 import re
