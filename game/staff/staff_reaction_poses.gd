@@ -264,6 +264,118 @@ static func _wave_target(m: StaffMember, staff_pos: Vector3, pose_ctx: Dictionar
 	return [Vector3.ZERO, false]
 
 
+## Character-space aim of Hand.R (side 0, -X palm) or Hand.L (side 1, +X palm)
+## toward `palm_char` with thumb side near `thumb_char`, blended by `w`.
+static func aim_hand(
+	skeleton: Skeleton3D, side: int, palm_char: Vector3, thumb_char: Vector3, w: float
+) -> void:
+	if w <= 0.0:
+		return
+	var bone_name := "Hand.R" if side == 0 else "Hand.L"
+	var idx := skeleton.find_bone(bone_name)
+	if idx < 0:
+		return
+	var pose := skeleton.get_bone_global_pose(idx)
+	var x_axis := (-palm_char if side == 0 else palm_char).normalized()
+	var z_proj := thumb_char - x_axis * thumb_char.dot(x_axis)
+	if z_proj.length() < 0.001:
+		return
+	var z_axis := z_proj.normalized()
+	var y_axis := z_axis.cross(x_axis).normalized()
+	var target_b := (
+		Basis(x_axis, y_axis, z_axis).orthonormalized() * Basis.from_scale(pose.basis.get_scale())
+	)
+	var cur_q := pose.basis.get_rotation_quaternion()
+	var tgt_q := target_b.get_rotation_quaternion()
+	pose.basis = (
+		Basis(cur_q.slerp(tgt_q, clampf(w, 0.0, 1.0))) * Basis.from_scale(pose.basis.get_scale())
+	)
+	skeleton.set_bone_global_pose(idx, pose)
+
+
+## Rolls Hand.R / Hand.L around its finger axis (+Y) so its palm faces `palm_char`
+## (preserving animated arm/forearm direction), blended by `w`.
+static func roll_hand_palm(skeleton: Skeleton3D, side: int, palm_char: Vector3, w: float) -> void:
+	if w <= 0.0:
+		return
+	var bone_name := "Hand.R" if side == 0 else "Hand.L"
+	var idx := skeleton.find_bone(bone_name)
+	if idx < 0:
+		return
+	var pose := skeleton.get_bone_global_pose(idx)
+	var axis := pose.basis.y.normalized()
+	var palm_now := (-pose.basis.x if side == 0 else pose.basis.x).normalized()
+	var cur_proj := palm_now - axis * palm_now.dot(axis)
+	var tgt_proj := palm_char - axis * palm_char.dot(axis)
+	if cur_proj.length() < 0.001 or tgt_proj.length() < 0.001:
+		return
+	var angle := cur_proj.normalized().signed_angle_to(tgt_proj.normalized(), axis)
+	pose.basis = Basis(axis, angle * clampf(w, 0.0, 1.0)) * pose.basis
+	skeleton.set_bone_global_pose(idx, pose)
+
+
+## Rolls Hand.R / Hand.L around its finger axis (+Y) so thumb (+Z) points upward
+## (keeps vertical cups/mugs upright), blended by `w`.
+static func roll_hand_thumb_up(skeleton: Skeleton3D, side: int, w: float) -> void:
+	if w <= 0.0:
+		return
+	var bone_name := "Hand.R" if side == 0 else "Hand.L"
+	var idx := skeleton.find_bone(bone_name)
+	if idx < 0:
+		return
+	var pose := skeleton.get_bone_global_pose(idx)
+	var axis := pose.basis.y.normalized()
+	var thumb_now := pose.basis.z - axis * pose.basis.z.dot(axis)
+	var up_proj := Vector3.UP - axis * Vector3.UP.dot(axis)
+	if thumb_now.length() < 0.001 or up_proj.length() < 0.001:
+		return
+	var angle := thumb_now.normalized().signed_angle_to(up_proj.normalized(), axis)
+	pose.basis = Basis(axis, angle * clampf(w, 0.0, 1.0)) * pose.basis
+	skeleton.set_bone_global_pose(idx, pose)
+
+
+## Procedurally curls Fingers, Fingertips, Thumb, and Thumb_Tip on side (0 R, 1 L)
+## from bone rest toward the palm (CarryArm._bend axis convention), blended by `w`.
+static func curl_hand(
+	skeleton: Skeleton3D,
+	side: int,
+	w: float,
+	fingers_deg: float,
+	tip_deg: float,
+	thumb_deg: float,
+	thumb_tip_deg: float
+) -> void:
+	var blend := clampf(w, 0.0, 1.0)
+	if blend <= 0.0:
+		return
+	var suffix := ".R" if side == 0 else ".L"
+	var side_sign := 1.0 if side == 0 else -1.0
+	var specs := [
+		["Fingers", fingers_deg],
+		["Fingertips", tip_deg],
+		["Thumb", thumb_deg],
+		["Thumb_Tip", thumb_tip_deg],
+	]
+	for spec in specs:
+		var bone := skeleton.find_bone(String(spec[0]) + suffix)
+		if bone < 0:
+			continue
+		var rest_q := skeleton.get_bone_rest(bone).basis.get_rotation_quaternion()
+		var target_q := rest_q * Quaternion(Vector3.BACK, deg_to_rad(float(spec[1]) * side_sign))
+		var now_q := skeleton.get_bone_pose_rotation(bone)
+		skeleton.set_bone_pose_rotation(bone, now_q.slerp(target_q, blend))
+
+
+## Whether StaffHandProps hid props on this character due to arch tuck.
+static func prop_gripped(skeleton: Skeleton3D) -> bool:
+	var at: Node = skeleton
+	while at != null:
+		if at.has_meta(&"staff_prop_tucked"):
+			return not bool(at.get_meta(&"staff_prop_tucked"))
+		at = at.get_parent()
+	return true
+
+
 static func _pose_break(
 	mod: StaffStationPose,
 	skeleton: Skeleton3D,
@@ -283,25 +395,35 @@ static func _pose_break(
 			mod.rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, lerpf(-28.0, -48.0, sip) * w)
 			mod.rotate_char(skeleton, "Hand.R", Vector3.BACK, 6.0 * w)
 			mod.rotate_char(skeleton, "Head", Vector3.RIGHT, -3.0 * sip)
+			if prop_gripped(skeleton):
+				roll_hand_thumb_up(skeleton, 0, w)
+				curl_hand(skeleton, 0, w, 70.0, 76.0, -50.0, -38.0)
 		StaffStationPose.SubMode.BREAK_PHONE:
 			var thumb := sin(t * 3.8)
 			mod.rotate_char(skeleton, "Spine_02", Vector3.RIGHT, 2.5 * w)
 			mod.rotate_char(skeleton, "Neck", Vector3.RIGHT, 5.0 * w)
 			mod.rotate_char(skeleton, "Head", Vector3.RIGHT, 9.0 * w)
-			mod.rotate_char(skeleton, "Arm.R", Vector3.RIGHT, -10.0 * w)
-			mod.rotate_char(skeleton, "Arm.R", Vector3.UP, 10.0 * w)
+			mod.rotate_char(skeleton, "Arm.R", Vector3.RIGHT, -14.0 * w)
+			mod.rotate_char(skeleton, "Arm.R", Vector3.UP, 18.0 * w)
 			mod.rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, -34.0 * w)
-			mod.rotate_char(skeleton, "Hand.R", Vector3.RIGHT, (8.0 + 4.0 * thumb) * w)
+			mod.rotate_char(skeleton, "Hand.R", Vector3.RIGHT, (6.0 + 3.0 * thumb) * w)
+			if prop_gripped(skeleton):
+				aim_hand(skeleton, 0, Vector3(0.18, 0.72, -0.67), Vector3(0.75, 0.50, 0.42), w)
+				curl_hand(skeleton, 0, w, 48.0, 58.0, -28.0, -18.0)
 		StaffStationPose.SubMode.BREAK_MAGAZINE:
 			var glance := sin(t * 1.3)
 			mod.rotate_char(skeleton, "Head", Vector3.RIGHT, 8.0 * w)
 			mod.rotate_char(skeleton, "Head", Vector3.UP, 5.0 * glance * w)
 			mod.rotate_char(skeleton, "Arm.R", Vector3.RIGHT, -8.0 * w)
-			mod.rotate_char(skeleton, "Arm.R", Vector3.UP, 4.0 * w)
-			mod.rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, -22.0 * w)
+			mod.rotate_char(skeleton, "Arm.R", Vector3.UP, 8.0 * w)
+			mod.rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, -26.0 * w)
+			if prop_gripped(skeleton):
+				aim_hand(skeleton, 0, Vector3(0.28, 0.80, -0.52), Vector3(0.75, 0.35, 0.56), w)
+				curl_hand(skeleton, 0, w, 30.0, 36.0, -22.0, -14.0)
 		_:
 			mod.rotate_char(skeleton, "Arm.R", Vector3.RIGHT, -6.0 * w)
 			mod.rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, -14.0 * w)
+			curl_hand(skeleton, 0, w, 20.0, 24.0, -14.0, -10.0)
 	if chatting:
 		var chat_wave := sin(t * 2.6)
 		var nod := sin(t * 3.4)
@@ -310,13 +432,17 @@ static func _pose_break(
 		mod.rotate_char(skeleton, "Arm.L", Vector3.RIGHT, (-10.0 - 8.0 * chat_wave) * w)
 		mod.rotate_char(skeleton, "Arm.L", Vector3.BACK, (6.0 + 6.0 * absf(chat_wave)) * w)
 		mod.rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, (-24.0 - 14.0 * chat_wave) * w)
+		curl_hand(skeleton, 1, w, 24.0, 28.0, -16.0, -10.0)
 	elif p_sub_mode == StaffStationPose.SubMode.BREAK_MAGAZINE:
 		mod.rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -8.0 * w)
 		mod.rotate_char(skeleton, "Arm.L", Vector3.UP, -12.0 * w)
 		mod.rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -24.0 * w)
+		aim_hand(skeleton, 1, Vector3(-0.32, 0.76, -0.56), Vector3(-0.72, 0.42, 0.55), w)
+		curl_hand(skeleton, 1, w, 42.0, 52.0, -32.0, -22.0)
 	else:
 		mod.rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -6.0 * w)
 		mod.rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -16.0 * w)
+		curl_hand(skeleton, 1, w, 20.0, 24.0, -14.0, -10.0)
 
 
 static func _pose_wave(mod: StaffStationPose, skeleton: Skeleton3D, w: float, t: float) -> void:
@@ -349,6 +475,10 @@ static func _pose_wipe(mod: StaffStationPose, skeleton: Skeleton3D, env: float, 
 	mod.rotate_char(skeleton, "Hand.R", Vector3.RIGHT, 16.0 * env)
 	mod.rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -18.0 * env)
 	mod.rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -32.0 * env)
+	if prop_gripped(skeleton):
+		roll_hand_palm(skeleton, 0, Vector3(0.0, -1.0, 0.2), env)
+		curl_hand(skeleton, 0, env, 72.0, 78.0, -50.0, -38.0)
+	curl_hand(skeleton, 1, env, 24.0, 28.0, -16.0, -10.0)
 
 
 static func _pose_stretch(mod: StaffStationPose, skeleton: Skeleton3D, env: float) -> void:
@@ -383,12 +513,17 @@ static func _pose_clipboard(
 	mod.rotate_char(skeleton, "Spine_01", Vector3.RIGHT, 3.0 * env)
 	mod.rotate_char(skeleton, "Head", Vector3.RIGHT, 14.0 * env)
 	mod.rotate_char(skeleton, "Head", Vector3.UP, -8.0 * env)
-	mod.rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -34.0 * env)
+	mod.rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -22.0 * env)
 	mod.rotate_char(skeleton, "Arm.L", Vector3.UP, -18.0 * env)
-	mod.rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -68.0 * env)
-	mod.rotate_char(skeleton, "Arm.R", Vector3.RIGHT, -36.0 * env)
-	mod.rotate_char(skeleton, "Arm.R", Vector3.UP, 32.0 * env)
-	mod.rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (-74.0 + 10.0 * tap) * env)
+	mod.rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -44.0 * env)
+	mod.rotate_char(skeleton, "Arm.R", Vector3.RIGHT, -22.0 * env)
+	mod.rotate_char(skeleton, "Arm.R", Vector3.UP, 34.0 * env)
+	mod.rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (-52.0 + 8.0 * tap) * env)
+	if prop_gripped(skeleton):
+		aim_hand(skeleton, 1, Vector3(-0.38, 0.84, -0.38), Vector3(0.45, 0.45, 0.77), env)
+		curl_hand(skeleton, 1, env, 54.0, 66.0, -38.0, -28.0)
+	roll_hand_palm(skeleton, 0, Vector3(0.65, 0.35, 0.65), env)
+	curl_hand(skeleton, 0, env, 36.0, 44.0, -24.0, -16.0)
 
 
 static func _pose_watch(mod: StaffStationPose, skeleton: Skeleton3D, env: float) -> void:

@@ -16,8 +16,8 @@ const FRONT_FREE_HAND_M := 0.33
 const TURN_REACH_DEGREES := 28.0
 ## The strap hand: relaxed downward beside the hip just inside the tote (so the
 ## forearm hangs naturally clear of the bag instead of bent up across the chest).
-const STRAP_HAND_M := 0.190
-const STRAP_HAND_UP_DEGREES := -72.0
+const STRAP_HAND_M := 0.165
+const STRAP_HAND_UP_DEGREES := -52.0
 const STRAP_UPPER_DEGREES := -4.0
 ## The pulling arm: turned out a little, less swing, leaning back.
 const PULL_OUT_DEGREES := 12.0
@@ -221,7 +221,9 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 		arm.umbrella_lift_m = umbrella_lift if has_umbrella else 0.0
 		arm.holds = modes[side] == Arm.HAND or pulling or shoulder_holds[side] or has_umbrella
 		var default_curl := (
-			1.0 if modes[side] == Arm.HAND or shoulder_holds[side] or has_umbrella else 0.0
+			1.0
+			if modes[side] == Arm.HAND or pulling or shoulder_holds[side] or has_umbrella
+			else 0.0
 		)
 		arm.grip_curl = checked_curl if side == checked_hand and checked_holds else default_curl
 		arm.active = (
@@ -245,7 +247,7 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 				var arc := 0.0 if u <= 0.0 or u >= 1.0 else pow(sin(PI * u), 0.7)
 				arm.front_upper_degrees = STRAP_UPPER_DEGREES + 28.0 * arc
 				arm.front_up_degrees = STRAP_HAND_UP_DEGREES + 64.0 * arc
-				arm.front_half_width = STRAP_HAND_M
+				arm.front_half_width = lerpf(STRAP_HAND_M, 0.145, free_tuck)
 				arm.front_weight = smoothstep(0.0, 0.35, u)
 			Arm.PULL:
 				arm.front_weight = 0.0

@@ -76,10 +76,10 @@ const SPINE_BONE := "Spine_03"
 ## from upright Arm joint to tote top, outward offset from Arm joint onto
 ## shoulder shelf, height of Strap_Top origin above Arm joint, and drop to
 ## tote top rim.
-const STRAP_OUT_M := 0.275
-const STRAP_HIP_CLEAR_M := 0.115
-const STRAP_SHOULDER_OUT_M := 0.016
-const STRAP_OVER_ARM_M := 0.022
+const STRAP_OUT_M := 0.265
+const STRAP_HIP_CLEAR_M := 0.092
+const STRAP_SHOULDER_OUT_M := -0.008
+const STRAP_OVER_ARM_M := 0.028
 const STRAP_PICKUP_HIP_M := 0.095
 const STRAP_PICKUP_OUT_M := 0.055
 const STRAP_PICKUP_OVER_M := 0.052
@@ -871,6 +871,7 @@ func _unposed() -> void:
 			CarryPlace.place_bags(
 				self, held, body, CarryPlace.tray_transform(self, held, body), now, Placing.HAND
 			)
+			_fit_worn_shoulder_bags(held, body, now)
 			if int(held.get("checked_hand", -1)) >= 0 and checked_bags != null:
 				checked_bags.place_for_passenger(sim, id, body, self, held, now)
 
@@ -972,6 +973,7 @@ func _on_pose(body: Node3D) -> void:
 	CarryPlace.place_bags(
 		self, held, body, CarryPlace.tray_transform(self, held, body), _now(), Placing.HAND
 	)
+	_fit_worn_shoulder_bags(held, body, _now())
 	if int(held.get("checked_hand", -1)) >= 0 and checked_bags != null:
 		checked_bags.place_for_passenger(sim, id, body, self, held, _now())
 
@@ -1052,8 +1054,17 @@ func _reach_of(node: Node3D, kind: SecurityLooks.Kind) -> float:
 
 
 ## Stretches a bag's strap or rods to `length` (in the bag's units) along its
-## +z and moves the bar or grip to their end.
-func _set_reach(node: Node3D, kind: SecurityLooks.Kind, length: float) -> void:
+## +z and moves the bar or grip to their end. For worn shoulder totes (`worn_share`
+## > 0), keeps the strap shoulder-width at 2-bag scale and counter-tilts
+## CarryShoulderBag_Body around Strap_Reach so the tote hangs plumb beside the hip.
+func _set_reach(
+	node: Node3D,
+	kind: SecurityLooks.Kind,
+	length: float,
+	scale_by := 1.0,
+	tilt_rad := 0.0,
+	worn_share := 0.0
+) -> void:
 	if not REACH_NODES.has(kind):
 		return
 	var names: Array = REACH_NODES[kind]
@@ -1062,8 +1073,58 @@ func _set_reach(node: Node3D, kind: SecurityLooks.Kind, length: float) -> void:
 	for part: Node3D in [reach, top]:
 		if not part.has_meta(&"base"):
 			part.set_meta(&"base", part.position)
-	reach.scale = Vector3(1.0, 1.0, length / REACH_BUILT_M)
+	var share := clampf(worn_share, 0.0, 1.0)
+	var adult_w := lerpf(0.92 / maxf(scale_by, 0.1), 1.0, smoothstep(0.7, 1.0, scale_by))
+	var strap_w := lerpf(1.0, adult_w, share)
+	reach.scale = Vector3(strap_w, 1.0, length / REACH_BUILT_M)
 	top.position = _reach_base(top) + Vector3(0.0, 0.0, length - REACH_BUILT_M)
+	if kind == SecurityLooks.Kind.SHOULDER:
+		top.scale = Vector3(strap_w, 1.0, strap_w)
+		var body_mesh := _part(node, "CarryShoulderBag_Body")
+		if body_mesh != null:
+			if share > 0.001 and absf(tilt_rad) > 0.0001:
+				var pivot := _reach_base(reach)
+				var rot := Basis(Vector3.RIGHT, tilt_rad * share)
+				body_mesh.transform = Transform3D(rot, pivot - rot * pivot)
+			else:
+				body_mesh.transform = Transform3D.IDENTITY
+
+
+## Applies booth/arch inward tuck, vertical hang, and adult strap fit to worn
+## Carry.SHOULDER bags on `body` (easing strap fit smoothly onto the shoulder).
+func _fit_worn_shoulder_bags(held: Dictionary, body: Node3D, now: float) -> void:
+	var bags: Array = held.get("bags", [])
+	var homes: Array = held.get("homes", [])
+	var scale_by: float = float(held.get("scale", 1.0))
+	var tuck: float = float(held.get("tuck_weight", 0.0))
+	for i in mini(bags.size(), homes.size()):
+		if homes[i] != SecurityLooks.Home.HAND:
+			continue
+		var bag: Dictionary = bags[i]
+		if bag.get("kind", -1) != SecurityLooks.Kind.SHOULDER:
+			continue
+		if bag.get("carry", -1) != SecurityLooks.Carry.SHOULDER:
+			continue
+		var node: Node3D = bag["node"]
+		if CarryPlace.progress_of(bag, now) < 1.0:
+			continue
+		var side := SecurityLooks.worn_side(i)
+		var joint := _shoulder_of(body, side)
+		var rig := _rig(body)
+		var hung := CarryWorn.shoulder(
+			joint,
+			body.global_position,
+			body.rotation.y,
+			side,
+			scale_by,
+			_reach_base(_part(node, "Strap_Reach")),
+			CarryWorn.stoop_shift(rig["stoop"], rig["pivot"].global_position, joint),
+			0.0,
+			body.get_meta(&"body", -1),
+			tuck
+		)
+		node.global_transform = hung[0]
+		_set_reach(node, SecurityLooks.Kind.SHOULDER, hung[1], scale_by, hung[2], 1.0)
 
 
 ## A named part of a bag node (a strap or rod node), found once and kept.
