@@ -437,8 +437,9 @@ static func _pose_break(
 		mod.rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -8.0 * w)
 		mod.rotate_char(skeleton, "Arm.L", Vector3.UP, -12.0 * w)
 		mod.rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -24.0 * w)
-		aim_hand(skeleton, 1, Vector3(-0.32, 0.76, -0.56), Vector3(-0.72, 0.42, 0.55), w)
-		curl_hand(skeleton, 1, w, 42.0, 52.0, -32.0, -22.0)
+		if prop_gripped(skeleton):
+			aim_hand(skeleton, 1, Vector3(-0.32, 0.76, -0.56), Vector3(-0.72, 0.42, 0.55), w)
+			curl_hand(skeleton, 1, w, 42.0, 52.0, -32.0, -22.0)
 	else:
 		mod.rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -6.0 * w)
 		mod.rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -16.0 * w)

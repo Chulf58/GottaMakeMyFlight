@@ -616,7 +616,7 @@ func test_ramp_idle_fidget_none_has_no_clipboard_and_props_seat_in_palm() -> voi
 		StaffHandProps.PropKind.BROOM,
 	]:
 		var pr := props[kind_r] as Node3D
-		assert_float(pr.position.x).override_failure_message(pr.name).is_less_equal(0.0)
+		assert_float(pr.position.x).override_failure_message(pr.name).is_less(0.0)
 	var clipboard := props[StaffHandProps.PropKind.CLIPBOARD] as Node3D
 	assert_float(clipboard.position.x).is_greater(0.0)
 	var marshal_l := (extra[StaffHandProps.PropKind.MARSHAL_WANDS] as Array)[0] as Node3D
@@ -642,7 +642,7 @@ func test_station_and_reaction_poses_curl_fingers_around_active_props() -> void:
 	var shop := chars._take(StaffMember.Role.SHOP)
 	var cleaner := chars._take(StaffMember.Role.CLEANER)
 
-	# Female uses Fingers/Thumb; Male uses Fingers/Fingertips/Thumb/Thumb_Tip.
+	# Both male and female skeletons curl Fingers/Fingertips/Thumb/Thumb_Tip.
 	var pour_t := 20.0
 	for step in 6:
 		var cand := float(step) * StaffStationPose.SHOP_CYCLE_SEC * float(SimClock.TICK_RATE) + 20.0

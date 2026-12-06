@@ -188,17 +188,20 @@ static func shoulder(
 		else Vector2(CarryOnProps.STRAP_SHOULDER_OUT_M, CarryOnProps.STRAP_OVER_ARM_M)
 	)
 	var shrink := maxf(1.0 - scale_by, 0.0)
+	var booth_tuck := tuck * smoothstep(SecurityLooks.TWO_BAG_SCALE, 1.0, scale_by)
 	var sh_out := lerpf(
 		base.x + shrink * STRAP_TWO_BAG_OUT_M, CarryOnProps.STRAP_PICKUP_OUT_M, clear
 	)
 	var over_arm := (
 		lerpf(base.y + shrink * STRAP_TWO_BAG_OVER_M, CarryOnProps.STRAP_PICKUP_OVER_M, clear)
-		+ 0.004 * tuck
+		+ 0.004 * booth_tuck
 	)
 	var hip_clear := lerpf(
-		lerpf(CarryOnProps.STRAP_HIP_CLEAR_M, 0.072, tuck), CarryOnProps.STRAP_PICKUP_HIP_M, clear
+		lerpf(CarryOnProps.STRAP_HIP_CLEAR_M, 0.072, booth_tuck),
+		CarryOnProps.STRAP_PICKUP_HIP_M,
+		clear
 	)
-	var min_out := lerpf(CarryOnProps.STRAP_OUT_M, 0.245, tuck)
+	var min_out := lerpf(CarryOnProps.STRAP_OUT_M, 0.245, booth_tuck)
 	var bar := joint + out * sh_out + Vector3.UP * over_arm
 	var upright_rel := joint - shift - centre
 	var hip_out := (

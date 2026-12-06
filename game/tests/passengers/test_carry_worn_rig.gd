@@ -170,17 +170,6 @@ func test_settled_strap_pose_clears_shoulder_and_arm_without_floating() -> void:
 			assert_float(absf(hand_x)).is_equal_approx(CarryArmPose.STRAP_HAND_M, 0.02)
 			var joint := (_props._rig(body)["shoulders"][0] as Node3D).global_position
 			for scale_by: float in [1.0, SecurityLooks.TWO_BAG_SCALE]:
-				var held := {
-					"scale": scale_by,
-					"bags":
-					[
-						{
-							"node": tote,
-							"kind": SecurityLooks.Kind.SHOULDER,
-							"carry": SecurityLooks.Carry.SHOULDER,
-						},
-					],
-				}
 				var strap_base := _props._reach_base(_props._part(tote, "Strap_Reach"))
 				var hung := CarryWorn.shoulder(
 					joint,
@@ -240,41 +229,47 @@ func test_security_booth_tuck_pulls_shoulder_bag_inside_scanner_arch() -> void:
 		await get_tree().process_frame
 		var joint := (_props._rig(body)["shoulders"][0] as Node3D).global_position
 		var strap_base := _props._reach_base(_props._part(tote, "Strap_Reach"))
-		var hung := CarryWorn.shoulder(
-			joint,
-			body.global_position,
-			body.rotation.y,
-			0,
-			1.0,
-			strap_base,
-			Vector3.ZERO,
-			0.0,
-			body_idx,
-			1.0
-		)
-		tote.global_transform = hung[0]
-		_props._set_reach(tote, SecurityLooks.Kind.SHOULDER, hung[1], 1.0, hung[2], 1.0)
-		var hits := TestCarryShoulderPickupPose._bag_hits(skel, surfaces, [], tote)
-		(
-			assert_dict(hits)
-			. override_failure_message("booth_tuck body=%d hits=%s" % [body_idx, hits])
-			. is_empty()
-		)
-		var max_x := 0.0
-		for mi in tote.find_children("*", "MeshInstance3D", true, false):
-			var mesh_inst := mi as MeshInstance3D
-			var aabb := mesh_inst.get_aabb()
-			for c in 8:
-				var corner := Vector3(
-					aabb.position.x if (c & 1) == 0 else aabb.end.x,
-					aabb.position.y if (c & 2) == 0 else aabb.end.y,
-					aabb.position.z if (c & 4) == 0 else aabb.end.z
-				)
-				max_x = maxf(max_x, absf((mesh_inst.global_transform * corner).x))
-		(
-			assert_float(max_x)
-			. override_failure_message(
-				"booth_tuck body=%d max_x=%.4f exceeds scanner 0.41m" % [body_idx, max_x]
+		for scale_by: float in [1.0, SecurityLooks.TWO_BAG_SCALE]:
+			var hung := CarryWorn.shoulder(
+				joint,
+				body.global_position,
+				body.rotation.y,
+				0,
+				scale_by,
+				strap_base,
+				Vector3.ZERO,
+				0.0,
+				body_idx,
+				1.0
 			)
-			. is_less_equal(0.355)
-		)
+			tote.global_transform = hung[0]
+			_props._set_reach(tote, SecurityLooks.Kind.SHOULDER, hung[1], scale_by, hung[2], 1.0)
+			var hits := TestCarryShoulderPickupPose._bag_hits(skel, surfaces, [], tote)
+			(
+				assert_dict(hits)
+				. override_failure_message(
+					"booth_tuck body=%d scale=%.2f hits=%s" % [body_idx, scale_by, hits]
+				)
+				. is_empty()
+			)
+			var max_x := 0.0
+			for mi in tote.find_children("*", "MeshInstance3D", true, false):
+				var mesh_inst := mi as MeshInstance3D
+				var aabb := mesh_inst.get_aabb()
+				for c in 8:
+					var corner := Vector3(
+						aabb.position.x if (c & 1) == 0 else aabb.end.x,
+						aabb.position.y if (c & 2) == 0 else aabb.end.y,
+						aabb.position.z if (c & 4) == 0 else aabb.end.z
+					)
+					max_x = maxf(max_x, absf((mesh_inst.global_transform * corner).x))
+			(
+				assert_float(max_x)
+				. override_failure_message(
+					(
+						"booth_tuck body=%d scale=%.2f max_x=%.4f exceeds scanner 0.41m"
+						% [body_idx, scale_by, max_x]
+					)
+				)
+				. is_less_equal(0.355)
+			)

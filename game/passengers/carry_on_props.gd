@@ -1106,8 +1106,12 @@ func _fit_worn_shoulder_bags(held: Dictionary, body: Node3D, now: float) -> void
 		if bag.get("carry", -1) != SecurityLooks.Carry.SHOULDER:
 			continue
 		var node: Node3D = bag["node"]
-		if CarryPlace.progress_of(bag, now) < 1.0:
+		var k := CarryPlace.progress_of(bag, now)
+		if k < CarryPlace.STRAP_PLACED:
 			continue
+		var share := clampf(
+			(k - CarryPlace.STRAP_PLACED) / (1.0 - CarryPlace.STRAP_PLACED), 0.0, 1.0
+		)
 		var side := SecurityLooks.worn_side(i)
 		var joint := _shoulder_of(body, side)
 		var rig := _rig(body)
@@ -1123,6 +1127,19 @@ func _fit_worn_shoulder_bags(held: Dictionary, body: Node3D, now: float) -> void
 			body.get_meta(&"body", -1),
 			tuck
 		)
+		if k < 1.0:
+			var cur := node.global_transform
+			var tgt: Transform3D = hung[0]
+			var q := cur.basis.orthonormalized().get_rotation_quaternion().slerp(
+				tgt.basis.orthonormalized().get_rotation_quaternion(), share
+			)
+			var sc := cur.basis.get_scale().lerp(tgt.basis.get_scale(), share)
+			node.global_transform = Transform3D(
+				Basis(q).scaled(sc), cur.origin.lerp(tgt.origin, share)
+			)
+			var len_now := lerpf(_reach_of(node, SecurityLooks.Kind.SHOULDER), hung[1], share)
+			_set_reach(node, SecurityLooks.Kind.SHOULDER, len_now, scale_by, hung[2], share)
+			continue
 		node.global_transform = hung[0]
 		_set_reach(node, SecurityLooks.Kind.SHOULDER, hung[1], scale_by, hung[2], 1.0)
 

@@ -1005,10 +1005,10 @@ func _pose_checkin(skeleton: Skeleton3D, w: float) -> void:
 	_rotate_char(skeleton, "Arm.L", Vector3.UP, (-10.0 - 2.0 * env) * w)
 	_rotate_char(skeleton, "Arm.L", Vector3.BACK, 6.0 * env * w)
 	_rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, (-46.0 - 2.0 * env + 6.0 * tap) * w)
-	_rotate_char(skeleton, "Arm.R", Vector3.RIGHT, (-20.0 + 2.0 * env - 20.0 * handoff) * w)
+	_rotate_char(skeleton, "Arm.R", Vector3.RIGHT, (-18.0 + 2.0 * env - 20.0 * handoff) * w)
 	_rotate_char(skeleton, "Arm.R", Vector3.UP, (10.0 + 2.0 * env - 8.0 * handoff) * w)
 	_rotate_char(skeleton, "Arm.R", Vector3.BACK, -6.0 * env * w)
-	_rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (-22.0 + 14.0 * handoff - 6.0 * tap) * w)
+	_rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (-20.0 + 14.0 * handoff - 6.0 * tap) * w)
 	_rotate_char(skeleton, "Hand.R", Vector3.RIGHT, 8.0 * handoff * w)
 	_pose_checkin_hands(skeleton, w)
 
@@ -1188,7 +1188,10 @@ func _pose_info_desk(skeleton: Skeleton3D, w: float, t: float, env: float, varia
 		_rotate_char(skeleton, "Arm.R", Vector3.RIGHT, (-34.0 - 2.0 * env) * w)
 		_rotate_char(skeleton, "Arm.R", Vector3.UP, 28.0 * env * w)
 		_rotate_char(
-			skeleton, "Forearm.R", Vector3.RIGHT, (-58.0 - 9.0 * env + 8.0 * sin(t * 6.0) * env) * w
+			skeleton,
+			"Forearm.R",
+			Vector3.RIGHT,
+			(-45.0 - 16.0 * env + 8.0 * sin(t * 6.0) * env) * w
 		)
 	else:
 		_rotate_char(skeleton, "Spine_02", Vector3.UP, -8.0 * env * w)
@@ -1202,8 +1205,19 @@ func _pose_info_desk(skeleton: Skeleton3D, w: float, t: float, env: float, varia
 		)
 		StaffReactionPoses.curl_hand(skeleton, 1, w, 54.0, 66.0, -38.0, -28.0)
 	if variant == 1:
-		StaffReactionPoses.roll_hand_palm(skeleton, 0, Vector3(0.65, 0.35, 0.65), w)
-		StaffReactionPoses.curl_hand(skeleton, 0, w, 36.0, 44.0, -24.0, -16.0)
+		StaffReactionPoses.roll_hand_palm(skeleton, 0, Vector3(0.65, 0.35, 0.65), w * env)
+		(
+			StaffReactionPoses
+			. curl_hand(
+				skeleton,
+				0,
+				w,
+				lerpf(28.0, 36.0, env),
+				lerpf(32.0, 44.0, env),
+				lerpf(-18.0, -24.0, env),
+				lerpf(-12.0, -16.0, env),
+			)
+		)
 	else:
 		StaffReactionPoses.curl_hand(skeleton, 0, w, 28.0, 32.0, -18.0, -12.0)
 
@@ -1215,8 +1229,8 @@ func _pose_cafe_bar(
 		var wx := sin(t * 4.5) * env
 		var wy := cos(t * 4.5) * env
 		_rotate_char(skeleton, "Spine_01", Vector3.RIGHT, (4.5 + 1.5 * env) * w)
-		_rotate_char(skeleton, "Arm.L", Vector3.RIGHT, (-22.0 + 2.0 * env) * w)
-		_rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, (-41.0 + 5.0 * env) * w)
+		_rotate_char(skeleton, "Arm.L", Vector3.RIGHT, (-18.0 + 2.0 * env) * w)
+		_rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, (-24.0 + 5.0 * env) * w)
 		_rotate_char(skeleton, "Arm.R", Vector3.RIGHT, (-20.0 - 4.0 * env) * w)
 		_rotate_char(skeleton, "Arm.R", Vector3.UP, (3.0 * (1.0 - env) + 20.0 * wx) * w)
 		_rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (-18.0 + 8.0 * env) * w)
@@ -1286,8 +1300,8 @@ func _pose_gate(skeleton: Skeleton3D, w: float) -> void:
 		var tap := pow(maxf(0.0, sin(PI * clampf((p - 0.15) / 0.40, 0.0, 1.0))), 2.0) * env
 		_rotate_char(skeleton, "Spine_01", Vector3.RIGHT, 3.0 * w)
 		_rotate_char(skeleton, "Head", Vector3.RIGHT, 8.0 * tap * w)
-		_rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -24.0 * w)
-		_rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -42.0 * w)
+		_rotate_char(skeleton, "Arm.L", Vector3.RIGHT, -18.0 * w)
+		_rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, -22.0 * w)
 		_rotate_char(skeleton, "Arm.R", Vector3.RIGHT, (-20.0 - 8.0 * tap) * w)
 		_rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (-18.0 - 4.0 * env + 14.0 * tap) * w)
 		_pose_gate_hands(skeleton, w)
