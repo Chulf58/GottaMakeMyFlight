@@ -55,6 +55,13 @@ func _boot_main(seed := 51201) -> Node:
 func _build_ramp_bag_world(doors := 600) -> Dictionary:
 	var w := BagTestWorld.make(self, doors)
 	var desk := w.line()
+	for x in BagTestWorld.SIZE.x:
+		w.grid.apply(BuildEdit.remove_wall(Vector2i(x, 0), BuildGrid.Side.NORTH))
+	for y in BagTestWorld.SIZE.y:
+		w.grid.apply(
+			BuildEdit.remove_wall(Vector2i(BagTestWorld.SIZE.x - 1, y), BuildGrid.Side.EAST)
+		)
+	EnclosureKit.close_floor(w.grid)
 	var cart_id := PassengerTestWorld.place(w.grid, &"baggage_cart", Vector2i(11, 7), 0)
 	var staff := auto_free(StaffSim.new()) as StaffSim
 	var pax := auto_free(PassengerSim.new()) as PassengerSim
@@ -991,12 +998,14 @@ func test_tight_avail_dispatch_saves_and_reloads_cleanly_on_every_tick() -> void
 	var ctx := _build_ramp_bag_world(600)
 	var w: BagTestWorld = ctx["world"]
 	var staff: StaffSim = ctx["staff"]
+	var chars: StaffCharacters = ctx["chars"]
 	var stand := w.flights.flight_stand(BagTestWorld.FLIGHT)
 	var plan := w.sim._shuttle_plan(ctx["cart_id"], BagTestWorld.FLIGHT, stand)
 	assert_bool(bool(plan["ok"])).is_true()
 	var travel := int(plan["travel"])
 	var doors_close := w.flights.doors_close_tick(BagTestWorld.FLIGHT)
-	var tight_tick := doors_close - travel - BaggageShuttle.UNLOAD_TICKS - 5
+	var needed := BaggageShuttle.ENTRY_TICKS + 3 * BaggageShuttle.TRANSFER_LEG_TICKS + 1
+	var tight_tick := doors_close - travel - BaggageShuttle.UNLOAD_TICKS - needed
 	for p in 3:
 		var bag := w.sim.check_in(p + 1, BagTestWorld.FLIGHT, ctx["desk"], p)
 		bag.state = Bag.State.IN_ROOM
@@ -1004,12 +1013,24 @@ func test_tight_avail_dispatch_saves_and_reloads_cleanly_on_every_tick() -> void
 		bag.rest_tick = 100
 		bag.cutoff_tick = tight_tick
 	w.run_to(tight_tick - 1)
-	staff.hire(RAMP)
+	var ramp_id := staff.hire(RAMP)
+	chars.sync(true)
+	chars.draw()
+	var bay_doors := BaggageShuttle.valid_bay_doors_in_room(w.grid, BagTestWorld.ROOM)
+	var bay_out: Vector3 = bay_doors[0]["outside_clear"]
+	chars._cur[ramp_id] = bay_out
+	chars._prev[ramp_id] = bay_out
+	chars.node_for(ramp_id).position = bay_out
 	w.run_to(tight_tick)
 	assert_int(w.sim.shuttles().size()).is_equal(1)
 	var shuttle: BaggageShuttle = w.sim.shuttles()[0]
-	assert_int(shuttle.transfer_start_tick - shuttle.load_start_tick).is_equal(1)
-	assert_int(shuttle.start_tick - shuttle.transfer_start_tick).is_equal(3)
+	assert_int(shuttle.transfer_start_tick - shuttle.load_start_tick).is_equal(
+		BaggageShuttle.ENTRY_TICKS
+	)
+	assert_int(shuttle.load_step_ticks).is_equal(BaggageShuttle.TRANSFER_LEG_TICKS)
+	assert_int(shuttle.start_tick - shuttle.transfer_start_tick).is_equal(
+		3 * BaggageShuttle.TRANSFER_LEG_TICKS
+	)
 
 	for _i in 200:
 		var snap: Dictionary = JSON.parse_string(JSON.stringify(w.sim.to_snapshot()))
@@ -1048,7 +1069,7 @@ func test_multi_belt_end_estimate_matches_pickup_outbound_batch() -> void:
 	var s := w.sim.shuttles()[0]
 	var batches: Array = []
 	var prev_carried: Array[int] = []
-	for _i in 30:
+	for _i in 200:
 		if not s.carried_bag_ids.is_empty() and s.carried_bag_ids != prev_carried:
 			batches.append(s.carried_bag_ids.duplicate())
 		prev_carried = s.carried_bag_ids.duplicate()
@@ -1061,3 +1082,70 @@ func test_multi_belt_end_estimate_matches_pickup_outbound_batch() -> void:
 	assert_int(batches.size()).is_equal(2)
 	assert_array(batches[0]).is_equal([b0.id, b2.id])
 	assert_array(batches[1]).is_equal([b1.id])
+
+
+func test_far_apron_agent_keeps_bags_in_room_until_agent_walks_in_to_bag_room() -> void:
+	var ctx := _build_ramp_bag_world(2000)
+	var w: BagTestWorld = ctx["world"]
+	var staff: StaffSim = ctx["staff"]
+	var chars: StaffCharacters = ctx["chars"]
+	var bviews: BaggageViews = ctx["bviews"]
+	var ramp_id := staff.hire(RAMP)
+	w.run_to(BagTestWorld.ARRIVAL - 1)
+	chars.sync(true)
+	chars.draw()
+	var ramp_node := chars.node_for(ramp_id)
+	var bay_doors := BaggageShuttle.valid_bay_doors_in_room(w.grid, BagTestWorld.ROOM)
+	var bay_out: Vector3 = bay_doors[0]["outside_clear"]
+	var far_apron := bay_out + Vector3(24.0, 0.0, 0.0)
+	chars._cur[ramp_id] = far_apron
+	chars._prev[ramp_id] = far_apron
+	ramp_node.position = far_apron
+	var b0 := w.sim.check_in(1, BagTestWorld.FLIGHT, ctx["desk"], 0)
+	var b1 := w.sim.check_in(2, BagTestWorld.FLIGHT, ctx["desk"], 1)
+	b0.state = Bag.State.IN_ROOM
+	b0.cell = BagTestWorld.END
+	b0.rest_tick = w.clock.tick
+	b1.state = Bag.State.IN_ROOM
+	b1.cell = BagTestWorld.END
+	b1.rest_tick = w.clock.tick
+
+	w.step()
+	chars.draw()
+	bviews.draw()
+	assert_int(w.sim.shuttles().size()).is_equal(1)
+	var shuttle := w.sim.shuttles()[0]
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+	var expected_walk := BaggageShuttle.walk_ticks_for_distance(24.0) + BaggageShuttle.ENTRY_TICKS
+	assert_int(shuttle.transfer_start_tick - shuttle.load_start_tick).is_greater_equal(
+		expected_walk
+	)
+
+	# During the entire walk across the apron, zero bags move off the belt onto the cart.
+	while w.clock.tick < shuttle.transfer_start_tick - 1:
+		assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+		assert_array(shuttle.bag_ids).is_empty()
+		assert_array(shuttle.carried_bag_ids).is_empty()
+		assert_int(b0.state).is_equal(Bag.State.IN_ROOM)
+		assert_int(b0.shuttle_id).is_equal(0)
+		assert_int(b1.state).is_equal(Bag.State.IN_ROOM)
+		assert_int(b1.shuttle_id).is_equal(0)
+		w.step()
+		chars.draw()
+		bviews.draw()
+
+	# Right when transfer_start_tick arrives, the agent is inside the Bag Room and begins carrying.
+	w.step()
+	chars.draw()
+	assert_int(w.clock.tick).is_equal(shuttle.transfer_start_tick)
+	(
+		assert_bool(w.grid.is_indoor(w.grid.world_to_cell(chars.tick_position(ramp_id, true))))
+		. is_true()
+	)
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TRANSFER_OUT)
+	assert_array(shuttle.carried_bag_ids).is_equal([b0.id, b1.id])
+	assert_array(shuttle.bag_ids).is_empty()
+
+	w.run_to(shuttle.transfer_start_tick + shuttle.load_step_ticks)
+	assert_array(shuttle.bag_ids).is_equal([b0.id, b1.id])
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)

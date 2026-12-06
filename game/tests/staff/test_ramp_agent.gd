@@ -825,3 +825,46 @@ func test_staff_characters_hi_vis_uniform_and_apron_poses() -> void:
 	assert_int(orange_pixels).is_greater(20)
 	officer_node.free()
 	assert_int(officer_id).is_greater(0)
+
+
+func test_off_shift_and_leaving_shift_ramp_agents_never_dispatch_or_load_bags() -> void:
+	_setup_bag_ramp_world(2000)
+	var staff := _dispatch.staff
+	var ramp_id := staff.hire(RAMP)
+	var worker := staff.get_member(ramp_id)
+	var bag := _bag_world.sim.check_in(1, BagTestWorld.FLIGHT, _bag_world.line())
+
+	worker.state = StaffMember.State.OFF_SHIFT
+	_bag_world.run_to(BagTestWorld.ARRIVAL + 20)
+	assert_array(_bag_world.sim.shuttles()).is_empty()
+	assert_int(bag.state).is_equal(Bag.State.IN_ROOM)
+	assert_int(bag.shuttle_id).is_equal(0)
+
+	worker.state = StaffMember.State.LEAVING_SHIFT
+	_bag_world.run_to(BagTestWorld.ARRIVAL + 40)
+	assert_array(_bag_world.sim.shuttles()).is_empty()
+	assert_int(bag.state).is_equal(Bag.State.IN_ROOM)
+	assert_int(bag.shuttle_id).is_equal(0)
+
+	worker.state = StaffMember.State.IDLE
+	_bag_world.step()
+	assert_int(_bag_world.sim.shuttles().size()).is_equal(1)
+	var shuttle := _bag_world.sim.shuttles()[0]
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+	assert_int(shuttle.driver_staff_id).is_equal(ramp_id)
+
+	# Going off-shift mid-TO_BAG_ROOM pauses loading so zero bags transfer to the cart.
+	worker.state = StaffMember.State.OFF_SHIFT
+	for _i in 30:
+		_bag_world.step()
+		assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+		assert_array(shuttle.bag_ids).is_empty()
+		assert_array(shuttle.carried_bag_ids).is_empty()
+		assert_int(bag.state).is_equal(Bag.State.IN_ROOM)
+		assert_int(bag.shuttle_id).is_equal(0)
+
+	# Returning to IDLE reassigns the driver and finishes hand-carry loading cleanly.
+	worker.state = StaffMember.State.IDLE
+	_bag_world.run_to(shuttle.unload_tick + 20)
+	assert_int(bag.state).is_equal(Bag.State.LOADED)
+	assert_int(_bag_world.sim.loaded_total).is_equal(1)

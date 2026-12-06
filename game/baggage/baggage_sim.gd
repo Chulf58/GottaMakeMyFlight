@@ -73,6 +73,10 @@ const CART_DEF: StringName = &"baggage_cart"
 ## Optional Ramp Agent hook: func(cart_id: int, flight_id: String) -> bool.
 ## Unset: placed carts dispatch automatically at cutoff.
 var shuttle_can_dispatch := Callable()
+## Optional Ramp Agent hook: func(shuttle: BaggageShuttle) -> bool.
+var shuttle_driver_valid := Callable()
+## Optional Ramp Agent hook: func(plan: Dictionary, pickup_world: Vector3, inbound: bool) -> int.
+var shuttle_entry_ticks := Callable()
 
 var grid: BuildGrid
 var routes: BagRoutes
@@ -672,17 +676,46 @@ func _rest(bag: Bag) -> void:
 	bag.rest_tick = tick
 
 
+func _has_valid_driver(shuttle: BaggageShuttle) -> bool:
+	if shuttle == null:
+		return false
+	if shuttle_driver_valid.is_valid():
+		return bool(shuttle_driver_valid.call(shuttle))
+	return true
+
+
+func _entry_ticks_for(plan: Dictionary, pickup_world: Vector3, inbound: bool) -> int:
+	if not shuttle_can_dispatch.is_valid():
+		return 0
+	if shuttle_entry_ticks.is_valid():
+		return maxi(1, int(shuttle_entry_ticks.call(plan, pickup_world, inbound)))
+	return BaggageShuttle.ENTRY_TICKS
+
+
 func _advance_shuttles() -> void:
 	var kept: Array[BaggageShuttle] = []
 	for shuttle in _shuttles:
-		if (
-			shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM
-			and tick >= shuttle.transfer_start_tick
-		):
-			if shuttle.inbound:
-				shuttle.phase = BaggageShuttle.Phase.OUTBOUND
-			else:
-				_start_transfer_out(shuttle)
+		if shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM:
+			if not _has_valid_driver(shuttle):
+				if not shuttle.inbound:
+					var deadline := _hard_deadline_for(shuttle)
+					if deadline >= 0 and tick >= deadline:
+						_release_pending_to_room(shuttle)
+						_cancel_shuttle(shuttle)
+						continue
+				if tick >= shuttle.transfer_start_tick:
+					shuttle.transfer_start_tick = tick + 1
+					shuttle.next_load_tick = shuttle.transfer_start_tick
+					if shuttle.start_tick <= shuttle.transfer_start_tick:
+						_bump_wait_horizon(
+							shuttle,
+							shuttle.transfer_start_tick + maxi(1, shuttle.load_step_ticks),
+						)
+			elif tick >= shuttle.transfer_start_tick:
+				if shuttle.inbound:
+					shuttle.phase = BaggageShuttle.Phase.OUTBOUND
+				else:
+					_start_transfer_out(shuttle)
 		elif shuttle.phase == BaggageShuttle.Phase.TRANSFER_OUT:
 			_advance_transfer_out(shuttle)
 		elif shuttle.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT:
@@ -704,7 +737,10 @@ func _advance_shuttles() -> void:
 			shuttle.phase = BaggageShuttle.Phase.RETURNING
 		if shuttle.phase == BaggageShuttle.Phase.RETURNING and tick >= shuttle.return_tick:
 			if shuttle.inbound:
-				if BaggageInbound.start_transfer_in(self, shuttle):
+				if not _has_valid_driver(shuttle):
+					shuttle.return_tick = tick + 1
+					kept.append(shuttle)
+				elif BaggageInbound.start_transfer_in(self, shuttle):
 					_shuttle_by_id.erase(shuttle.id)
 					shuttle_returned.emit(shuttle.id, shuttle.cart_id)
 				else:
@@ -713,7 +749,12 @@ func _advance_shuttles() -> void:
 				_shuttle_by_id.erase(shuttle.id)
 				shuttle_returned.emit(shuttle.id, shuttle.cart_id)
 		elif shuttle.phase == BaggageShuttle.Phase.TRANSFER_IN:
-			if BaggageInbound.advance_transfer_in(self, shuttle):
+			if not _has_valid_driver(shuttle):
+				if tick >= shuttle.next_load_tick:
+					shuttle.return_tick += 1
+					shuttle.next_load_tick += 1
+				kept.append(shuttle)
+			elif BaggageInbound.advance_transfer_in(self, shuttle):
 				_shuttle_by_id.erase(shuttle.id)
 				shuttle_returned.emit(shuttle.id, shuttle.cart_id)
 			else:
@@ -723,22 +764,59 @@ func _advance_shuttles() -> void:
 	_shuttles = kept
 
 
+func _depart_or_cancel(shuttle: BaggageShuttle) -> void:
+	if shuttle.bag_ids.is_empty():
+		_cancel_shuttle(shuttle)
+	else:
+		_finish_transfer_out_now(shuttle)
+
+
+func _pause_transfer_out(shuttle: BaggageShuttle, deadline: int) -> void:
+	if tick >= shuttle.next_load_tick:
+		shuttle.transfer_start_tick += 1
+		shuttle.next_load_tick += 1
+	if tick + 1 >= shuttle.start_tick:
+		var next_horizon := (
+			tick + 100
+			if deadline < 0
+			else mini(deadline, maxi(tick + 2, shuttle.next_load_tick + 1))
+		)
+		if next_horizon > shuttle.start_tick:
+			_bump_wait_horizon(shuttle, next_horizon)
+
+
 func _start_transfer_out(shuttle: BaggageShuttle) -> void:
 	var deadline := _hard_deadline_for(shuttle)
-	if (deadline >= 0 and tick >= deadline) or shuttle.transfer_start_tick >= shuttle.start_tick:
-		_load_remaining_pending_now(shuttle)
-		if shuttle.bag_ids.is_empty():
-			_cancel_shuttle(shuttle)
-		else:
-			_finish_transfer_out_now(shuttle)
+	if not _has_valid_driver(shuttle):
+		if deadline >= 0 and tick >= deadline:
+			_finish_carried_and_release_pending(shuttle)
+			_depart_or_cancel(shuttle)
+			return
+		shuttle.phase = BaggageShuttle.Phase.TO_BAG_ROOM
+		shuttle.transfer_start_tick = tick + 1
+		shuttle.next_load_tick = shuttle.transfer_start_tick
+		if shuttle.start_tick <= shuttle.transfer_start_tick:
+			_bump_wait_horizon(
+				shuttle, shuttle.transfer_start_tick + maxi(1, shuttle.load_step_ticks)
+			)
 		return
+	if deadline >= 0 and tick >= deadline:
+		_finish_carried_and_release_pending(shuttle)
+		_depart_or_cancel(shuttle)
+		return
+	if shuttle.transfer_start_tick >= shuttle.start_tick:
+		var min_end := shuttle.transfer_start_tick + maxi(1, shuttle.load_step_ticks)
+		var cap_end := deadline if deadline >= 0 else min_end + 100
+		if min_end > cap_end:
+			_finish_carried_and_release_pending(shuttle)
+			_depart_or_cancel(shuttle)
+			return
+		_bump_wait_horizon(shuttle, min_end)
 	if shuttle.pending_bag_ids.is_empty():
 		if not shuttle.bag_ids.is_empty() and not _should_depart_outbound(shuttle):
 			_enter_wait_bags_out(shuttle)
-		elif shuttle.bag_ids.is_empty():
-			_cancel_shuttle(shuttle)
 		else:
-			_finish_transfer_out_now(shuttle)
+			_depart_or_cancel(shuttle)
 		return
 	shuttle.phase = BaggageShuttle.Phase.TRANSFER_OUT
 	_pickup_outbound_batch(shuttle)
@@ -754,6 +832,14 @@ func _start_transfer_out(shuttle: BaggageShuttle) -> void:
 
 
 func _advance_transfer_out(shuttle: BaggageShuttle) -> void:
+	var deadline := _hard_deadline_for(shuttle)
+	if not _has_valid_driver(shuttle):
+		if deadline >= 0 and tick >= deadline:
+			_finish_carried_and_release_pending(shuttle)
+			_depart_or_cancel(shuttle)
+		else:
+			_pause_transfer_out(shuttle, deadline)
+		return
 	while tick >= shuttle.next_load_tick:
 		if not shuttle.carried_bag_ids.is_empty():
 			shuttle.bag_ids.append_array(shuttle.carried_bag_ids)
@@ -772,21 +858,29 @@ func _advance_transfer_out(shuttle: BaggageShuttle) -> void:
 		else:
 			_pickup_outbound_batch(shuttle)
 			if shuttle.carried_bag_ids.is_empty():
-				if shuttle.bag_ids.is_empty():
-					_cancel_shuttle(shuttle)
-				elif _should_depart_outbound(shuttle):
-					_finish_transfer_out_now(shuttle)
+				if shuttle.bag_ids.is_empty() or _should_depart_outbound(shuttle):
+					_depart_or_cancel(shuttle)
 				else:
 					_enter_wait_bags_out(shuttle)
 				return
 			shuttle.next_load_tick += maxi(1, shuttle.load_step_ticks)
-	var deadline := _hard_deadline_for(shuttle)
-	if (deadline >= 0 and tick >= deadline) or tick >= shuttle.start_tick:
-		_load_remaining_pending_now(shuttle)
-		if shuttle.bag_ids.is_empty():
-			_cancel_shuttle(shuttle)
-		elif _should_depart_outbound(shuttle) or (deadline >= 0 and tick >= deadline):
-			_finish_transfer_out_now(shuttle)
+	if deadline >= 0 and tick >= deadline:
+		_finish_carried_and_release_pending(shuttle)
+		_depart_or_cancel(shuttle)
+		return
+	if tick >= shuttle.start_tick:
+		if not shuttle.carried_bag_ids.is_empty() or not shuttle.pending_bag_ids.is_empty():
+			var target_horizon := (
+				tick + 100
+				if deadline < 0
+				else mini(deadline, maxi(tick + 1, shuttle.next_load_tick))
+			)
+			if target_horizon > shuttle.start_tick:
+				_bump_wait_horizon(shuttle, target_horizon)
+				return
+		_finish_carried_and_release_pending(shuttle)
+		if shuttle.bag_ids.is_empty() or _should_depart_outbound(shuttle):
+			_depart_or_cancel(shuttle)
 		else:
 			_enter_wait_bags_out(shuttle)
 
@@ -795,8 +889,17 @@ func _advance_wait_bags_out(shuttle: BaggageShuttle) -> void:
 	if not shuttle.pending_bag_ids.is_empty():
 		var deadline := _hard_deadline_for(shuttle)
 		if deadline >= 0 and tick >= deadline:
-			_load_remaining_pending_now(shuttle)
-			_finish_transfer_out_now(shuttle)
+			_release_pending_to_room(shuttle)
+			if shuttle.bag_ids.is_empty():
+				_cancel_shuttle(shuttle)
+			else:
+				_finish_transfer_out_now(shuttle)
+			return
+		if not _has_valid_driver(shuttle):
+			if tick + 1 >= shuttle.start_tick:
+				var target_h := tick + 100 if deadline < 0 else deadline
+				if target_h > shuttle.start_tick:
+					_bump_wait_horizon(shuttle, target_h)
 			return
 		_resume_transfer_out(shuttle)
 		return
@@ -823,11 +926,13 @@ func _resume_transfer_out(shuttle: BaggageShuttle) -> void:
 	var legs := trips * 2
 	if deadline >= 0:
 		var avail := deadline - tick
-		if avail <= 1 or avail < legs:
-			_load_remaining_pending_now(shuttle)
-			_finish_transfer_out_now(shuttle)
+		if avail < step * 2:
+			_release_pending_to_room(shuttle)
+			if shuttle.bag_ids.is_empty():
+				_cancel_shuttle(shuttle)
+			else:
+				_finish_transfer_out_now(shuttle)
 			return
-		step = clampi(int(avail / float(maxi(1, legs))), 1, step)
 	shuttle.load_step_ticks = step
 	shuttle.transfer_start_tick = tick - step
 	shuttle.next_load_tick = tick + step
@@ -860,19 +965,10 @@ func _bump_wait_horizon(shuttle: BaggageShuttle, new_start: int) -> void:
 	shuttle.return_tick = shuttle.unload_tick + travel
 
 
-func _load_remaining_pending_now(shuttle: BaggageShuttle) -> void:
+func _finish_carried_and_release_pending(shuttle: BaggageShuttle) -> void:
 	for bid in shuttle.carried_bag_ids:
 		shuttle.bag_ids.append(bid)
 	shuttle.carried_bag_ids.clear()
-	while (
-		not shuttle.pending_bag_ids.is_empty()
-		and shuttle.bag_ids.size() < BaggageViews.MAX_CART_BAGS
-	):
-		var bag_id: int = shuttle.pending_bag_ids.pop_front()
-		var bag := get_bag(bag_id)
-		if bag != null and not bag.is_settled() and bag.state == Bag.State.IN_ROOM:
-			bag.shuttle_id = shuttle.id
-			shuttle.bag_ids.append(bag_id)
 	_release_pending_to_room(shuttle)
 
 
@@ -933,6 +1029,9 @@ func _claim_pending_for_active_shuttles() -> void:
 			continue
 		var room_id := _shuttle_room_id(shuttle)
 		if room_id == 0:
+			continue
+		var deadline := _hard_deadline_for(shuttle)
+		if deadline >= 0 and tick >= deadline:
 			continue
 		var total := (
 			shuttle.bag_ids.size() + shuttle.carried_bag_ids.size() + shuttle.pending_bag_ids.size()
@@ -1106,7 +1205,10 @@ func _preempt_for_inbound() -> void:
 	if best_shuttle == null:
 		return
 	var in_travel := int(best_plan["travel"])
-	var in_entry := BaggageShuttle.ENTRY_TICKS if shuttle_can_dispatch.is_valid() else 0
+	var in_pickup: Vector3 = best_plan.get("origin", Vector3.ZERO)
+	var in_entry := (
+		_entry_ticks_for(best_plan, in_pickup, true) if shuttle_can_dispatch.is_valid() else 0
+	)
 	var in_rt := in_entry + in_travel + BaggageShuttle.UNLOAD_TICKS + in_travel
 	var out_travel := maxi(
 		BaggageShuttle.MIN_TRAVEL_TICKS, best_shuttle.arrive_tick - best_shuttle.start_tick
@@ -1180,7 +1282,11 @@ func _preempt_for_earlier_flight() -> void:
 			continue
 		var f1_cutoff := _flight_cutoff_for_bags(f1, group1)
 		var f1_travel := int(plan1["travel"])
-		var f1_est := _estimate_schedule(group1, f1_travel, d1)
+		var f1_pickup := grid.cell_to_world(group1[0].cell)
+		f1_pickup.y = BaggageShuttle.ground_y(grid, f1_pickup)
+		var f1_est := _estimate_schedule(group1, f1_travel, d1, plan1, f1_pickup)
+		if not bool(f1_est["ok"]):
+			continue
 		var out_travel := maxi(
 			BaggageShuttle.MIN_TRAVEL_TICKS, blocking.arrive_tick - blocking.start_tick
 		)
@@ -1205,6 +1311,7 @@ func _preempt_for_earlier_flight() -> void:
 			and not blocking.bag_ids.is_empty()
 			and f1_finish_after_out < d1
 		):
+			_release_pending_to_room(blocking)
 			_finish_transfer_out_now(blocking)
 		elif (
 			blocking.phase == BaggageShuttle.Phase.TRANSFER_OUT
@@ -1367,7 +1474,19 @@ func _dispatch_or_load(flight_id: String, room_bags: Array[Bag], early_stage := 
 			continue
 		if shuttle_can_dispatch.is_valid() and not shuttle_can_dispatch.call(cart_id, flight_id):
 			continue
-		_start_shuttle(cart_id, flight_id, stand, plan, group)
+		var sorted_group := group.duplicate()
+		sorted_group.sort_custom(
+			func(a: Bag, b: Bag) -> bool:
+				return a.rest_tick < b.rest_tick or (a.rest_tick == b.rest_tick and a.id < b.id)
+		)
+		var first_end := grid.cell_to_world(sorted_group[0].cell)
+		first_end.y = BaggageShuttle.ground_y(grid, first_end)
+		var sched := _estimate_schedule(
+			sorted_group, int(plan["travel"]), doors_close, plan, first_end
+		)
+		if not bool(sched["ok"]):
+			continue
+		_start_shuttle(cart_id, flight_id, stand, plan, sorted_group)
 
 
 func _early_stage_allowed(cart_id: int, doors_close: int) -> bool:
@@ -1470,30 +1589,38 @@ func _trip_count_for_ids(ids: Array[int]) -> int:
 	return _trip_count_for_group(group)
 
 
-func _estimate_schedule(group: Array[Bag], travel: int, doors_close: int) -> Dictionary:
-	var wants_entry := shuttle_can_dispatch.is_valid()
+func _estimate_schedule(
+	group: Array[Bag],
+	travel: int,
+	doors_close: int,
+	plan: Dictionary = {},
+	pickup_world: Vector3 = Vector3.ZERO,
+) -> Dictionary:
 	var trips := _trip_count_for_group(group)
 	var legs := trips * 2 - 1
-	var entry_ticks := BaggageShuttle.ENTRY_TICKS if wants_entry else 0
+	var entry_ticks := (
+		_entry_ticks_for(plan, pickup_world, false)
+		if not plan.is_empty()
+		else (BaggageShuttle.ENTRY_TICKS if shuttle_can_dispatch.is_valid() else 0)
+	)
+	var step_ticks := BaggageShuttle.TRANSFER_LEG_TICKS
+	var min_needed := entry_ticks + step_ticks
 	var avail := (
 		(doors_close - tick - travel - BaggageShuttle.UNLOAD_TICKS)
 		if doors_close >= 0
-		else entry_ticks + legs * BaggageShuttle.TRANSFER_LEG_TICKS + 1
+		else entry_ticks + legs * step_ticks + 1
 	)
-	if avail <= 1 or avail - 1 < legs:
-		return {"entry_ticks": 0, "step_ticks": 1, "transfer_span": 0}
-	if entry_ticks > 0:
-		entry_ticks = mini(entry_ticks, maxi(0, avail - 1 - legs))
+	if avail <= min_needed:
+		return {
+			"ok": false,
+			"entry_ticks": entry_ticks,
+			"step_ticks": step_ticks,
+			"transfer_span": 0,
+		}
 	var transfer_avail := avail - 1 - entry_ticks
-	var step_ticks := clampi(
-		maxi(1, int(transfer_avail / float(maxi(1, legs)))),
-		1,
-		BaggageShuttle.TRANSFER_LEG_TICKS,
-	)
 	var transfer_span := mini(transfer_avail, legs * step_ticks)
-	if transfer_span < legs:
-		return {"entry_ticks": 0, "step_ticks": 1, "transfer_span": 0}
 	return {
+		"ok": true,
 		"entry_ticks": entry_ticks,
 		"step_ticks": step_ticks,
 		"transfer_span": transfer_span,
@@ -1516,7 +1643,9 @@ func _start_shuttle(
 		sorted = sorted.slice(0, BaggageViews.MAX_CART_BAGS)
 	var doors_close := flights.doors_close_tick(flight_id)
 	var travel: int = plan["travel"]
-	var sched := _estimate_schedule(sorted, travel, doors_close)
+	var first_end := grid.cell_to_world(sorted[0].cell)
+	first_end.y = BaggageShuttle.ground_y(grid, first_end)
+	var sched := _estimate_schedule(sorted, travel, doors_close, plan, first_end)
 	var entry_ticks: int = sched["entry_ticks"]
 	var step_ticks: int = sched["step_ticks"]
 	var transfer_span: int = sched["transfer_span"]
@@ -1529,16 +1658,17 @@ func _start_shuttle(
 	shuttle.load_start_tick = tick
 	shuttle.transfer_start_tick = tick + entry_ticks
 	shuttle.load_step_ticks = step_ticks
-	var planned_start := shuttle.transfer_start_tick + transfer_span
-	if entry_ticks > 0 or transfer_span > 0:
-		if doors_close >= 0:
-			var cutoff := doors_close - LOAD_LEAD_TICKS
-			var deadline := doors_close - travel - BaggageShuttle.UNLOAD_TICKS - 1
-			if tick < cutoff:
-				planned_start = mini(deadline, maxi(planned_start, cutoff))
+	var planned_start := shuttle.transfer_start_tick + maxi(step_ticks, transfer_span)
+	if doors_close >= 0:
+		var cutoff := doors_close - LOAD_LEAD_TICKS
+		var deadline := doors_close - travel - BaggageShuttle.UNLOAD_TICKS - 1
+		if tick < cutoff:
+			planned_start = mini(deadline, maxi(planned_start, cutoff))
 		else:
-			planned_start = maxi(planned_start, tick + 100)
-	shuttle.start_tick = planned_start
+			planned_start = mini(deadline, planned_start)
+	else:
+		planned_start = maxi(planned_start, tick + 100)
+	shuttle.start_tick = maxi(shuttle.transfer_start_tick + step_ticks, planned_start)
 	shuttle.arrive_tick = shuttle.start_tick + travel
 	shuttle.unload_tick = shuttle.arrive_tick + BaggageShuttle.UNLOAD_TICKS
 	shuttle.return_tick = shuttle.unload_tick + travel
@@ -1546,8 +1676,6 @@ func _start_shuttle(
 	shuttle.origin_yaw = float(plan["origin_yaw"])
 	shuttle.target_world = plan["target"]
 	shuttle.target_yaw = StandPlacement.SIDE_YAW[StandPlacement.side_of(stand)]
-	var first_end := grid.cell_to_world(sorted[0].cell)
-	first_end.y = BaggageShuttle.ground_y(grid, first_end)
 	shuttle.pickup_world = first_end
 	shuttle.bay_inside_world = plan["bay_inside"]
 	shuttle.bay_door_world = plan["bay_door"]
@@ -1558,15 +1686,8 @@ func _start_shuttle(
 	if entry_ticks > 0:
 		shuttle.phase = BaggageShuttle.Phase.TO_BAG_ROOM
 		shuttle.next_load_tick = shuttle.transfer_start_tick
-	elif transfer_span > 0:
-		_start_transfer_out(shuttle)
 	else:
-		shuttle.phase = BaggageShuttle.Phase.OUTBOUND
-		shuttle.next_load_tick = tick
-		shuttle.pending_bag_ids.clear()
-		for bag: Bag in sorted:
-			bag.shuttle_id = shuttle.id
-			shuttle.bag_ids.append(bag.id)
+		_start_transfer_out(shuttle)
 	_shuttles.append(shuttle)
 	_shuttle_by_id[shuttle.id] = shuttle
 	shuttle_dispatched.emit(shuttle.id, flight_id, cart_id)
