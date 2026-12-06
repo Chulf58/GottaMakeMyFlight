@@ -120,10 +120,10 @@ func test_every_curb_is_a_whole_number_of_bays_with_berths_on_the_asset_markers(
 	assert_object(STARTER.bus_stop).is_not_null()
 	assert_str(STARTER.problem()).is_equal("")
 	assert_vector(STARTER.bus_stop.centre).is_equal_approx(
-		Vector3(-27.0, 0.1, -56.9), Vector3(0.01, 0.01, 0.01)
+		Vector3(-28.0, 0.1, -57.2), Vector3(0.01, 0.01, 0.01)
 	)
 	assert_vector(STARTER.bus_stop.footprint).is_equal_approx(
-		Vector2(15.0, 3.2), Vector2(0.01, 0.01)
+		Vector2(16.0, 3.0), Vector2(0.01, 0.01)
 	)
 	assert_array(STARTER.bus_stop.berths).is_equal(PackedVector3Array([Vector3(-27.0, 0.1, -55.6)]))
 	assert_array(STARTER.bus_stop.get_out).is_equal(

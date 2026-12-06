@@ -1,14 +1,14 @@
 """Build the authored Starter Bus Stop assets under game/assets/landside/.
 
 Outputs:
-- game/assets/landside/landside_bus_bay.glb (15.0 x 3.2 m flat road markings, outline-free)
+- game/assets/landside/landside_bus_bay.glb (16.0 x 3.0 m flat road markings, outline-free)
 - game/assets/landside/landside_bus_shelter.glb (glass/metal shelter, bench, timetable, totem; Z <= 0.80 m)
 - Matching .glb.import files pointing to res://assets/toon_post_import.gd
 
 Run from WSL via Windows Blender 5.2:
     timeout 180 "/mnt/c/Program Files/Blender Foundation/Blender 5.2/blender.exe" \
         --background --factory-startup --python-exit-code 1 \
-        --python "C:\\Users\\chulf\\Gotta-make-my-flight\\.claude\\worktrees\\landside-slice1-assets\\tools\\blender\\landside\\build_bus_stop.py" < /dev/null
+        --python "<repo>\\tools\\blender\\landside\\build_bus_stop.py" < /dev/null
 """
 
 import json
@@ -305,30 +305,30 @@ def build_bus_bay():
 
     asphalt_y = 0.036
     mark_y = 0.039
-    half_x = 7.50
-    half_z = 1.60
-    line = 0.22
-    end_w = 1.75
-    inner_z = half_z - line  # +1.38
-    north_z = -half_z  # -1.60
+    half_x = 8.00
+    half_z = 1.50
+    line = 0.25
+    end_div_x = 6.50
+    inner_z = half_z - line  # +1.25
+    north_z = -half_z  # -1.50
 
     polys = []
-    # 3-sided bay frame: south road-edge line, plus west/east outer end lines & end-zone dividers.
+    # 3-sided bay frame matching tp_curb_bay_01a.glb: south road-edge line, plus west/east outer end lines & end-zone dividers.
     polys.append(_rect_xz(-half_x, half_x, inner_z, half_z))
-    for xc in (-half_x + line * 0.5, -half_x + end_w, half_x - end_w, half_x - line * 0.5):
+    for xc in (-half_x + line * 0.5, -end_div_x, end_div_x, half_x - line * 0.5):
         polys.append(_rect_xz(xc - line * 0.5, xc + line * 0.5, north_z, inner_z))
-    # Subtle dashed kerbside tick border inside [-half_x + end_w, half_x - end_w] at z in [-1.60, -1.46]
-    dash_x = -half_x + end_w + 0.40
-    while dash_x + 0.85 <= half_x - end_w - 0.30:
+    # Subtle dashed kerbside tick border inside [-end_div_x + line * 0.5, end_div_x - line * 0.5] at z in [-1.50, -1.36]
+    dash_x = -end_div_x + line * 0.5 + 0.50
+    while dash_x + 0.85 <= end_div_x - line * 0.5 - 0.40:
         polys.append(_rect_xz(dash_x, dash_x + 0.85, north_z, north_z + 0.14))
         dash_x += 1.50
 
-    # Zigzag V-chevron stripes inside both end zones (3 mirrored pairs per end).
+    # Zigzag V-chevron stripes inside both end zones (matching tp_curb_bay_01a.glb end-zone width).
     chev_bar = 0.20
-    chev_pitch = 0.62
+    chev_pitch = 0.58
     for side in (-1, 1):
-        zx0 = -half_x + line if side < 0 else half_x - end_w + line * 0.5
-        zx1 = -half_x + end_w - line * 0.5 if side < 0 else half_x - line
+        zx0 = -half_x + line if side < 0 else end_div_x + line * 0.5
+        zx1 = -end_div_x - line * 0.5 if side < 0 else half_x - line
         z_mid = (north_z + inner_z) * 0.5
         half_span_z = (inner_z - north_z) * 0.5
         start = zx0 - half_span_z
@@ -348,8 +348,8 @@ def build_bus_bay():
             k += 1
 
     # Bold centered "BUS" lettering oriented upright for south-facing (+Z) camera.
-    for cx, ch in ((-1.65, "B"), (0.0, "U"), (1.65, "S")):
-        _add_letter_polys(polys, cx, -0.78, 0.58, ch)
+    for cx, ch in ((-1.70, "B"), (0.0, "U"), (1.70, "S")):
+        _add_letter_polys(polys, cx, -0.74, 0.56, ch)
 
     bm = bmesh.new()
     uvl = bm.loops.layers.uv.new("UVMap")
@@ -370,7 +370,7 @@ def build_bus_bay():
     down = [p.index for p in obj.data.polygons if p.normal.z < 0.999]
     if down:
         die("bus_bay has %d non-upward faces" % len(down))
-    return export_and_verify("landside_bus_bay", expect_size=(15.0, 0.003, 3.2), min_y_target=asphalt_y)
+    return export_and_verify("landside_bus_bay", expect_size=(16.0, 0.003, 3.0), min_y_target=asphalt_y)
 
 
 # ------------------------------------------------------------ 2. landside_bus_shelter.glb

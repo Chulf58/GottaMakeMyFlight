@@ -316,7 +316,7 @@ static func _add_woodland_item(
 
 
 static func _append_forecourt_props(out: Array[Dictionary]) -> void:
-	# Protective bollards along forecourt kerb islands, clear of StarterBusStop [-34.5, -19.5]
+	# Protective bollards along forecourt kerb islands, clear of StarterBusStop [-36.0, -20.0]
 	# and Lot 6-9 crosswalk at x = -35.5.
 	var bollard_xs: Array[float] = [
 		-38.2,
@@ -356,7 +356,7 @@ static func _append_forecourt_props(out: Array[Dictionary]) -> void:
 	# Forecourt sidewalk benches (facing +Z road) & trash cans, plus south pocket.
 	_add_prop(out, "ForecourtBench_West", "bench", Vector3(-4.5, SIDEWALK_Y, -58.98), -PI * 0.5)
 	_add_prop(out, "ForecourtBench_East", "bench", Vector3(32.6, SIDEWALK_Y, -58.98), -PI * 0.5)
-	_add_prop(out, "ForecourtTrash_West", "trash", Vector3(-31.2, SIDEWALK_Y, -59.05), 0.0)
+	_add_prop(out, "ForecourtTrash_West", "trash", Vector3(-31.2, SIDEWALK_Y, -59.10), 0.0)
 	_add_prop(out, "ForecourtTrash_Mid", "trash", Vector3(-12.0, SIDEWALK_Y, -59.05), 0.0)
 	_add_prop(out, "ForecourtTrash_East", "trash", Vector3(34.4, SIDEWALK_Y, -59.05), 0.0)
 	_add_prop(out, "ForecourtBush_East", "bush_pot", Vector3(36.0, SIDEWALK_Y, -58.85), 0.0)
