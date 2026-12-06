@@ -28,7 +28,11 @@ func before_test() -> void:
 
 func test_a_closed_box_gets_one_roof_mesh_over_its_cells() -> void:
 	assert_int(_view.roofed_cell_count()).is_equal(12)
-	assert_int(_view.find_children("*", "MeshInstance3D", true, false).size()).is_equal(1)
+	assert_object(_view.get_node_or_null("Roof")).is_equal(_view.roof_node())
+	assert_int(_view.roof_node().find_children("*", "MeshInstance3D", true, false).size()).is_equal(
+		0
+	)
+	assert_int(_view.get_node("RoofDetails").get_child_count()).is_equal(0)
 	assert_bool(_view.roof_node().visible).is_true()
 	var box := _view.roof_box()
 	var o := _view.overhang
@@ -67,8 +71,8 @@ func test_the_tall_roof_is_the_default_and_the_low_one_still_works() -> void:
 
 
 ## Rooftop details stand on cells their fixed hash picks, only clear of the
-## roof's edge, inside the one roof mesh; a box too small for the margin has
-## none (the 4x3 box above).
+## roof's edge, as textured props inside RoofDetails that hide cleanly on cutaway;
+## a box too small for the margin has none (the 4x3 box above).
 func test_details_stand_clear_of_the_edge_in_the_one_roof_mesh() -> void:
 	assert_bool(_view.detail_cells().is_empty()).is_true()
 	var grid := BuildGrid.new(Vector2i(24, 24), ORIGIN)
@@ -84,14 +88,21 @@ func test_details_stand_clear_of_the_edge_in_the_one_roof_mesh() -> void:
 	for cell: Vector2i in cells:
 		assert_int(cells[cell]).is_equal(RoofView.detail_kind(cell))
 		assert_bool(Rect2i(4, 4, 16, 16).has_point(cell)).is_true()
-	assert_int(_view.find_children("*", "MeshInstance3D", true, false).size()).is_equal(1)
-	assert_float(_view.roof_box().end.y).is_greater(ORIGIN.y + _view.roof_height)
+	var details_node := _view.get_node("RoofDetails")
+	assert_int(details_node.get_child_count()).is_equal(cells.size())
+	assert_float(_view.roof_box().end.y).is_equal_approx(ORIGIN.y + _view.roof_height, 0.001)
+	assert_bool(details_node.visible).is_true()
+	_view.draw_level(1.0)
+	assert_bool(details_node.visible).is_false()
+	_view.draw_level(0.0)
+	assert_bool(details_node.visible).is_true()
 	# The same grid gives the same details.
 	_view.rebuild()
 	assert_dict(_view.detail_cells()).is_equal(cells)
+	assert_int(details_node.get_child_count()).is_equal(cells.size())
 	_view.details = false
 	_view.rebuild()
-	assert_float(_view.roof_box().end.y).is_equal_approx(ORIGIN.y + _view.roof_height, 0.001)
+	assert_int(details_node.get_child_count()).is_equal(0)
 
 
 ## An L of floor: the overhang strips meet at the inner corner without

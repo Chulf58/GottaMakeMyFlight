@@ -26,12 +26,10 @@ extends Node3D
 ## (user ruling player-built-terminal-roof-tall-5-2-m-roof-with-the-facade-f:
 ## tall 5.2 m roof, the 2.9 m facade band, a contrasting colour).
 ##
-## Rooftop details: an air-conditioning box or a vent stands on a few roofed
-## cells, chosen by a fixed hash of the cell (detail_kind()), only where every
-## cell within DETAIL_MARGIN is roofed, so none sits on the edge. They are
-## plain toon boxes in the same mesh, so they are batched and fade with the
-## roof. (Toon Industries has Air_Conditioner and Air_Vent models, but that
-## pack is not converted into game/assets yet.)
+## Rooftop details: textured Toon City air-conditioning units and turbine vents
+## stand on cells chosen by a fixed hash (detail_kind()), only where every cell
+## within DETAIL_MARGIN is roofed, in a child RoofDetails node that hides cleanly
+## during cutaway fade.
 ##
 ## Like BuildView it draws in world space, so it sits at the world origin.
 
@@ -49,11 +47,17 @@ const DETAIL_MARGIN := 2
 const DETAIL_BUCKETS := 97
 const AIR_CON_BUCKETS := 1
 const VENT_BUCKETS := 2
-## Box sizes in metres (x, height, z) and atlas texels: body and top.
-const AIR_CON_SIZE := Vector3(1.4, 0.9, 1.0)
-const VENT_SIZE := Vector3(0.5, 0.6, 0.5)
+const AIR_CON_SCENES := [
+	"res://assets/decor/tc_air_conditioner_1a.glb",
+	"res://assets/decor/tc_air_conditioner_2a.glb",
+]
+const VENT_SCENE := "res://assets/decor/tc_air_vent_1a.glb"
+const AIR_CON_SCALE := 0.62
+const VENT_SCALE := 0.55
 const LIGHT_GREY_UV := Vector2(0.172, 0.215)
 const DARK_GREY_UV := Vector2(0.109, 0.215)
+
+static var _detail_scenes: Dictionary = {}
 
 ## The camera rig whose distance drives the fade. Without one the roof keeps
 ## whatever level draw_level() last set.
@@ -82,6 +86,8 @@ var _grid: BuildGrid
 ## build_mode's wall view, or null.
 var _walls: BuildView
 var _roof := MeshInstance3D.new()
+var _roof_details := Node3D.new()
+var _detail_meshes: Array[MeshInstance3D] = []
 ## The surface material and its outline pass, both on the dissolve shaders.
 var _materials: Array[ShaderMaterial] = []
 ## The indoor mask the roof was last built from, one byte per cell.
@@ -94,9 +100,15 @@ var _level := 0.0
 func _init() -> void:
 	_roof.name = "Roof"
 	add_child(_roof)
+	_roof_details.name = "RoofDetails"
+	add_child(_roof_details)
 	var problem := _make_materials()
 	if problem != "":
 		push_error("RoofView: " + problem)
+
+
+func _exit_tree() -> void:
+	_clear_details()
 
 
 func _ready() -> void:
@@ -140,6 +152,7 @@ func rebuild() -> void:
 	for value in _indoor:
 		_roofed += value
 	_roof.mesh = _build_mesh() if _roofed > 0 else null
+	_rebuild_details()
 	draw_level(_level)
 
 
@@ -149,13 +162,18 @@ func draw_level(level: float) -> void:
 	for mat in _materials:
 		mat.set_shader_parameter("dissolve", level)
 	_roof.visible = _roofed > 0 and level < 1.0
+	_roof_details.visible = _roof.visible and level < 0.05
 	if _walls != null and _walls.cutaway_enabled == _roof.visible:
 		_walls.cutaway_enabled = not _roof.visible
-	_roof.cast_shadow = (
+	var shadow_mode := (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		if level == 0.0
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)
+	_roof.cast_shadow = shadow_mode
+	for mi in _detail_meshes:
+		if is_instance_valid(mi):
+			mi.cast_shadow = shadow_mode
 
 
 func roofed_cell_count() -> int:
@@ -236,8 +254,6 @@ func _build_mesh() -> ArrayMesh:
 			for side in 4:
 				if not _roofed_at(cell + BuildGrid.SIDE_STEP[side]):
 					_edge(st, cell, side, top, bottom)
-			if details:
-				_detail(st, cell, top)
 	var mesh := st.commit()
 	_bake_outline_normals(mesh)
 	if not _materials.is_empty():
@@ -347,31 +363,43 @@ func _clear_of_edge(cell: Vector2i) -> bool:
 	return true
 
 
-## A detail box on `cell` when its hash picks one and it is clear of the edge.
-func _detail(st: SurfaceTool, cell: Vector2i, top: float) -> void:
-	var kind := detail_kind(cell)
-	if kind == Detail.NONE or not _clear_of_edge(cell):
+func _clear_details() -> void:
+	_detail_meshes.clear()
+	for child in _roof_details.get_children():
+		_roof_details.remove_child(child)
+		child.free()
+
+
+func _rebuild_details() -> void:
+	_clear_details()
+	if _grid == null or _roofed <= 0 or not details:
 		return
-	var size := AIR_CON_SIZE if kind == Detail.AIR_CON else VENT_SIZE
-	var side_uv := LIGHT_GREY_UV if kind == Detail.AIR_CON else DARK_GREY_UV
-	var top_uv := DARK_GREY_UV if kind == Detail.AIR_CON else LIGHT_GREY_UV
-	var centre := Vector2(cell) + Vector2(0.5, 0.5)
-	var half := Vector2(size.x, size.z) * 0.5
-	var lo := centre - half
-	var hi := centre + half
-	_flat(st, lo, hi, top + size.y, Vector3.UP, top_uv)
-	var corners := [lo, Vector2(hi.x, lo.y), hi, Vector2(lo.x, hi.y)]
-	for i in 4:
-		var a: Vector2 = corners[i]
-		var b: Vector2 = corners[(i + 1) % 4]
-		var mid := (a + b) * 0.5 - centre
-		var normal := Vector3(0.0, 0.0, signf(mid.y))
-		if absf(mid.x) > absf(mid.y):
-			normal = Vector3(signf(mid.x), 0.0, 0.0)
-		var quad := [
-			_world(a, top), _world(b, top), _world(b, top + size.y), _world(a, top + size.y)
-		]
-		_quad(st, quad, normal, side_uv)
+	for cell: Vector2i in detail_cells():
+		var kind: Detail = detail_kind(cell)
+		var path := (
+			str(AIR_CON_SCENES[posmod(cell.x * 31 + cell.y * 17, AIR_CON_SCENES.size())])
+			if kind == Detail.AIR_CON
+			else VENT_SCENE
+		)
+		var prop := _instantiate_detail(path)
+		if prop == null:
+			continue
+		var prop_scale := AIR_CON_SCALE if kind == Detail.AIR_CON else VENT_SCALE
+		prop.scale = Vector3.ONE * prop_scale
+		prop.rotation.y = float(posmod(cell.x * 7 + cell.y * 13, 4)) * PI * 0.5
+		prop.position = _world(Vector2(cell) + Vector2(0.5, 0.5), roof_height)
+		_roof_details.add_child(prop)
+		for mi in prop.find_children("*", "MeshInstance3D", true, false):
+			_detail_meshes.append(mi as MeshInstance3D)
+
+
+static func _instantiate_detail(path: String) -> Node3D:
+	if not _detail_scenes.has(path):
+		_detail_scenes[path] = load(path) as PackedScene
+	var scene := _detail_scenes[path] as PackedScene
+	if scene == null:
+		return null
+	return scene.instantiate() as Node3D
 
 
 ## The overhang strip, its soffit and its fascia face on one outer edge.
