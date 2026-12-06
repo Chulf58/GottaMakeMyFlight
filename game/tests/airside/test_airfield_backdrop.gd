@@ -365,6 +365,113 @@ func test_taxi_paving_site_lift_overlay_tracks_terrain_ramp() -> void:
 	assert_float(min_lifted_y).is_equal_approx(y, 0.01)
 
 
+func test_operations_connectors_paving_lights_and_papi_clearance() -> void:
+	var apron := _backdrop.get_node("Landmarks/OperationsApron") as MeshInstance3D
+	assert_object(apron).is_not_null()
+	assert_int((apron.mesh as ArrayMesh).get_surface_count()).is_equal(2)
+
+	var conn := _backdrop.get_node("Landmarks/OperationsConnectors") as MeshInstance3D
+	assert_object(conn).is_not_null()
+	assert_int(conn.cast_shadow).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	var mesh := conn.mesh as ArrayMesh
+	assert_object(mesh).is_not_null()
+	assert_int(mesh.get_surface_count()).is_equal(1)
+	assert_object(mesh.surface_get_material(0)).is_same(TaxiPaving.MATERIAL)
+
+	var aabb := mesh.get_aabb()
+	assert_float(aabb.position.z).is_equal_approx(AirfieldBackdrop.CONNECTOR_APRON_Z, 0.01)
+	assert_float(aabb.end.z).is_equal_approx(AirfieldBackdrop.CONNECTOR_SOUTH_Z, 0.01)
+	assert_float(aabb.end.z).is_greater(AirfieldBackdrop.CONNECTOR_RUNWAY_Z + 10.0)
+	assert_float(aabb.end.y).is_less_equal(0.001)
+
+	var arrays := mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	for t in range(0, indices.size(), 3):
+		var v0 := verts[indices[t]]
+		var v1 := verts[indices[t + 1]]
+		var v2 := verts[indices[t + 2]]
+		var geom_out := (v2 - v0).cross(v1 - v0)
+		assert_float(geom_out.dot(normals[indices[t]])).is_greater(0.0)
+
+	# Connector asphalt & shoulders never exceed x = 104.0 and stay clear of all 3 PAPI banks.
+	assert_float(aabb.end.x).is_less_equal(104.01)
+	for size: String in [Runway.SMALL, Runway.MEDIUM, Runway.LARGE]:
+		var half := Runway.length_m(size) * 0.5
+		var papi_xs := [-half + 84.0, half - 84.0]
+		for px: float in papi_xs:
+			for v in verts:
+				assert_float(absf(v.x - px)).is_greater_equal(3.3)
+
+		var rwy_specs := AirfieldBackdrop.runway_edge_light_specs(size)
+		for spec in rwy_specs:
+			var pos: Vector3 = spec["pos"]
+			if (
+				pos.z < StandPlacement.RUNWAY_Z
+				and String(spec["stem"]).begins_with("runway_edge_light_")
+			):
+				for c: Dictionary in AirfieldBackdrop.NORTH_CONNECTORS:
+					assert_float(absf(pos.x - float(c["x"]))).is_greater(float(c["clear_m"]))
+
+	var taxi_specs := AirfieldBackdrop.taxi_edge_light_specs(
+		_airside.paving.shown, _airside.paving.pads, Runway.SMALL
+	)
+	var north_light_count := 0
+	for spec in taxi_specs:
+		var pos: Vector3 = spec["pos"]
+		if pos.z < StandPlacement.RUNWAY_Z - 32.0:
+			north_light_count += 1
+			assert_float(pos.z).is_between(-383.5, -372.0)
+			assert_float(absf(pos.x - 108.0)).is_greater(7.5)
+			assert_float(absf(pos.x - (-108.0))).is_greater(50.0)
+			for c: Dictionary in AirfieldBackdrop.NORTH_CONNECTORS:
+				if absf(pos.x - float(c["x"])) < 22.0:
+					assert_float(absf(pos.x - float(c["x"]))).is_greater(
+						float(c["half_width"]) + TaxiPaving.SHOULDER_WIDTH_M
+					)
+	assert_int(north_light_count).is_equal(12)
+	assert_int(_backdrop._taxi_glow_items.size()).is_equal(taxi_specs.size())
+
+	var marks := _backdrop.get_node("Landmarks/OperationsApronMarkings") as MeshInstance3D
+	var m_verts: PackedVector3Array = marks.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var saw_t_bar := false
+	var saw_solid_hold_bars := 0
+	var saw_dash_hold_quads := 0
+	var max_solid_z := -INF
+	var min_dash_z := INF
+	for i in range(0, m_verts.size(), 4):
+		var p0 := m_verts[i]
+		var p2 := m_verts[i + 2]
+		var min_x := minf(p0.x, p2.x)
+		var max_x := maxf(p0.x, p2.x)
+		var min_z := minf(p0.z, p2.z)
+		var max_z := maxf(p0.z, p2.z)
+		var cz := 0.5 * (min_z + max_z)
+		var qw := max_x - min_x
+		var qh := max_z - min_z
+		if cz > -386.0 and cz < -385.2 and qw > 1.0:
+			for c: Dictionary in AirfieldBackdrop.NORTH_CONNECTORS:
+				var cx := float(c["x"])
+				assert_bool(min_x <= cx and max_x >= cx).is_false()
+		if absf(cz - (-393.0)) < 0.15 and min_x <= 95.0 and max_x >= 97.0:
+			saw_t_bar = true
+		if absf(qh - AirfieldBackdrop.CONNECTOR_HOLD_LINE_M) < 0.02:
+			if qw > 10.0 and (absf(cz - (-378.25)) < 0.05 or absf(cz - (-377.55)) < 0.05):
+				saw_solid_hold_bars += 1
+				max_solid_z = maxf(max_solid_z, cz)
+			elif (
+				absf(qw - AirfieldBackdrop.CONNECTOR_HOLD_DASH_LEN_M) < 0.05
+				and (absf(cz - (-376.85)) < 0.05 or absf(cz - (-376.15)) < 0.05)
+			):
+				saw_dash_hold_quads += 1
+				min_dash_z = minf(min_dash_z, cz)
+	assert_bool(saw_t_bar).is_true()
+	assert_int(saw_solid_hold_bars).is_equal(6)
+	assert_int(saw_dash_hold_quads).is_equal(36)
+	assert_float(max_solid_z).is_less(min_dash_z)
+
+
 func test_backdrop_rebuild_stability_and_exit_tree_resets_ground_shader() -> void:
 	var rwy_count_small := _backdrop._runway_root.get_child_count()
 	var taxi_count_0 := _backdrop._taxi_lights_root.get_child_count()

@@ -93,16 +93,28 @@ func test_weather_visuals_duplicates_shared_materials_without_mutating_tres() ->
 	var airside := auto_free(Airside.new()) as Airside
 	airside.paving.mesh = t_mesh
 
+	var backdrop := auto_free(AirfieldBackdrop.new()) as AirfieldBackdrop
+	backdrop.clock = clock
+	add_child(backdrop)
+
 	var visuals := auto_free(WeatherVisuals.new()) as WeatherVisuals
 	visuals.weather_cycle = weather
 	visuals.clock = clock
 	visuals.ground = ground
 	visuals.airside = airside
+	visuals.airfield_backdrop = backdrop
 	visuals.owned_paving = owned
 	add_child(visuals)
 
 	weather.set_override(WeatherCycle.State.RAIN, 0.85)
 	visuals._process(0.05)
+
+	var ops_apron := backdrop.find_child("OperationsApron", true, false) as MeshInstance3D
+	var ops_conn := backdrop.find_child("OperationsConnectors", true, false) as MeshInstance3D
+	assert_object(ops_apron).is_not_null()
+	assert_object(ops_conn).is_not_null()
+	assert_object(ops_apron.get_surface_override_material(0)).is_same(visuals.taxi_material())
+	assert_object(ops_conn.get_surface_override_material(0)).is_same(visuals.taxi_material())
 
 	assert_int(visuals.duplicated_material_count()).is_equal(3)
 	assert_object(visuals.ground_material()).is_not_same(AirfieldBackdrop.GROUND_MATERIAL)
@@ -434,3 +446,11 @@ func test_main_scene_weather_wiring_and_sibling_order() -> void:
 	assert_object(visuals.taxi_material()).is_not_same(TaxiPaving.MATERIAL)
 	assert_object(visuals.apron_material()).is_not_same(OwnedPaving.APRON_CONCRETE_MATERIAL)
 	assert_int(visuals.cloud_nodes().size()).is_equal(WeatherVisuals.CLOUD_COUNT)
+
+	visuals._process(0.05)
+	var ops_apron := root.find_child("OperationsApron", true, false) as MeshInstance3D
+	var ops_conn := root.find_child("OperationsConnectors", true, false) as MeshInstance3D
+	assert_object(ops_apron).is_not_null()
+	assert_object(ops_conn).is_not_null()
+	assert_object(ops_apron.get_surface_override_material(0)).is_same(visuals.taxi_material())
+	assert_object(ops_conn.get_surface_override_material(0)).is_same(visuals.taxi_material())
