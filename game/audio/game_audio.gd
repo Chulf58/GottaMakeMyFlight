@@ -51,6 +51,10 @@ const FINAL_CALL_LEAD_TICKS := 300
 const STAR_MILESTONES: Array[float] = [3.0, 4.0, 5.0]
 
 const AMBIENCE_PATH := "res://assets/audio/terminal_ambience_bed.ogg"
+const RAIN_AMBIENCE_PATH := "res://assets/audio/rain_ambience.ogg"
+const RAIN_SILENT_DB := -60.0
+const RAIN_MAX_DB := -11.0
+const RAIN_FADE_RATE := 2.5
 const MUSIC_PLAYLIST_PATHS: Array[String] = [
 	"res://assets/audio/terminal_lounge.ogg",
 	"res://assets/audio/music_morning_bossa.ogg",
@@ -144,6 +148,9 @@ var save_count := 0
 
 var _ambience_player: AudioStreamPlayer
 var _ambience_playing := false
+var _rain_player: AudioStreamPlayer
+var _rain_target := 0.0
+var _rain_level := 0.0
 var _music_player: AudioStreamPlayer
 var _music_breather_timer: Timer
 var _music_fade_tween: Tween
@@ -198,6 +205,15 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if get_tree() != null and get_tree().node_added.is_connected(_on_node_added):
 		get_tree().node_added.disconnect(_on_node_added)
+	set_rain_strength(0.0)
+	_rain_level = 0.0
+	if _rain_player != null:
+		_rain_player.stop()
+		_rain_player.volume_db = RAIN_SILENT_DB
+
+
+func _process(delta: float) -> void:
+	_update_rain_audio(delta)
 
 
 ## Ensures Master, Music, Ambience and SFX buses exist on AudioServer and send to Master.
@@ -287,6 +303,11 @@ func reset_for_test() -> void:
 	_clock_ms = Callable()
 	_stop_music()
 	_current_music_index = -1
+	_rain_target = 0.0
+	_rain_level = 0.0
+	if _rain_player != null:
+		_rain_player.stop()
+		_rain_player.volume_db = RAIN_SILENT_DB
 	for player in _sfx_players:
 		player.stop()
 	if _bird_player != null:
@@ -340,6 +361,30 @@ func set_muted(value: bool) -> void:
 
 func is_ambience_playing() -> bool:
 	return _ambience_playing and _ambience_player != null and _ambience_player.playing
+
+
+## Sets the desired rain ambience strength in [0.0, 1.0] for smooth crossfading.
+func set_rain_strength(strength: float) -> void:
+	_rain_target = clampf(strength, 0.0, 1.0)
+
+
+func rain_strength() -> float:
+	return _rain_target
+
+
+func is_rain_playing() -> bool:
+	return _rain_player != null and _rain_player.playing
+
+
+## True when rain ambience may play (unmuted, non-Dummy, gameplay active, not
+## paused or quiet-night fast-forwarding).
+func can_play_rain(driver_name: String = "") -> bool:
+	if muted or master_volume <= MIN_LINEAR or ambience_volume <= MIN_LINEAR:
+		return false
+	var drv := driver_name if driver_name != "" else AudioServer.get_driver_name()
+	if drv == "Dummy":
+		return false
+	return not _gameplay_nodes.is_empty() and not _is_paused() and not _is_fast_forwarding()
 
 
 func music_playlist_paths() -> Array[String]:
@@ -682,6 +727,14 @@ func _setup_players() -> void:
 	_ambience_player.bus = BUS_AMBIENCE
 	_ambience_player.stream = _prepare_ambience_stream(load(AMBIENCE_PATH) as AudioStream)
 	add_child(_ambience_player)
+	_rain_player = AudioStreamPlayer.new()
+	_rain_player.name = "RainAmbiencePlayer"
+	_rain_player.bus = BUS_AMBIENCE
+	_rain_player.process_mode = Node.PROCESS_MODE_ALWAYS
+	_rain_player.volume_db = RAIN_SILENT_DB
+	if ResourceLoader.exists(RAIN_AMBIENCE_PATH):
+		_rain_player.stream = _prepare_ambience_stream(load(RAIN_AMBIENCE_PATH) as AudioStream)
+	add_child(_rain_player)
 	for path: String in MUSIC_PLAYLIST_PATHS:
 		var music_stream := _prepare_music_stream(load(path) as AudioStream)
 		if music_stream != null:
@@ -809,6 +862,40 @@ func _sync_ambience() -> void:
 		next_music_track()
 	elif not should_play and (_music_playing or is_music_playing() or is_in_music_breather()):
 		_stop_music()
+	if not should_play:
+		_rain_target = 0.0
+		_rain_level = 0.0
+		if _rain_player != null:
+			_rain_player.stop()
+			_rain_player.volume_db = RAIN_SILENT_DB
+
+
+func _update_rain_audio(delta: float, driver_name: String = "") -> void:
+	if _rain_player == null:
+		return
+	if _gameplay_nodes.is_empty():
+		_rain_target = 0.0
+		_rain_level = 0.0
+		_rain_player.volume_db = RAIN_SILENT_DB
+		if _rain_player.playing:
+			_rain_player.stop()
+		return
+	if not can_play_rain(driver_name):
+		_rain_level = 0.0
+		_rain_player.volume_db = RAIN_SILENT_DB
+		if _rain_player.playing:
+			_rain_player.stop()
+		return
+	_rain_level = move_toward(_rain_level, _rain_target, RAIN_FADE_RATE * clampf(delta, 0.0, 0.2))
+	if _rain_level <= 0.001 and _rain_target <= 0.001:
+		_rain_level = 0.0
+		_rain_player.volume_db = RAIN_SILENT_DB
+		if _rain_player.playing:
+			_rain_player.stop()
+		return
+	_rain_player.volume_db = lerpf(RAIN_SILENT_DB, RAIN_MAX_DB, _rain_level)
+	if _rain_player.stream != null and not _rain_player.playing:
+		_rain_player.play()
 
 
 func _bind_finances(finances: Finances) -> void:

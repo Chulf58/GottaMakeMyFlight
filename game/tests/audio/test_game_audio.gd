@@ -1,3 +1,4 @@
+# gdlint:disable = max-public-methods
 class_name TestGameAudio
 extends GdUnitTestSuite
 ## The D5 demo audio floor: Master/Ambience/SFX bus creation and routing,
@@ -717,3 +718,72 @@ func test_phone_ring_wav_loads_plays_on_sfx_bus_and_respects_cooldown() -> void:
 	fake_now[0] = 10300
 	assert_bool(_audio.play_sfx(&"phone_ring")).is_true()
 	assert_int(_audio.sfx_count(&"phone_ring")).is_equal(2)
+
+
+func test_rain_ambience_crossfade_suppression_and_exit_cleanup() -> void:
+	var rain_player := _audio.get_node_or_null("RainAmbiencePlayer") as AudioStreamPlayer
+	assert_object(rain_player).is_not_null()
+	assert_str(String(rain_player.bus)).is_equal("Ambience")
+	assert_int(rain_player.process_mode).is_equal(Node.PROCESS_MODE_ALWAYS)
+
+	# Clamping in [0.0, 1.0].
+	_audio.set_rain_strength(2.4)
+	assert_float(_audio.rain_strength()).is_equal_approx(1.0, 0.001)
+	_audio.set_rain_strength(-0.5)
+	assert_float(_audio.rain_strength()).is_equal_approx(0.0, 0.001)
+
+	# Outside gameplay (no BuildMode in tree), _update_rain_audio auto-clears to 0.0.
+	_audio.set_rain_strength(0.8)
+	_audio._update_rain_audio(0.2, "WASAPI")
+	assert_float(_audio.rain_strength()).is_equal_approx(0.0, 0.001)
+	assert_float(rain_player.volume_db).is_equal_approx(GAME_AUDIO.RAIN_SILENT_DB, 0.01)
+
+	var clock := SimClock.new()
+	clock.paused = false
+	add_child(clock)
+	var mode := BuildMode.new()
+	add_child(mode)
+
+	# Under Dummy driver (headless test runner), rain stays suppressed.
+	_audio.set_rain_strength(1.0)
+	assert_bool(_audio.can_play_rain("Dummy")).is_false()
+	_audio._update_rain_audio(0.2, "Dummy")
+	assert_bool(rain_player.playing).is_false()
+
+	# With an active non-Dummy driver, volume crossfades smoothly from -60 dB toward -11 dB.
+	assert_bool(_audio.can_play_rain("WASAPI")).is_true()
+	_audio._update_rain_audio(0.2, "WASAPI")
+	assert_float(rain_player.volume_db).is_greater(GAME_AUDIO.RAIN_SILENT_DB)
+	assert_float(rain_player.volume_db).is_less(GAME_AUDIO.RAIN_MAX_DB)
+	for i in 5:
+		_audio._update_rain_audio(0.2, "WASAPI")
+	assert_float(rain_player.volume_db).is_equal_approx(GAME_AUDIO.RAIN_MAX_DB, 0.05)
+
+	# Muted, zero ambience, paused, and 120x QuietNight fast-forward all suppress rain.
+	_audio.set_muted(true)
+	assert_bool(_audio.can_play_rain("WASAPI")).is_false()
+	_audio._update_rain_audio(0.1, "WASAPI")
+	assert_float(rain_player.volume_db).is_equal_approx(GAME_AUDIO.RAIN_SILENT_DB, 0.01)
+	_audio.set_muted(false)
+
+	_audio.set_ambience_volume(0.0)
+	assert_bool(_audio.can_play_rain("WASAPI")).is_false()
+	_audio.set_ambience_volume(GAME_AUDIO.DEFAULT_AMBIENCE)
+
+	clock.paused = true
+	assert_bool(_audio.can_play_rain("WASAPI")).is_false()
+	clock.paused = false
+
+	clock.fast_forward_source = func() -> int: return 500
+	clock.advance(SimClock.STEP)
+	assert_bool(clock.is_fast_forwarding()).is_true()
+	assert_bool(_audio.can_play_rain("WASAPI")).is_false()
+	clock.fast_forward_source = Callable()
+	clock.fast_forward_until = -1
+
+	# Exiting BuildMode auto-clears rain strength to 0.0.
+	_audio.set_rain_strength(0.9)
+	mode.free()
+	assert_float(_audio.rain_strength()).is_equal_approx(0.0, 0.001)
+	assert_bool(_audio.is_rain_playing()).is_false()
+	clock.free()
