@@ -70,8 +70,20 @@ func test_the_settings_page_holds_the_switch_a_note_and_the_folder_button() -> v
 	var names: Array[String] = []
 	for child in _page().get_children():
 		names.append(child.name)
-	assert_array(names).is_equal(
-		["Title", "Incidents", "ResetHints", "QuitLog", "QuitLogNote", "OpenLogFolder", "Back"]
+	(
+		assert_array(names)
+		. is_equal(
+			[
+				"Title",
+				"Incidents",
+				"ResetHints",
+				"Credits",
+				"QuitLog",
+				"QuitLogNote",
+				"OpenLogFolder",
+				"Back",
+			]
+		)
 	)
 	assert_bool(_switch().button_pressed).is_false()
 	var note: Label = _page().get_node("QuitLogNote")
