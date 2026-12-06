@@ -1907,7 +1907,7 @@ func _moving_scheduled_indices(contract_id: String, moved_template: Dictionary) 
 		if flight["contract"] != contract_id or int(flight["state"]) != State.SCHEDULED:
 			continue
 		var starts := FlightTimetable.starts_for(moved_template, int(flight["day"]), epoch)
-		if starts[State.APPROACH] > tick:
+		if starts[State.SCHEDULED] >= 0 and starts[State.APPROACH] > tick:
 			out.append(i)
 	return out
 
