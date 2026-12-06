@@ -141,26 +141,14 @@ func _is_shuttle_driver_active(shuttle: BaggageShuttle) -> bool:
 	return (
 		m != null
 		and m.role == StaffMember.Role.RAMP
+		and m.state == StaffMember.State.ON_DUTY
 		and m.ramp_job == StaffMember.RampJob.SHUTTLE
 		and m.ramp_shuttle_id == shuttle.id
 		and _is_worker_on_shift(m)
 	)
 
 
-func _entry_ticks_for_plan(plan: Dictionary, pickup_world: Vector3, inbound: bool) -> int:
-	var worker := _find_mandatory_worker()
-	return _entry_ticks_for_worker(
-		worker,
-		int(plan.get("bay_door_id", 0)),
-		plan.get("bay_outside", Vector3.ZERO),
-		plan.get("origin", Vector3.ZERO),
-		float(plan.get("origin_yaw", 0.0)),
-		pickup_world,
-		inbound,
-	)
-
-
-func _entry_ticks_for_worker(
+func _entry_info_for_worker(
 	worker: StaffMember,
 	bay_door_id: int,
 	bay_outside: Vector3,
@@ -168,25 +156,45 @@ func _entry_ticks_for_worker(
 	origin_yaw: float,
 	pickup_world: Vector3,
 	inbound: bool,
-) -> int:
+) -> Dictionary:
 	if (
 		worker == null
 		or not driver_position_source.is_valid()
 		or baggage == null
 		or baggage.grid == null
 	):
-		return BaggageShuttle.ENTRY_TICKS
+		return {"same_room": false, "ticks": BaggageShuttle.ENTRY_TICKS}
 	var agent_pos: Vector3 = driver_position_source.call(worker.id)
 	if agent_pos == Vector3.INF:
-		return BaggageShuttle.ENTRY_TICKS
+		return {"same_room": false, "ticks": BaggageShuttle.ENTRY_TICKS}
 	var dest := BaggageShuttle.entry_stand_pos(origin_world, origin_yaw, pickup_world, inbound)
 	var info := BaggageShuttle.approach_distance(
 		baggage.grid, agent_pos, bay_door_id, bay_outside, dest
 	)
 	if bool(info["same_room"]):
-		return maxi(1, BaggageShuttle.walk_ticks_for_distance(float(info["total_m"])))
-	return (
-		BaggageShuttle.walk_ticks_for_distance(float(info["apron_m"])) + BaggageShuttle.ENTRY_TICKS
+		return {
+			"same_room": true,
+			"ticks": maxi(1, BaggageShuttle.walk_ticks_for_distance(float(info["total_m"]))),
+		}
+	return {
+		"same_room": false,
+		"ticks":
+		BaggageShuttle.walk_ticks_for_distance(float(info["apron_m"])) + BaggageShuttle.ENTRY_TICKS,
+	}
+
+
+func _entry_ticks_for_plan(plan: Dictionary, pickup_world: Vector3, inbound: bool) -> int:
+	var worker := _find_mandatory_worker()
+	return int(
+		_entry_info_for_worker(
+			worker,
+			int(plan.get("bay_door_id", 0)),
+			plan.get("bay_outside", Vector3.ZERO),
+			plan.get("origin", Vector3.ZERO),
+			float(plan.get("origin_yaw", 0.0)),
+			pickup_world,
+			inbound,
+		)["ticks"]
 	)
 
 
@@ -196,8 +204,10 @@ func _on_shuttle_dispatched(shuttle_id: int, _flight_id: String, _cart_id: int) 
 		push_error("RampDispatch: shuttle %d dispatched with no available ramp agent" % shuttle_id)
 		return
 	var shuttle := baggage.get_shuttle(shuttle_id) if baggage != null else null
+	var entry_ticks := -1
+	var same_room := true
 	if shuttle != null and shuttle.inbound and shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM:
-		var real_entry := _entry_ticks_for_worker(
+		var info := _entry_info_for_worker(
 			worker,
 			shuttle.bay_door_id,
 			shuttle.bay_outside_world,
@@ -206,17 +216,10 @@ func _on_shuttle_dispatched(shuttle_id: int, _flight_id: String, _cart_id: int) 
 			shuttle.pickup_world,
 			true,
 		)
-		var old_entry := shuttle.transfer_start_tick - shuttle.load_start_tick
-		var delta := real_entry - old_entry
-		if delta != 0:
-			shuttle.transfer_start_tick += delta
-			shuttle.next_load_tick = shuttle.transfer_start_tick
-			shuttle.start_tick += delta
-			shuttle.arrive_tick += delta
-			shuttle.unload_tick += delta
-			shuttle.return_tick += delta
+		entry_ticks = int(info["ticks"])
+		same_room = bool(info["same_room"])
 	staff._set_ramp_job(worker, StaffMember.RampJob.SHUTTLE, shuttle_id)
-	baggage.assign_shuttle_driver(shuttle_id, worker.id)
+	baggage.assign_shuttle_driver(shuttle_id, worker.id, entry_ticks, same_room)
 
 
 func _on_shuttle_ended(shuttle_id: int, _cart_id: int) -> void:
@@ -273,7 +276,16 @@ func _reconcile_claims() -> void:
 			m.ramp_job = StaffMember.RampJob.NONE
 			m.ramp_shuttle_id = 0
 			m.ramp_flight_id = ""
+			if m.state == StaffMember.State.OFF_SHIFT:
+				m.energy_ticks = 0
 			staff.staff_changed.emit()
+			continue
+		if m.state != StaffMember.State.ON_DUTY:
+			if m.ramp_job == StaffMember.RampJob.SHUTTLE and baggage != null:
+				var s := baggage.get_shuttle(m.ramp_shuttle_id)
+				if s != null and s.driver_staff_id == m.id:
+					s.driver_staff_id = 0
+			staff._set_ramp_job(m, StaffMember.RampJob.NONE)
 			continue
 		if m.ramp_job == StaffMember.RampJob.SHUTTLE:
 			if baggage == null or baggage.get_shuttle(m.ramp_shuttle_id) == null:
@@ -290,42 +302,22 @@ func _reconcile_claims() -> void:
 	if baggage != null:
 		for shuttle in baggage.shuttles():
 			if not _is_shuttle_driver_active(shuttle):
+				shuttle.driver_staff_id = 0
 				var replacement := _find_mandatory_worker()
 				if replacement != null:
-					var old_entry := 0
-					if shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM and clock != null:
-						var real_entry := _entry_ticks_for_worker(
-							replacement,
-							shuttle.bay_door_id,
-							shuttle.bay_outside_world,
-							shuttle.origin_world,
-							shuttle.origin_yaw,
-							shuttle.pickup_world,
-							shuttle.inbound,
-						)
-						old_entry = maxi(1, real_entry)
-						var new_transfer := clock.tick + old_entry
-						if new_transfer > shuttle.transfer_start_tick:
-							var delta := new_transfer - shuttle.transfer_start_tick
-							shuttle.transfer_start_tick = new_transfer
-							shuttle.next_load_tick = new_transfer
-							if shuttle.start_tick <= new_transfer:
-								var span := maxi(
-									BaggageShuttle.TRANSFER_LEG_TICKS,
-									shuttle.start_tick - (new_transfer - delta)
-								)
-								var travel := maxi(
-									BaggageShuttle.MIN_TRAVEL_TICKS,
-									shuttle.arrive_tick - shuttle.start_tick
-								)
-								shuttle.start_tick = new_transfer + span
-								shuttle.arrive_tick = shuttle.start_tick + travel
-								shuttle.unload_tick = (
-									shuttle.arrive_tick + BaggageShuttle.UNLOAD_TICKS
-								)
-								shuttle.return_tick = shuttle.unload_tick + travel
+					var info := _entry_info_for_worker(
+						replacement,
+						shuttle.bay_door_id,
+						shuttle.bay_outside_world,
+						shuttle.origin_world,
+						shuttle.origin_yaw,
+						shuttle.pickup_world,
+						shuttle.inbound,
+					)
 					staff._set_ramp_job(replacement, StaffMember.RampJob.SHUTTLE, shuttle.id)
-					baggage.assign_shuttle_driver(shuttle.id, replacement.id)
+					baggage.assign_shuttle_driver(
+						shuttle.id, replacement.id, int(info["ticks"]), bool(info["same_room"])
+					)
 
 
 func _step_pushbacks(at_tick: int) -> void:

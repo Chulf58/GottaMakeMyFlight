@@ -708,3 +708,235 @@ func test_wait_bags_out_staged_agent_resumes_hand_carry_without_apron_walk() -> 
 	assert_bool(saw_carried).is_true()
 	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
 	assert_array(shuttle.bag_ids).is_equal([b1.id, b2.id])
+
+
+func test_next_load_tick_at_deadline_never_teleports_fresh_pending_batch() -> void:
+	var ctx := _wire_bag_world_with_ramp(600, false, false)
+	var w: BagTestWorld = ctx["world"]
+	var staff: StaffSim = ctx["staff"]
+	staff.hire(RAMP)
+	var cart_id := w.cart()
+	var stand := w.flights.flight_stand(BagTestWorld.FLIGHT)
+	var plan := w.sim._shuttle_plan(cart_id, BagTestWorld.FLIGHT, stand)
+	assert_bool(bool(plan["ok"])).is_true()
+	var travel := int(plan["travel"])
+	var doors_close := w.flights.doors_close_tick(BagTestWorld.FLIGHT)
+	var deadline := doors_close - travel - BaggageShuttle.UNLOAD_TICKS - 1
+	# Start with exact time for ENTRY + 1 batch; b2, b3 remain pending at next_load_tick.
+	var exact_start := (
+		deadline - (BaggageShuttle.ENTRY_TICKS + 2 * BaggageShuttle.TRANSFER_LEG_TICKS)
+	)
+	var bags: Array[Bag] = []
+	for i in 4:
+		var b := w.sim.check_in(i + 1, BagTestWorld.FLIGHT, ctx["desk"], i)
+		b.state = Bag.State.IN_ROOM
+		b.cell = BagTestWorld.END
+		b.rest_tick = 10 + i
+		b.cutoff_tick = exact_start
+		bags.append(b)
+	w.grid.apply(BuildEdit.remove_object(cart_id))
+	w.run_to(exact_start - 1)
+	w.cart()
+	w.step()
+	assert_int(w.sim.shuttles().size()).is_equal(1)
+	var shuttle := w.sim.shuttles()[0]
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+	w.run_to(deadline - 1)
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TRANSFER_OUT)
+	assert_array(shuttle.bag_ids).is_equal([bags[0].id, bags[1].id])
+	assert_array(shuttle.carried_bag_ids).is_empty()
+	assert_array(shuttle.pending_bag_ids).is_equal([bags[2].id, bags[3].id])
+	assert_int(shuttle.next_load_tick).is_equal(deadline)
+
+	# On tick == next_load_tick == deadline with carried_bag_ids == [], never pick up bags[2..3].
+	w.step()
+	assert_int(w.clock.tick).is_equal(deadline)
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.OUTBOUND)
+	assert_array(shuttle.bag_ids).is_equal([bags[0].id, bags[1].id])
+	assert_array(shuttle.carried_bag_ids).is_empty()
+	assert_array(shuttle.pending_bag_ids).is_empty()
+	assert_int(bags[2].state).is_equal(Bag.State.IN_ROOM)
+	assert_int(bags[2].shuttle_id).is_equal(0)
+	assert_int(bags[3].state).is_equal(Bag.State.IN_ROOM)
+	assert_int(bags[3].shuttle_id).is_equal(0)
+	w.run_to(600)
+	assert_int(w.sim.loaded_total).is_equal(2)
+	assert_int(w.sim.missed_total).is_equal(2)
+
+
+func test_distant_replacement_in_transfer_out_waits_for_apron_walk_before_carrying() -> void:
+	var ctx := _wire_bag_world_with_ramp(2000, true)
+	var w: BagTestWorld = ctx["world"]
+	var staff: StaffSim = ctx["staff"]
+	var chars: StaffCharacters = ctx["chars"]
+	var near_id := staff.hire(RAMP)
+	var far_id := staff.hire(RAMP)
+	w.run_to(BagTestWorld.ARRIVAL - 1)
+	chars.sync(true)
+	chars.draw()
+	var bay_doors := BaggageShuttle.valid_bay_doors_in_room(w.grid, BagTestWorld.ROOM)
+	var bay_out: Vector3 = bay_doors[0]["outside_clear"]
+	var room_center := w.grid.cell_to_world(BagTestWorld.END)
+	var far_apron := bay_out + Vector3(24.0, 0.0, 0.0)
+	chars._cur[near_id] = room_center
+	chars._prev[near_id] = room_center
+	chars.node_for(near_id).position = room_center
+	chars._cur[far_id] = far_apron
+	chars._prev[far_id] = far_apron
+	chars.node_for(far_id).position = far_apron
+
+	var b0 := w.sim.check_in(1, BagTestWorld.FLIGHT, ctx["desk"], 0)
+	var b1 := w.sim.check_in(2, BagTestWorld.FLIGHT, ctx["desk"], 1)
+	var b2 := w.sim.check_in(3, BagTestWorld.FLIGHT, ctx["desk"], 2)
+	for b in [b0, b1, b2]:
+		b.state = Bag.State.IN_ROOM
+		b.cell = BagTestWorld.END
+		b.rest_tick = w.clock.tick
+
+	w.step()
+	chars.draw()
+	assert_int(w.sim.shuttles().size()).is_equal(1)
+	var shuttle := w.sim.shuttles()[0]
+	assert_int(shuttle.driver_staff_id).is_equal(near_id)
+	while shuttle.phase != BaggageShuttle.Phase.TRANSFER_OUT and w.clock.tick < 300:
+		w.step()
+		chars.draw()
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TRANSFER_OUT)
+	assert_array(shuttle.carried_bag_ids).is_equal([b0.id, b1.id])
+	assert_array(shuttle.bag_ids).is_empty()
+
+	# Near driver goes off-shift while holding carried_bag_ids; far replacement is 24m across apron.
+	staff.get_member(near_id).state = StaffMember.State.OFF_SHIFT
+	w.step()
+	chars.draw()
+	assert_int(shuttle.driver_staff_id).is_equal(far_id)
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+	assert_array(shuttle.carried_bag_ids).is_empty()
+	assert_array(shuttle.bag_ids).is_empty()
+	assert_array(shuttle.pending_bag_ids).is_equal([b0.id, b1.id, b2.id])
+	assert_int(b0.state).is_equal(Bag.State.IN_ROOM)
+	assert_int(b0.shuttle_id).is_equal(0)
+	assert_int(b1.state).is_equal(Bag.State.IN_ROOM)
+	assert_int(b1.shuttle_id).is_equal(0)
+	assert_int(shuttle.transfer_start_tick - shuttle.load_start_tick).is_greater_equal(150)
+
+	# While far replacement walks across apron, zero bags move to cart.
+	while w.clock.tick < shuttle.transfer_start_tick - 1:
+		assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+		assert_array(shuttle.bag_ids).is_empty()
+		assert_array(shuttle.carried_bag_ids).is_empty()
+		w.step()
+		chars.draw()
+
+	w.step()
+	chars.draw()
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TRANSFER_OUT)
+	assert_array(shuttle.carried_bag_ids).is_equal([b0.id, b1.id])
+	while shuttle.phase != BaggageShuttle.Phase.WAIT_BAGS_OUT and w.clock.tick < 600:
+		w.step()
+		chars.draw()
+	assert_array(shuttle.bag_ids).is_equal([b0.id, b1.id, b2.id])
+
+
+func test_driverless_wait_bags_out_shuttle_never_departs_outbound() -> void:
+	var ctx := _wire_bag_world_with_ramp(600)
+	var w: BagTestWorld = ctx["world"]
+	var staff: StaffSim = ctx["staff"]
+	var ramp_id := staff.hire(RAMP)
+	var b0 := w.sim.check_in(1, BagTestWorld.FLIGHT, ctx["desk"], 0)
+	b0.state = Bag.State.IN_ROOM
+	b0.cell = BagTestWorld.END
+	b0.rest_tick = 5
+	for _i in 40:
+		w.step()
+		if (
+			not w.sim.shuttles().is_empty()
+			and w.sim.shuttles()[0].phase == BaggageShuttle.Phase.WAIT_BAGS_OUT
+		):
+			break
+	assert_int(w.sim.shuttles().size()).is_equal(1)
+	var shuttle := w.sim.shuttles()[0]
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+	assert_array(shuttle.bag_ids).is_equal([b0.id])
+
+	# Sole Ramp Agent goes off-shift while cart is in WAIT_BAGS_OUT.
+	staff.get_member(ramp_id).state = StaffMember.State.OFF_SHIFT
+	var stand := w.flights.flight_stand(BagTestWorld.FLIGHT)
+	var plan := w.sim._shuttle_plan(ctx["cart_id"], BagTestWorld.FLIGHT, stand)
+	var deadline := 600 - int(plan["travel"]) - BaggageShuttle.UNLOAD_TICKS - 1
+	while w.clock.tick < deadline - 1:
+		w.step()
+		assert_int(shuttle.driver_staff_id).is_equal(0)
+		assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.WAIT_BAGS_OUT)
+
+	# Reaching deadline without a driver cancels cleanly instead of launching driverless OUTBOUND.
+	w.step()
+	assert_int(w.clock.tick).is_equal(deadline)
+	assert_array(w.sim.shuttles()).is_empty()
+	assert_int(b0.state).is_equal(Bag.State.IN_ROOM)
+	assert_int(b0.shuttle_id).is_equal(0)
+	w.run_to(600)
+	assert_int(w.sim.loaded_total).is_equal(0)
+
+
+func test_to_bag_room_with_distant_driver_cancels_at_deadline() -> void:
+	var ctx := _wire_bag_world_with_ramp(600, true, false)
+	var w: BagTestWorld = ctx["world"]
+	var staff: StaffSim = ctx["staff"]
+	var chars: StaffCharacters = ctx["chars"]
+	var near_id := staff.hire(RAMP)
+	var far_id := staff.hire(RAMP)
+	var cart_id := w.cart()
+	var stand := w.flights.flight_stand(BagTestWorld.FLIGHT)
+	var plan := w.sim._shuttle_plan(cart_id, BagTestWorld.FLIGHT, stand)
+	w.grid.apply(BuildEdit.remove_object(cart_id))
+	var deadline := 600 - int(plan["travel"]) - BaggageShuttle.UNLOAD_TICKS - 1
+	var dispatch_tick := deadline - 40
+	w.run_to(dispatch_tick - 1)
+	chars.sync(true)
+	chars.draw()
+	var bay_doors := BaggageShuttle.valid_bay_doors_in_room(w.grid, BagTestWorld.ROOM)
+	var bay_out: Vector3 = bay_doors[0]["outside_clear"]
+	var room_center := w.grid.cell_to_world(BagTestWorld.END)
+	var far_apron := bay_out + Vector3(32.0, 0.0, 0.0)
+	chars._cur[near_id] = room_center
+	chars._prev[near_id] = room_center
+	chars.node_for(near_id).position = room_center
+	chars._cur[far_id] = far_apron
+	chars._prev[far_id] = far_apron
+	chars.node_for(far_id).position = far_apron
+
+	var bag := w.sim.check_in(1, BagTestWorld.FLIGHT, ctx["desk"], 0)
+	bag.state = Bag.State.IN_ROOM
+	bag.cell = BagTestWorld.END
+	bag.rest_tick = dispatch_tick
+	bag.cutoff_tick = dispatch_tick
+	w.cart()
+	w.step()
+	chars.draw()
+	assert_int(w.sim.shuttles().size()).is_equal(1)
+	var shuttle := w.sim.shuttles()[0]
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+	assert_int(shuttle.driver_staff_id).is_equal(near_id)
+
+	# Switch to the distant driver mid-TO_BAG_ROOM so transfer_start_tick shifts past deadline.
+	staff.get_member(near_id).state = StaffMember.State.OFF_SHIFT
+	w.step()
+	chars.draw()
+	assert_int(shuttle.driver_staff_id).is_equal(far_id)
+	assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+	assert_int(shuttle.transfer_start_tick).is_greater(deadline)
+
+	while w.clock.tick < deadline - 1:
+		w.step()
+		chars.draw()
+		assert_int(shuttle.phase).is_equal(BaggageShuttle.Phase.TO_BAG_ROOM)
+
+	w.step()
+	assert_int(w.clock.tick).is_equal(deadline)
+	assert_array(w.sim.shuttles()).is_empty()
+	assert_int(bag.state).is_equal(Bag.State.IN_ROOM)
+	assert_int(bag.shuttle_id).is_equal(0)
+	w.run_to(600)
+	assert_int(w.sim.loaded_total).is_equal(0)
+	assert_int(w.sim.missed_total).is_equal(1)

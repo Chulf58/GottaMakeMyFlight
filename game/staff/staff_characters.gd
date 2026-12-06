@@ -1762,6 +1762,10 @@ func _shuttle_pose(m: StaffMember, snap := false) -> Dictionary:
 		_ramp_approach.erase(m.id)
 		return {}
 	var is_entry := shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM
+	var is_wait_approach := (
+		shuttle.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT
+		and bag_sim.tick < shuttle.next_load_tick
+	)
 	var pose_tick := shuttle.transfer_start_tick if is_entry and not snap else bag_sim.tick
 	var target_pose := shuttle.agent_pose_at(pose_tick, bag_sim.grid, bag_sim)
 	if snap or not _cur.has(m.id) or bag_sim.grid == null:
@@ -1769,7 +1773,7 @@ func _shuttle_pose(m: StaffMember, snap := false) -> Dictionary:
 		return target_pose
 	var cur_pos: Vector3 = _cur[m.id]
 	var target_pos: Vector3 = target_pose["pos"]
-	if is_entry and cur_pos.distance_to(target_pos) <= 0.05:
+	if (is_entry or is_wait_approach) and cur_pos.distance_to(target_pos) <= 0.05:
 		target_pose["clip"] = "idle"
 		target_pose["speed"] = 1.0
 	var step_m := BaggageShuttle.RAMP_WALK_MPS / float(SimClock.TICK_RATE)
@@ -1913,9 +1917,14 @@ func _advance_shuttle_approach(
 			"active": true,
 		}
 	var move_step := step_m
-	if shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM and cur_tick < shuttle.transfer_start_tick:
+	var entry_due := (
+		shuttle.transfer_start_tick
+		if shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM
+		else (shuttle.next_load_tick if shuttle.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT else -1)
+	)
+	if entry_due > cur_tick:
 		var rem_dist := _remaining_path_length(cur_pos, app["path"], int(app["idx"]))
-		var rem_ticks := maxi(1, shuttle.transfer_start_tick - cur_tick)
+		var rem_ticks := maxi(1, entry_due - cur_tick)
 		move_step = maxf(step_m, rem_dist / float(rem_ticks))
 	var step := _step_return_path(cur_pos, app["path"], int(app["idx"]), move_step, grid)
 	if step.is_empty():
@@ -1946,13 +1955,9 @@ func _advance_shuttle_approach(
 					),
 				}
 		var next_path := _build_shuttle_approach(cur_pos, shuttle, target_pos, grid)
-		if (
-			shuttle.phase == BaggageShuttle.Phase.TO_BAG_ROOM
-			and cur_tick < shuttle.transfer_start_tick
-			and next_path.size() >= 2
-		):
+		if entry_due > cur_tick and next_path.size() >= 2:
 			var next_rem := _remaining_path_length(cur_pos, next_path, 1)
-			var next_ticks := maxi(1, shuttle.transfer_start_tick - cur_tick)
+			var next_ticks := maxi(1, entry_due - cur_tick)
 			move_step = maxf(step_m, next_rem / float(next_ticks))
 		step = (
 			_step_return_path(cur_pos, next_path, 1, move_step, grid)
