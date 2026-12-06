@@ -4,14 +4,13 @@ extends PanelContainer
 ## and the facts of the room under the pointer (decision
 ## store-mechanics-draw-a-room-then-furnish-it-required-pieces): seats and base
 ## spend for a cafe, browse spots and base spend for a shop (a kiosk,
-## pharmacy, duty free or fashion store; RoomTypes.RoomType.shop), the count of belt
-## ends for a bag room, stalls, sinks and the upkeep per day as one room total
-## for a toilet. Esc closes it. BuildMenu
-## creates it top-left under the money slot; it is hidden while no room is
-## followed. It reads RoomRules and follows the grid's own signals, so
-## furniture placed while it is open shows on the next frame.
+## pharmacy, duty free or fashion store; RoomTypes.RoomType.shop), the count of
+## belt ends for a bag room, stalls, sinks and the upkeep per day as one room
+## total for a toilet. Esc closes it. BuildMenu creates it docked bottom-right
+## via BottomDocks; it is hidden while no room is followed. It reads RoomRules
+## and follows the grid's own signals, so furniture placed while it is open
+## shows on the next frame.
 
-const POSITION := Vector2(TopRow.SHEET_MIN_LEFT, TopRow.SHEET_TOP)
 const WIDTH := 280.0
 const BAG_ROOM := &"bag_room"
 const BAGGAGE_CLAIM := &"baggage_claim"
@@ -33,19 +32,26 @@ var _build_mode: BuildMode
 var _watched_staff: StaffSim
 var _room_id := 0
 var _dirty := false
+var _scroll := ScrollContainer.new()
 var _lines := VBoxContainer.new()
-var _legend_card: Control
 
 
 func _ready() -> void:
 	name = "RoomPanel"
-	position = POSITION
 	custom_minimum_size = Vector2(WIDTH, 0.0)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = BuildMenu.HUD_THEME
+	add_to_group(BottomDocks.RIGHT_HOVER_GROUP)
+	_scroll.name = "RoomScroll"
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_scroll)
 	_lines.add_theme_constant_override("separation", 2)
 	_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_lines)
+	_lines.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(_lines)
 	visible = false
 	_place()
 
@@ -84,13 +90,11 @@ func show_room(id: int) -> void:
 	if status.type_id == BAG_ROOM:
 		_show_bag_room(status, id)
 		_show_prestige(id, status.type_id)
-		reset_size()
 		_place()
 		return
 	if status.type_id == BAGGAGE_CLAIM:
 		_show_baggage_claim(status, id)
 		_show_prestige(id, status.type_id)
-		reset_size()
 		_place()
 		return
 	if status.ok:
@@ -128,7 +132,6 @@ func show_room(id: int) -> void:
 			_line(tr("Seats {count}").format({"count": status.seats}))
 		_line(tr("Base spend ${amount} per visit").format({"amount": status.base_spend}))
 	_show_prestige(id, status.type_id)
-	reset_size()
 	_place()
 
 
@@ -143,21 +146,40 @@ func _place() -> void:
 	var tree := get_tree() if is_inside_tree() else null
 	var vp := get_viewport()
 	var view := vp.get_visible_rect().size if vp != null else Vector2(1280.0, 720.0)
-	var min_x := LeftColumn.clear_right(tree, TopRow.SHEET_MIN_LEFT)
-	var card_w := maxf(size.x, WIDTH)
-	var max_x := maxf(float(HudLayout.MARGIN), view.x - card_w - float(HudLayout.MARGIN))
-	var x := clampf(min_x, float(HudLayout.MARGIN), max_x)
-	var y := TopRow.SHEET_TOP
-	if (_legend_card == null or not is_instance_valid(_legend_card)) and vp != null:
-		_legend_card = vp.find_child("MoodLegendCard", true, false) as Control
-	if _legend_card != null and _legend_card.is_visible_in_tree():
-		var lr := _legend_card.get_global_rect()
-		if lr.end.x > x and lr.position.x < x + card_w:
-			y = maxf(y, lr.end.y + float(HudLayout.GAP))
-	var bottom_limit := view.y - float(BuildMenu.MARGIN + BuildMenu.BAR_H + BuildMenu.GAP)
-	if size.y > 0.0:
-		y = minf(y, maxf(TopRow.SHEET_TOP, bottom_limit - size.y))
-	var target := Vector2(x, y)
+	var panel_style := get_theme_stylebox("panel")
+	var chrome_y := panel_style.get_minimum_size().y if panel_style != null else 0.0
+	var content_h := _lines.get_combined_minimum_size().y
+	var natural_size := Vector2(WIDTH, chrome_y + content_h)
+	var clearance := BottomDocks.menu_clearance(get_parent() as BuildMenu, view)
+	var placement := BottomDocks.right_corner_placement(
+		tree,
+		view,
+		natural_size,
+		clearance["bar_w"],
+		clearance["tray_open"],
+		clearance["stack_top"],
+		self
+	)
+	var avail_h: float = placement["avail_h"]
+	var constrained := visible and natural_size.y > avail_h + 0.5
+	var wanted_mode := (
+		ScrollContainer.SCROLL_MODE_AUTO if constrained else ScrollContainer.SCROLL_MODE_DISABLED
+	)
+	var wanted_scroll_h := maxf(0.0, avail_h - chrome_y) if constrained else 0.0
+	var scroll_changed := (
+		_scroll.vertical_scroll_mode != wanted_mode
+		or not is_equal_approx(_scroll.custom_minimum_size.y, wanted_scroll_h)
+	)
+	if scroll_changed:
+		_scroll.vertical_scroll_mode = wanted_mode
+		_scroll.custom_minimum_size.y = wanted_scroll_h
+	if scroll_changed or not is_equal_approx(size.y, get_combined_minimum_size().y):
+		reset_size()
+	var min_sz := get_combined_minimum_size()
+	var placed_size := Vector2(maxf(size.x, WIDTH), maxf(size.y, min_sz.y))
+	var target := BottomDocks.right_corner_place_sized(
+		view, placed_size, placement["floor_y"], placement["left_of_rail"]
+	)
 	if not position.is_equal_approx(target):
 		position = target
 
