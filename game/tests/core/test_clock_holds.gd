@@ -85,7 +85,8 @@ func test_a_held_clock_keeps_the_players_speed_for_after_the_release() -> void:
 	_clock.holds.release(token)
 	assert_bool(_clock.paused).is_false()
 	assert_int(_clock.speed).is_equal(3)
-	assert_int(_ticks_after(0.11)).is_equal(6)
+	var expected_ticks := int(floor(0.11 * SimClock.rate_for(3) * SimClock.TICK_RATE))
+	assert_int(_ticks_after(0.11)).is_equal(expected_ticks)
 
 
 func test_resuming_ends_the_holds_that_give_way_and_keeps_the_others() -> void:

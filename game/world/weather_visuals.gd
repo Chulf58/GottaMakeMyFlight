@@ -460,7 +460,7 @@ func _clamped_visual_delta(real_delta: float) -> float:
 			return 0.0
 		if clock.is_fast_forwarding() or clock.speed >= FAST_FORWARD_THRESHOLD:
 			return raw * MAX_VISUAL_SPEED_SCALE
-		return raw * minf(float(clock.speed), MAX_VISUAL_SPEED_SCALE)
+		return raw * minf(clock.speed_multiplier(), MAX_VISUAL_SPEED_SCALE)
 	return raw
 
 

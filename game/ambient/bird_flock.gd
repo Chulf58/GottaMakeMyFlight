@@ -12,7 +12,8 @@ extends Node3D
 ## (anti-pattern a-per-id-view-record-holding-a-sim-tick-must-start-over-on-l).
 ##
 ## Time: the flock runs on SimClock's time, freezing poses, strolling, flight
-## banking and takeoff puffs when paused, and scaling playback at 3x.
+## banking and takeoff puffs when paused, and scaling playback with
+## clock.speed_multiplier().
 
 const CROW := preload("res://assets/birds/tfp_crow_01.glb")
 const VARIANTS: Array[String] = ["TFP_Crow_01A", "TFP_Crow_01B", "TFP_Crow_01C"]
@@ -115,7 +116,7 @@ func _scan_due(delta: float) -> bool:
 
 func _process(delta: float) -> void:
 	var paused := clock != null and clock.paused
-	var speed := float(clock.speed) if clock != null else 1.0
+	var speed := clock.speed_multiplier() if clock != null else 1.0
 	var anim := 0.0 if paused else speed
 	if anim != _anim_speed:
 		_anim_speed = anim

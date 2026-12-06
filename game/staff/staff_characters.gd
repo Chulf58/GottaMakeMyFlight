@@ -1011,7 +1011,7 @@ func draw() -> void:
 		if String(node.get_meta(&"clip", "")) == BREAK_SIT_DOWN_CLIP and not player.is_playing():
 			_play_clip(node, BREAK_SIT_IDLE_CLIP, 1.0, now)
 		var base: float = node.get_meta(&"base_speed", 1.0)
-		player.speed_scale = 0.0 if paused else base * clock.speed
+		player.speed_scale = 0.0 if paused else base * clock.speed_multiplier()
 		_layout_chat_bubble(node, id, m, cam, unit)
 	_sync_follow_anchor()
 	_sync_contact_shadows(true)

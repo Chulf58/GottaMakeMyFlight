@@ -18,6 +18,9 @@ const LEFT_FLOOR_GROUP := &"left_column_floor"
 ## Controls that grow up from the bottom-right corner (DebugCorner, DebugPanel,
 ## PassengerInspect, StaffInspect): AlertStack stops GROUP_GAP above them.
 const RIGHT_FLOOR_GROUP := &"right_rail_floor"
+## Transient bottom-right hover cards (RoomPanel): tooltips stack above them
+## via right_corner_position(), while RIGHT_FLOOR_GROUP cards ignore them.
+const RIGHT_HOVER_GROUP := &"right_rail_hover"
 ## Wide bottom-centre popups (StaffCard) that right-floor cards lift above on
 ## narrow viewports when they overlap horizontally.
 const BOTTOM_STACK_GROUP := &"bottom_centre_stack"
@@ -170,18 +173,23 @@ static func _band_floor_bottom(
 	bar_width: float,
 	tray_open: bool,
 	stack_top: float,
-	ignore: Control = null
+	ignore: Control = null,
+	include_hover := false
 ) -> float:
 	var bottom_y := _centre_clearance_bottom(
 		tree, layer, band_start, band_end, bar_width, tray_open, stack_top, float(HudLayout.MARGIN)
 	)
-	for node in tree.get_nodes_in_group(RIGHT_FLOOR_GROUP) if tree != null else []:
-		var other := node as Control
-		if other == null or other == ignore or not other.is_visible_in_tree():
-			continue
-		var rect := other.get_global_rect()
-		if rect.has_area() and rect.end.x > band_start and rect.position.x < band_end:
-			bottom_y = maxf(bottom_y, layer.y - rect.position.y + float(HudLayout.GAP))
+	var groups: Array[StringName] = [RIGHT_FLOOR_GROUP]
+	if include_hover:
+		groups.append(RIGHT_HOVER_GROUP)
+	for group in groups:
+		for node in tree.get_nodes_in_group(group) if tree != null else []:
+			var other := node as Control
+			if other == null or other == ignore or not other.is_visible_in_tree():
+				continue
+			var rect := other.get_global_rect()
+			if rect.has_area() and rect.end.x > band_start and rect.position.x < band_end:
+				bottom_y = maxf(bottom_y, layer.y - rect.position.y + float(HudLayout.GAP))
 	return bottom_y
 
 
@@ -203,13 +211,90 @@ static func _rect_intrudes(rect: Rect2, band_start: float, band_end: float) -> b
 	)
 
 
+## Computes bottom-right (or left-of-rail fallback) placement and available
+## vertical height for a card of `card_size` (natural unconstrained size).
+## Returns {"position": Vector2, "avail_h": float, "floor_y": float, "left_of_rail": bool}.
+static func right_corner_placement(
+	tree: SceneTree,
+	layer: Vector2,
+	card_size: Vector2,
+	bar_width: float,
+	tray_open: bool,
+	stack_top: float,
+	ignore: Control = null
+) -> Dictionary:
+	var band_end := layer.x - float(HudLayout.MARGIN)
+	var band_start := band_end - card_size.x
+	var bottom_y := _band_floor_bottom(
+		tree, layer, band_start, band_end, bar_width, tray_open, stack_top, ignore, true
+	)
+	var max_x := maxf(layer.x - card_size.x, 0.0)
+	var min_x := minf(float(HudLayout.MARGIN), max_x)
+	var x := clampf(layer.x - float(HudLayout.MARGIN) - card_size.x, min_x, max_x)
+	var max_y := maxf(layer.y - card_size.y, 0.0)
+	var min_y := minf(float(HudLayout.MARGIN), max_y)
+	var floor_y := layer.y - bottom_y
+	var right_ceiling_y := _right_tooltip_ceiling(tree)
+	var raw_y := floor_y - card_size.y
+	if raw_y >= right_ceiling_y:
+		return {
+			"position": Vector2(x, clampf(raw_y, min_y, max_y)),
+			"avail_h": maxf(0.0, floor_y - right_ceiling_y),
+			"floor_y": floor_y,
+			"left_of_rail": false,
+		}
+	var left_x := clampf(
+		layer.x - float(HudLayout.MARGIN + HudLayout.RAIL_W + HudLayout.GROUP_GAP) - card_size.x,
+		min_x,
+		max_x
+	)
+	var left_bottom := _band_floor_bottom(
+		tree, layer, left_x, left_x + card_size.x, bar_width, tray_open, stack_top, ignore, true
+	)
+	var left_floor_y := layer.y - left_bottom
+	var left_min_y := minf(TopRow.SHEET_TOP, max_y)
+	var left_avail_h := maxf(0.0, left_floor_y - TopRow.SHEET_TOP)
+	var left_y := clampf(left_floor_y - card_size.y, left_min_y, max_y)
+	return {
+		"position": Vector2(left_x, left_y),
+		"avail_h": left_avail_h,
+		"floor_y": left_floor_y,
+		"left_of_rail": true,
+	}
+
+
+## Places a card of `card_size` inside the already-chosen slot (`floor_y`, `left_of_rail`),
+## enforcing TopRow.SHEET_TOP clearance on the left-of-rail fallback.
+static func right_corner_place_sized(
+	layer: Vector2, card_size: Vector2, floor_y: float, left_of_rail: bool
+) -> Vector2:
+	var max_x := maxf(layer.x - card_size.x, 0.0)
+	var min_x := minf(float(HudLayout.MARGIN), max_x)
+	var max_y := maxf(layer.y - card_size.y, 0.0)
+	if left_of_rail:
+		var left_x := clampf(
+			(
+				layer.x
+				- float(HudLayout.MARGIN + HudLayout.RAIL_W + HudLayout.GROUP_GAP)
+				- card_size.x
+			),
+			min_x,
+			max_x
+		)
+		var left_min_y := minf(TopRow.SHEET_TOP, max_y)
+		return Vector2(left_x, clampf(floor_y - card_size.y, left_min_y, max_y))
+	var x := clampf(layer.x - float(HudLayout.MARGIN) - card_size.x, min_x, max_x)
+	var min_y := minf(float(HudLayout.MARGIN), max_y)
+	return Vector2(x, clampf(floor_y - card_size.y, min_y, max_y))
+
+
 ## Top-left viewport position for a lower-right corner card of `card_size`:
 ## right-aligned at HudLayout.MARGIN from the right edge and bottom-aligned via
 ## right_floor_bottom() (clearing CategoryBar, BuildTray, StaffCard, and visible
 ## RIGHT_FLOOR_GROUP cards such as DebugCorner/PassengerInspect/StaffInspect).
 ## When stacking vertically cannot fit below the top-right rail ceiling, docks
-## immediately left of the right rail at the bottom floor clearing BuildMenu,
-## clamped inside `layer`.
+## immediately left of the right rail at the bottom floor clearing BuildMenu
+## and TopRow, clamped inside `layer`.
 static func right_corner_position(
 	tree: SceneTree,
 	layer: Vector2,
@@ -219,27 +304,10 @@ static func right_corner_position(
 	stack_top: float,
 	ignore: Control = null
 ) -> Vector2:
-	var bottom_y := right_floor_bottom(
-		tree, layer, card_size.x, bar_width, tray_open, stack_top, ignore
+	var placement := right_corner_placement(
+		tree, layer, card_size, bar_width, tray_open, stack_top, ignore
 	)
-	var max_x := maxf(layer.x - card_size.x, 0.0)
-	var min_x := minf(float(HudLayout.MARGIN), max_x)
-	var x := clampf(layer.x - float(HudLayout.MARGIN) - card_size.x, min_x, max_x)
-	var max_y := maxf(layer.y - card_size.y, 0.0)
-	var min_y := minf(float(HudLayout.MARGIN), max_y)
-	var raw_y := layer.y - bottom_y - card_size.y
-	if raw_y >= _right_tooltip_ceiling(tree):
-		return Vector2(x, clampf(raw_y, min_y, max_y))
-	var left_x := clampf(
-		layer.x - float(HudLayout.MARGIN + HudLayout.RAIL_W + HudLayout.GROUP_GAP) - card_size.x,
-		min_x,
-		max_x
-	)
-	var left_bottom := _band_floor_bottom(
-		tree, layer, left_x, left_x + card_size.x, bar_width, tray_open, stack_top, ignore
-	)
-	var left_y := clampf(layer.y - left_bottom - card_size.y, min_y, max_y)
-	return Vector2(left_x, left_y)
+	return placement["position"] as Vector2
 
 
 static func _right_tooltip_ceiling(tree: SceneTree) -> float:

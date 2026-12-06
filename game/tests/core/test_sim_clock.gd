@@ -28,12 +28,24 @@ func test_starts_at_tick_zero_unpaused_at_1x() -> void:
 
 
 func test_ticks_match_elapsed_times_speed_times_rate() -> void:
+	assert_float(SimClock.rate_for(1)).is_equal(1.0)
+	assert_float(SimClock.rate_for(2)).is_equal(2.0)
+	assert_float(SimClock.rate_for(3)).is_equal(4.5)
+	assert_str(SimClock.rate_text(1)).is_equal("1")
+	assert_str(SimClock.rate_text(2)).is_equal("2")
+	assert_str(SimClock.rate_text(3)).is_equal("4.5")
 	for speed in SimClock.SPEEDS:
 		var clock := _new_clock()
 		clock.set_speed(speed)
+		assert_int(clock.speed).is_equal(speed)
+		assert_float(clock.speed_multiplier()).is_equal(SimClock.rate_for(speed))
 		_run_for(clock, 10.0)
-		var expected := int(floor(10.0 * speed * SimClock.TICK_RATE))
+		var expected := int(floor(10.0 * SimClock.rate_for(speed) * SimClock.TICK_RATE))
 		assert_int(absi(clock.tick - expected)).is_less_equal(1)
+	var speed3 := _new_clock()
+	speed3.set_speed(3)
+	_run_for(speed3, 1.0)
+	assert_int(absi(speed3.tick - 90)).is_less_equal(1)
 
 
 func test_odd_frame_deltas_still_match() -> void:

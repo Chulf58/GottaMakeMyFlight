@@ -50,7 +50,7 @@ func _on_doors(_id: String, clock: SimClock) -> void:
 func _run_to_tick(clock: SimClock, target: int) -> void:
 	var guard := 0
 	while clock.tick < target and guard < 100000:
-		clock.advance(SimClock.STEP / clock.speed)
+		clock.advance(SimClock.STEP / clock.speed_multiplier())
 		guard += 1
 	assert_int(clock.tick).is_equal(target)
 
@@ -103,8 +103,8 @@ func test_transitions_land_on_the_same_sim_ticks_at_1x_and_3x() -> void:
 	assert_array(_changes).is_equal(_transitions())
 	var frames_3x := _run_real_time(3)
 	assert_array(_changes).is_equal(_transitions())
-	# Three times the speed needs about a third of the frames.
-	assert_int(absi(frames_1x - frames_3x * 3)).is_less_equal(9)
+	# Speed 3 (4.5x) needs about 1/4.5 of the frames.
+	assert_int(absi(frames_1x - roundi(frames_3x * SimClock.rate_for(3)))).is_less_equal(9)
 
 
 func test_pause_freezes_the_state() -> void:

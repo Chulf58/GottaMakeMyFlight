@@ -3,12 +3,34 @@ extends GdUnitTestSuite
 ## Regression tests for the 4 HUD layout/rendering bugs from the 1.0 playtest:
 ## 1. CertificationDrawer height overflow & PlannerToggle horizontal overlap.
 ## 2. StaffCard vertical stretch & Runway overlap.
-## 3. RoomPanel covered by LeftColumn / PlannerToggle / StaffHintCard.
+## 3. RoomPanel docked bottom-right and clear of HUD chrome / Inspect / AlertStack.
 ## 4a. RatingBadge StarRow gold fill visibility at 4.5 rating.
 ## 4b. OfferPanel bottom clearance above CategoryBar & horizontal clearance of PlannerToggle.
 
 const SEED := 4_070_093
 const LAYOUTS := [Vector2i(1536, 864), Vector2i(1280, 720)]
+const ROOM_BLOCKERS := [
+	"MoneySlot",
+	"RatingCard",
+	"MoodToggle",
+	"DeparturesToggle",
+	"PlannerToggle",
+	"StaffHintCard",
+	"MoodLegendCard",
+	"BuildModeSign",
+	"RunwayButton",
+	"OffersButton",
+	"FlightPanel",
+	"AlertsHeader",
+	"DebugCorner",
+	"DebugPanel",
+	"CategoryBar",
+	"ItemTray",
+	"StatusCard",
+	"StaffCard",
+	"PassengerInspect",
+	"StaffInspect",
+]
 
 var _port: SubViewport
 var _main: Node
@@ -57,7 +79,19 @@ func after_test() -> void:
 	var menu := _main.get_node("BuildMenu") as BuildMenu
 	if menu.staff_open:
 		menu.press_staff()
+	if menu.is_tray_open():
+		menu.press_category(menu.open_category())
+	menu.end_grant_hold()
 	menu.room_panel().show_room(0)
+	var hud := _main.get_node("PassengerHud") as PassengerHud
+	hud.views.selected_id = 0
+	hud._built.clear()
+	hud._clear_staff_selection()
+	hud.refresh()
+	var stack := _main.find_child("AlertStack", true, false) as AlertStack
+	if stack != null:
+		for i in 4:
+			stack.drop_notice(StringName("n_room_%d" % i))
 	(_main.get_node("MoodOverlay") as MoodOverlay).set_shown(false)
 	_port.size = LAYOUTS[0]
 	await _settle()
@@ -140,9 +174,51 @@ func test_staff_card_stays_compact_and_clear_of_runway_after_hiring_and_firing()
 	mode.require_unlocks = prev_unlocks
 
 
-func test_room_panel_clears_left_column_planner_hint_and_mood_legend() -> void:
+func _assert_room_panel_clear(
+	panel: RoomPanel, stack: AlertStack, layout: Vector2i, expect_right_edge := false
+) -> void:
+	assert_bool(panel.is_visible_in_tree()).is_true()
+	var rect := panel.get_global_rect()
+	(
+		assert_bool(Rect2(Vector2.ZERO, Vector2(layout)).encloses(rect))
+		. override_failure_message("RoomPanel %s escapes viewport %s" % [rect, layout])
+		. is_true()
+	)
+	if expect_right_edge:
+		assert_float(rect.end.x).is_equal_approx(float(layout.x - HudLayout.MARGIN), 1.0)
+		assert_float(rect.position.x).is_greater_equal(float(layout.x) * 0.5)
+	for node_name: String in ROOM_BLOCKERS:
+		var ctrl := _main.find_child(node_name, true, false) as Control
+		(
+			assert_object(ctrl)
+			. override_failure_message("Missing HUD node %s" % node_name)
+			. is_not_null()
+		)
+		if ctrl == null or not ctrl.is_visible_in_tree():
+			continue
+		(
+			assert_bool(rect.intersects(ctrl.get_global_rect()))
+			. override_failure_message(
+				"RoomPanel %s overlaps %s %s" % [rect, node_name, ctrl.get_global_rect()]
+			)
+			. is_false()
+		)
+	var stack_rect := stack.room_rect()
+	if stack_rect.has_area():
+		(
+			assert_bool(rect.intersects(stack_rect))
+			. override_failure_message("RoomPanel %s overlaps AlertStack %s" % [rect, stack_rect])
+			. is_false()
+		)
+	if rect.end.x < float(layout.x - HudLayout.MARGIN) - 1.0:
+		assert_float(rect.position.y).is_greater_equal(TopRow.SHEET_TOP - 0.5)
+
+
+func test_room_panel_docks_bottom_right_and_clears_hud_and_inspect() -> void:
 	var mode := _main.get_node("BuildMode") as BuildMode
 	var menu := _main.get_node("BuildMenu") as BuildMenu
+	var hud := _main.get_node("PassengerHud") as PassengerHud
+	var stack := _main.find_child("AlertStack", true, false) as AlertStack
 	var grid := mode.grid
 	LandKit.own_all(grid.land)
 	var edits: Array[BuildEdit] = []
@@ -157,34 +233,106 @@ func test_room_panel_clears_left_column_planner_hint_and_mood_legend() -> void:
 	(_main.get_node("MoodOverlay") as MoodOverlay).set_shown(true)
 	mode.set_tool(BuildMode.Tool.NONE)
 	menu.room_panel().show_room(room_res.room_id)
-	await _settle()
-
 	var panel := menu.room_panel()
-	assert_bool(panel.is_visible_in_tree()).is_true()
-	var rect := panel.get_global_rect()
-	var blockers := [
-		"MoneySlot",
-		"RatingCard",
-		"MoodToggle",
-		"DeparturesToggle",
-		"PlannerToggle",
-		"StaffHintCard",
-		"MoodLegendCard",
-		"BuildModeSign",
-		"RunwayButton",
-		"CategoryBar",
-	]
-	for node_name: String in blockers:
-		var ctrl := _main.find_child(node_name, true, false) as Control
-		if ctrl == null or not ctrl.is_visible_in_tree():
-			continue
-		(
-			assert_bool(rect.intersects(ctrl.get_global_rect()))
-			. override_failure_message(
-				"RoomPanel %s overlaps %s %s" % [rect, node_name, ctrl.get_global_rect()]
-			)
-			. is_false()
+	for layout: Vector2i in LAYOUTS:
+		_port.size = layout
+		await _settle()
+		_assert_room_panel_clear(panel, stack, layout, true)
+
+	var pax_sim := _main.get_node("PassengerSim") as PassengerSim
+	var pid := pax_sim.spawn_now("GMF101")
+	hud.views.selected_id = pid
+	hud.refresh()
+	for i in 2:
+		var notice := OfferPanel.coral_card(
+			StringName("n_room_%d" % i), "Room notice %d" % i, "Detail line %d" % i
 		)
+		stack.post_notice(StringName("n_room_%d" % i), notice, 0.0, "Room notice %d" % i, "Detail")
+	var inspect := hud.find_child("PassengerInspect", true, false) as PassengerInspect
+	for layout: Vector2i in LAYOUTS:
+		_port.size = layout
+		await _settle()
+		assert_bool(inspect.is_visible_in_tree()).is_true()
+		_assert_room_panel_clear(panel, stack, layout)
+		var rect := panel.get_global_rect()
+		var ir := inspect.get_global_rect()
+		if rect.end.x >= float(layout.x - HudLayout.MARGIN) - 1.0:
+			assert_float(rect.end.y).is_less_equal(ir.position.y - float(HudLayout.GAP) + 1.0)
+		else:
+			var rail_left := float(
+				layout.x - HudLayout.MARGIN - HudLayout.RAIL_W - HudLayout.GROUP_GAP
+			)
+			assert_float(rect.end.x).is_less_equal(rail_left + 1.0)
+	grid.apply(BuildEdit.remove_room(room_res.room_id))
+
+
+func test_room_panel_1280x720_cramped_left_fallback_and_staff_inspect_clear_all_chrome() -> void:
+	var mode := _main.get_node("BuildMode") as BuildMode
+	var menu := _main.get_node("BuildMenu") as BuildMenu
+	var hud := _main.get_node("PassengerHud") as PassengerHud
+	var stack := _main.find_child("AlertStack", true, false) as AlertStack
+	var staff_sim := _main.get_node("Staff") as StaffSim
+	var staff_panel := _main.get_node("StaffPanel") as StaffPanel
+	var grid := mode.grid
+	LandKit.own_all(grid.land)
+	var edits: Array[BuildEdit] = []
+	for y in range(2, 10):
+		for x in range(20, 30):
+			edits.append(BuildEdit.paint_floor(Vector2i(x, y), BuildGrid.FLOOR_TILE, 1))
+	grid.apply_batch(edits)
+	var cafe_res := grid.apply(BuildEdit.place_room(Rect2i(20, 3, 4, 4), &"cafe"))
+	assert_bool(cafe_res.ok).is_true()
+	var kiosk_res := grid.apply(BuildEdit.place_room(Rect2i(25, 3, 2, 2), &"kiosk"))
+	assert_bool(kiosk_res.ok).is_true()
+
+	var layout := LAYOUTS[1]
+	_port.size = layout
+	var panel := menu.room_panel()
+	var prev_unlocks := mode.require_unlocks
+	mode.require_unlocks = false
+	mode.set_tool(BuildMode.Tool.NONE)
+
+	# (i) StaffCard open + 4 AlertStack notices + Cafe RoomPanel at 1280x720.
+	menu.press_staff()
+	for i in 4:
+		var notice := OfferPanel.coral_card(
+			StringName("n_room_%d" % i), "Alert %d" % i, "Detail line %d" % i
+		)
+		stack.post_notice(StringName("n_room_%d" % i), notice, 0.0, "Alert %d" % i, "Detail")
+	panel.show_room(cafe_res.room_id)
+	await _settle()
+	assert_bool(staff_panel.card().is_visible_in_tree()).is_true()
+	_assert_room_panel_clear(panel, stack, layout)
+	menu.press_staff()
+	for i in 4:
+		stack.drop_notice(StringName("n_room_%d" % i))
+
+	# (ii) Unlocked 2-row BuildTray (operations) + StatusCard + undersized 2x2 Kiosk RoomPanel.
+	var ops_cat := BuildMenu.category_index("operations")
+	assert_int(ops_cat).is_not_equal(BuildMenu.NO_CATEGORY)
+	menu.press_category(ops_cat)
+	menu._on_wages_paid(60, 0)
+	menu.refresh_preview()
+	panel.show_room(kiosk_res.room_id)
+	await _settle()
+	assert_bool(menu.tray().is_visible_in_tree()).is_true()
+	assert_bool(menu.status_card().is_visible_in_tree()).is_true()
+	_assert_room_panel_clear(panel, stack, layout)
+	menu.end_grant_hold()
+	menu.press_category(ops_cat)
+
+	# (iii) StaffInspect + RoomPanel at 1280x720.
+	var staff_id := staff_sim.hire(StaffMember.Role.CHECKIN)
+	assert_int(staff_id).is_greater(0)
+	staff_panel.member_selected.emit(staff_id)
+	panel.show_room(cafe_res.room_id)
+	await _settle()
+	var staff_inspect := hud.find_child("StaffInspect", true, false) as StaffInspect
+	assert_bool(staff_inspect.is_visible_in_tree()).is_true()
+	_assert_room_panel_clear(panel, stack, layout)
+	grid.apply(BuildEdit.remove_room(cafe_res.room_id))
+	grid.apply(BuildEdit.remove_room(kiosk_res.room_id))
+	mode.require_unlocks = prev_unlocks
 
 
 func test_rating_badge_stars_render_4_5_with_unclipped_gold_interior() -> void:
