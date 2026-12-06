@@ -43,11 +43,12 @@ signal frame_flushed(tick: int)
 const TICK_RATE := 20
 const STEP := 1.0 / TICK_RATE
 const SPEEDS: Array[int] = [1, 2, 3]
-## Most steps one frame may run at normal 1x-3x speed. Past this the backlog
+const SPEED_MULTIPLIERS := {1: 1.0, 2: 2.0, 3: 4.5}
+## Most steps one frame may run at normal 1x-4.5x speed. Past this the backlog
 ## is dropped, so a long stall does not make the next frame run even longer.
 const MAX_STEPS_PER_FRAME := 10
 ## Most steps one frame may run during quiet-night fast-forward, decoupled from
-## MAX_STEPS_PER_FRAME so 1x-3x stays capped at 10 while an empty 13.5-hour
+## MAX_STEPS_PER_FRAME so 1x-4.5x stays capped at 10 while an empty 13.5-hour
 ## night (16,200 ticks) finishes in ~6.75 s at 60 fps.
 const FAST_FORWARD_MAX_STEPS := 40
 ## Times the 1x rate a quiet-night fast-forward runs at: 2400 ticks a second,
@@ -134,7 +135,7 @@ func advance(real_delta: float) -> void:
 	if fast_forward_source.is_valid():
 		fast_forward_until = int(fast_forward_source.call())
 	var fast := is_fast_forwarding()
-	_accumulator += real_delta * (FAST_FORWARD_SPEED if fast else speed)
+	_accumulator += real_delta * (FAST_FORWARD_SPEED if fast else speed_multiplier())
 	var steps := 0
 	_stepping_frame = true
 	while (
@@ -149,7 +150,7 @@ func advance(real_delta: float) -> void:
 		if fast and (paused or tick >= fast_forward_until):
 			# The stop: what is left of the frame is player-speed time.
 			fast = false
-			_accumulator *= float(speed) / FAST_FORWARD_SPEED
+			_accumulator *= speed_multiplier() / FAST_FORWARD_SPEED
 		# A listener paused (UnlockGuide at midnight): no tick runs under it.
 		if paused:
 			break
@@ -195,6 +196,22 @@ func set_paused(value: bool) -> void:
 	_player_paused = value
 	if not value:
 		holds.yield_to_player()
+
+
+static func rate_for(tier: int) -> float:
+	return float(SPEED_MULTIPLIERS.get(tier, float(tier)))
+
+
+static func rate_text(tier: int) -> String:
+	var rate := rate_for(tier)
+	var rounded := roundf(rate)
+	if is_equal_approx(rate, rounded):
+		return str(int(rounded))
+	return str(rate)
+
+
+func speed_multiplier() -> float:
+	return rate_for(speed)
 
 
 ## Returns false and leaves the speed unchanged when `value` is not in SPEEDS.

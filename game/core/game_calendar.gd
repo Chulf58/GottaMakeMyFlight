@@ -12,7 +12,7 @@ extends RefCounted
 ## One game minute per real second at 1x. At this rate the flight phases read
 ## as real airport times: boarding (1200 ticks) is one hour and a whole
 ## turnaround (2580 ticks) just over two. A day is 24 real minutes at 1x and
-## 8 at 3x, so a play session sees several days.
+## ~5.3 at 4.5x (Speed 3), so a play session sees several days.
 const TICKS_PER_MINUTE := 20
 const MINUTES_PER_DAY := 24 * 60
 const TICKS_PER_DAY := TICKS_PER_MINUTE * MINUTES_PER_DAY

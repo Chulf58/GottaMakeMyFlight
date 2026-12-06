@@ -192,7 +192,7 @@ func test_walk_clip_speed_follows_the_clock_speed_and_stops_when_paused() -> voi
 	assert_float(player.speed_scale).is_equal_approx(base, 0.0001)
 	_w.clock.set_speed(3)
 	_views.draw()
-	assert_float(player.speed_scale).is_equal_approx(base * 3.0, 0.0001)
+	assert_float(player.speed_scale).is_equal_approx(base * SimClock.rate_for(3), 0.0001)
 	_w.clock.set_paused(true)
 	_views.draw()
 	assert_float(player.speed_scale).is_equal(0.0)

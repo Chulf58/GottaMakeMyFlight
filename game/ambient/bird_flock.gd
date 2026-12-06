@@ -115,7 +115,7 @@ func _scan_due(delta: float) -> bool:
 
 func _process(delta: float) -> void:
 	var paused := clock != null and clock.paused
-	var speed := float(clock.speed) if clock != null else 1.0
+	var speed := clock.speed_multiplier() if clock != null else 1.0
 	var anim := 0.0 if paused else speed
 	if anim != _anim_speed:
 		_anim_speed = anim

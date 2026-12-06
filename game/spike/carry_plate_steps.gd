@@ -105,7 +105,7 @@ static func step_clock(clock: SimClock, ticks: float) -> void:
 	if ticks <= 0.0:
 		return
 	clock.set_paused(false)
-	clock.advance(ticks * SimClock.STEP / clock.speed)
+	clock.advance(ticks * SimClock.STEP / clock.speed_multiplier())
 	clock.set_paused(true)
 
 

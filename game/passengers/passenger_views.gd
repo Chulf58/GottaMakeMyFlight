@@ -593,7 +593,7 @@ func draw() -> void:
 			node.rotation.y = _turns.drawn(id, alpha)
 		var player := node.get_meta(&"_anim_player") as AnimationPlayer
 		var base: float = node.get_meta(&"base_speed", 1.0)
-		player.speed_scale = 0.0 if paused else base * clock.speed
+		player.speed_scale = 0.0 if paused else base * clock.speed_multiplier()
 		var fade: ClipCrossfade = node.get_meta(&"crossfade")
 		fade.ease_to(now, CROSSFADE_SECONDS)
 		fade.drawn = true
@@ -1457,7 +1457,9 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 			player.seek(at, true)
 		elif activity != ActivityPoses.Kind.NONE and player.current_animation == clip:
 			var slack := (
-				(SEEK_SLACK_TICKS + (clock.speed if clock != null else 1)) * SimClock.STEP * base
+				(SEEK_SLACK_TICKS + (clock.speed_multiplier() if clock != null else 1.0))
+				* SimClock.STEP
+				* base
 			)
 			if absf(player.current_animation_position - at) > slack:
 				player.seek(at, true)
