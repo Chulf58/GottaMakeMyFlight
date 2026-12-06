@@ -58,18 +58,31 @@ func test_models_use_suvs_and_bus_with_no_vans_and_bus_centered() -> void:
 	var car_paths: Array[String] = []
 	for scene: PackedScene in LandsideViews.MODELS[LandsideVehicle.Kind.CAR]:
 		car_paths.append(scene.resource_path)
-	assert_int(car_paths.size()).is_equal(3)
+	assert_int(car_paths.size()).is_equal(7)
 	for path in car_paths:
-		assert_str(path).not_contains("tp_van_01a")
-	assert_bool(car_paths.has("res://assets/vehicles/tp_suv_01a.glb")).is_true()
-	assert_bool(car_paths.has("res://assets/vehicles/tp_suv_01b.glb")).is_true()
-	assert_bool(car_paths.has("res://assets/vehicles/tp_suv_01c.glb")).is_true()
+		assert_str(path).not_contains("tp_van")
+	for expected in [
+		"res://assets/vehicles/tp_suv_01a.glb",
+		"res://assets/vehicles/tp_suv_01b.glb",
+		"res://assets/vehicles/tp_suv_01c.glb",
+		"res://assets/vehicles/tc_car_3b.glb",
+		"res://assets/vehicles/tc_car_6e.glb",
+		"res://assets/vehicles/tc_car_7d.glb",
+		"res://assets/vehicles/tc_car_14d.glb",
+	]:
+		assert_bool(car_paths.has(expected)).is_true()
 
 	var bus_scenes: Array = LandsideViews.MODELS[LandsideVehicle.Kind.BUS]
-	assert_int(bus_scenes.size()).is_equal(1)
-	assert_str((bus_scenes[0] as PackedScene).resource_path).is_equal(
-		"res://assets/airside/landmarks/tp_bus_01a.glb"
-	)
+	var bus_paths: Array[String] = []
+	for scene: PackedScene in bus_scenes:
+		bus_paths.append(scene.resource_path)
+	assert_int(bus_paths.size()).is_equal(3)
+	for expected in [
+		"res://assets/airside/landmarks/tp_bus_01a.glb",
+		"res://assets/airside/landmarks/tp_bus_01b.glb",
+		"res://assets/airside/landmarks/tp_bus_01c.glb",
+	]:
+		assert_bool(bus_paths.has(expected)).is_true()
 
 	# Dock a BUS in bay 0 and verify LandsideViews centers its visual bounds symmetrically in x.
 	var sim: LandsideSim = auto_free(LandsideSim.new())

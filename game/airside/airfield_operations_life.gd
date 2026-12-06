@@ -12,7 +12,15 @@ const PLANE_SCENE := preload("res://assets/planes/tp_plane_03a.glb")
 const CONE_SCENE := preload("res://assets/airside/props/works/ti_traffic_cone_1b.glb")
 const TUG_SCENE := preload("res://assets/airside/props/pushback_tug.glb")
 const PICKUP_SCENE := preload("res://assets/airside/landmarks/tp_pick_up_01a.glb")
+const PICKUP_C_SCENE := preload("res://assets/airside/landmarks/tp_pick_up_01c.glb")
 const TRUCK_SCENE := preload("res://assets/airside/landmarks/tp_loading_truck_02a.glb")
+const TRUCK_B_SCENE := preload("res://assets/airside/landmarks/tp_loading_truck_02b.glb")
+const PATROL_SCENES := {
+	"tp_pick_up_01a": PICKUP_SCENE,
+	"tp_pick_up_01c": PICKUP_C_SCENE,
+	"tp_loading_truck_02a": TRUCK_SCENE,
+	"tp_loading_truck_02b": TRUCK_B_SCENE,
+}
 const MECH_MALE_SCENE := preload("res://assets/people/tcp_male_character_07.glb")
 const MECH_TECH_SCENE := preload("res://assets/people/tcp_female_character_10.glb")
 
@@ -114,7 +122,7 @@ static func patrol_routes() -> Array[Dictionary]:
 	return [
 		{
 			"name": "WestApronPickup",
-			"stem": "tp_pick_up_01a",
+			"stem": "tp_pick_up_01c",
 			"speed_mps": 6.5,
 			"offset_s": 13.0,
 			"pivot_z": 0.0,
@@ -563,9 +571,7 @@ func _build_vehicles() -> void:
 	for spec in patrol_routes():
 		var pivot := Node3D.new()
 		pivot.name = String(spec["name"])
-		var scene: PackedScene = (
-			PICKUP_SCENE if String(spec["stem"]) == "tp_pick_up_01a" else TRUCK_SCENE
-		)
+		var scene: PackedScene = PATROL_SCENES[String(spec["stem"])]
 		var mesh_node := scene.instantiate() as Node3D
 		mesh_node.position = Vector3(0.0, 0.0, float(spec["pivot_z"]))
 		PlaneView._apply_tinted_glass(mesh_node)

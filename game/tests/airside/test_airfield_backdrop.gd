@@ -27,9 +27,15 @@ const ALL_LANDMARK_ASSETS := [
 	"tp_hangar_02a",
 	"tp_metal_fence_01a",
 	"tp_cistern_01a",
+	"tp_cistern_01b",
+	"tp_cistern_01c",
 	"tp_loading_truck_02a",
+	"tp_loading_truck_02b",
 	"tp_bus_01a",
+	"tp_bus_01b",
 	"tp_pick_up_01a",
+	"tp_pick_up_01b",
+	"tp_pick_up_01c",
 ]
 
 var _clock: SimClock
@@ -169,7 +175,7 @@ func test_all_15_airfield_assets_and_paving_material_bind_toon_and_ground_cleanl
 				}
 			)
 		)
-	assert_int(entries.size()).is_equal(15)
+	assert_int(entries.size()).is_equal(21)
 	for entry in entries:
 		var packed := load(entry["path"]) as PackedScene
 		assert_object(packed).is_not_null()

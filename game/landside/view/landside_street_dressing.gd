@@ -32,6 +32,10 @@ const SCENES := {
 	"bush_hedge": preload("res://assets/decor/tc_bush_1a.glb"),
 	"bench": preload("res://assets/decor/tc_bench_1a.glb"),
 	"trash": preload("res://assets/decor/tc_trash_can_1a.glb"),
+	"tc_umbrella_1a": preload("res://assets/decor/tc_umbrella_1a.glb"),
+	"tc_umbrella_2a": preload("res://assets/decor/tc_umbrella_2a.glb"),
+	"tc_bicycle_stand_1a": preload("res://assets/decor/tc_bicycle_stand_1a.glb"),
+	"tc_hydrant_1a": preload("res://assets/decor/tc_hydrant_1a.glb"),
 	"hwy_fence": preload("res://assets/toon_city/tc_highway_fence_1a.glb"),
 	"metal_fence": preload("res://assets/toon_city/tc_metal_fence_3a.glb"),
 	"barrier": preload("res://assets/toon_city/tc_concrete_barrier_2a.glb"),
@@ -66,6 +70,10 @@ const HALF_EXTENTS := {
 	"bush_hedge": Vector2(0.90, 0.90),
 	"bench": Vector2(0.38, 0.98),
 	"trash": Vector2(0.35, 0.35),
+	"tc_umbrella_1a": Vector2(0.74, 0.74),
+	"tc_umbrella_2a": Vector2(1.07, 1.07),
+	"tc_bicycle_stand_1a": Vector2(1.30, 1.30),
+	"tc_hydrant_1a": Vector2(0.23, 0.20),
 	"hwy_fence": Vector2(0.30, 4.50),
 	"metal_fence": Vector2(0.15, 2.05),
 	"barrier": Vector2(0.40, 0.95),
@@ -362,6 +370,34 @@ static func _append_forecourt_props(out: Array[Dictionary]) -> void:
 	_add_prop(out, "ForecourtBush_East", "bush_pot", Vector3(36.0, SIDEWALK_Y, -58.85), 0.0)
 	_add_prop(out, "SouthSidewalkBench", "bench", Vector3(-13.05, SIDEWALK_Y, -40.62), PI * 0.5)
 	_add_prop(out, "SouthSidewalkTrash", "trash", Vector3(-10.8, SIDEWALK_Y, -40.62), 0.0)
+	_add_prop(
+		out, "ForecourtUmbrella_Mid", "tc_umbrella_1a", Vector3(10.2, SIDEWALK_Y, -58.72), 0.0
+	)
+	_add_prop(
+		out,
+		"ForecourtUmbrella_East",
+		"tc_umbrella_1a",
+		Vector3(37.6, SIDEWALK_Y, -58.72),
+		PI * 0.5,
+	)
+	_add_prop(
+		out,
+		"ForecourtPatioUmbrella_East",
+		"tc_umbrella_2a",
+		Vector3(39.8, GROUND_Y, -57.4),
+		0.3,
+	)
+	_add_prop(
+		out,
+		"ForecourtBikeStand_West",
+		"tc_bicycle_stand_1a",
+		Vector3(-41.0, GROUND_Y, -55.2),
+		0.0,
+	)
+	_add_prop(
+		out, "ForecourtHydrant_West", "tc_hydrant_1a", Vector3(-17.4, SIDEWALK_Y, -58.85), 0.0
+	)
+	_add_prop(out, "ForecourtHydrant_East", "tc_hydrant_1a", Vector3(29.7, SIDEWALK_Y, -58.85), PI)
 
 
 static func _append_highway_lamps_and_signs(out: Array[Dictionary]) -> void:
