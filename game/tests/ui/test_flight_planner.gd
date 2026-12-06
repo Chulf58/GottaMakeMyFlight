@@ -1,3 +1,4 @@
+# gdlint:disable = max-public-methods
 class_name TestFlightPlanner
 extends GdUnitTestSuite
 ## The flight planner sheet (decision flight-planner-a-full-screen-day-planner-
@@ -376,3 +377,85 @@ func test_clicking_ended_and_one_off_bars_shows_inline_explanation_without_actio
 		"One-off flight — cannot move"
 	)
 	assert_object(_planner.part("EndContract")).is_null()
+
+
+func _step_sim_and_clock(target_tick: int) -> void:
+	for t in range(_sim.tick + 1, target_tick + 1):
+		_sim.on_tick(t)
+	_clock.tick = target_tick
+
+
+func test_today_and_tomorrow_toggle_switches_days_and_shows_pending_move_badge() -> void:
+	_three_contracts()
+	_step_sim_and_clock(_sim.state_start("X-d0", FlightSim.State.APPROACH))
+	assert_bool(_sim.reassign_gate("X", "C")).is_true()
+	_planner.open()
+	var today_btn := _planner.part("PlannerToday") as Button
+	var tomorrow_btn := _planner.part("PlannerTomorrow") as Button
+	assert_object(today_btn).is_not_null()
+	assert_object(tomorrow_btn).is_not_null()
+	assert_int(_planner.day_offset()).is_equal(0)
+	assert_int(_planner.shown_day()).is_equal(0)
+	assert_bool(today_btn.button_pressed).is_true()
+	assert_bool(tomorrow_btn.button_pressed).is_false()
+	assert_float((_planner.part("Track_A") as PlannerTrack).now).is_greater_equal(0.0)
+	var bar_today := _planner.bar_button("X", 0)
+	assert_object(bar_today.get_parent()).is_equal(_planner.part("Track_A"))
+	assert_str(String(bar_today.get_meta(FlightPlanner.FULL_TEXT))).contains("→ Gate C tomorrow")
+	assert_str(bar_today.tooltip_text).contains("Tomorrow → Gate C")
+	_press(tomorrow_btn)
+	assert_int(_planner.day_offset()).is_equal(1)
+	assert_int(_planner.shown_day()).is_equal(1)
+	assert_bool(today_btn.button_pressed).is_false()
+	assert_bool(tomorrow_btn.button_pressed).is_true()
+	assert_float((_planner.part("Track_A") as PlannerTrack).now).is_equal(-1.0)
+	var bar_tomorrow := _planner.bar_button("X", 1)
+	assert_object(bar_tomorrow).is_not_null()
+	assert_object(bar_tomorrow.get_parent()).is_equal(_planner.part("Track_C"))
+	assert_bool(bar_tomorrow.has_meta(&"next_gate")).is_false()
+	_press(today_btn)
+	assert_int(_planner.day_offset()).is_equal(0)
+	assert_int(_planner.shown_day()).is_equal(0)
+
+
+func test_popover_on_active_split_bar_shows_future_gate_and_allows_moving_future_back() -> void:
+	_three_contracts()
+	_step_sim_and_clock(_sim.state_start("X-d0", FlightSim.State.AT_STAND))
+	assert_bool(_sim.reassign_gate("X", "C")).is_true()
+	_planner.open()
+	_press(_planner.bar_button("X", 0))
+	var status := _planner.part("MoveStatus") as Label
+	var note := _planner.part("MoveNote") as Label
+	var move_c := _planner.part("Move_C") as Button
+	var reason_c := _planner.part("MoveReason_C") as Label
+	var move_a := _planner.part("Move_A") as Button
+	assert_object(status).is_not_null()
+	assert_str(status.text).is_equal("Today's flight is active at Gate A; future days use Gate C.")
+	assert_object(note).is_not_null()
+	assert_str(note.text).is_equal("Move future days to:")
+	assert_object(move_c).is_not_null()
+	assert_bool(move_c.disabled).is_true()
+	assert_object(reason_c).is_not_null()
+	assert_str(reason_c.text).is_equal("Current future gate (tomorrow+)")
+	assert_object(move_a).is_not_null()
+	assert_bool(move_a.disabled).is_false()
+	_press(move_a)
+	assert_str(_sim.contract_of("X")["gate"]).is_equal("A")
+	assert_str(_planner.message_text()).is_equal(
+		DeparturesBoard.MOVED_TEXT.format({"destination": "Oslo", "gate": "A"})
+	)
+
+
+func test_clicking_move_on_scheduled_bar_moves_today_immediately() -> void:
+	_three_contracts()
+	_step_sim_and_clock(FlightTimetable.issue_tick(_sim.contract_of("Y"), 0, 0))
+	assert_int(_sim.state_of("Y-d0")).is_equal(FlightSim.State.SCHEDULED)
+	_planner.open()
+	_press(_planner.bar_button("Y", 0))
+	_press(_planner.part("Move_C") as Button)
+	assert_str(_sim.flight_gate("Y-d0")).is_equal("C")
+	assert_str(_sim.contract_of("Y")["gate"]).is_equal("C")
+	assert_object(_planner.bar_button("Y", 0).get_parent()).is_equal(_planner.part("Track_C"))
+	assert_str(_planner.message_text()).is_equal(
+		DeparturesBoard.MOVED_TEXT.format({"destination": "Rome", "gate": "C"})
+	)

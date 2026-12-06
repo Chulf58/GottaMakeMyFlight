@@ -4,9 +4,9 @@ extends GdUnitTestSuite
 ## exits-one-st, points 4 and 5): FlightSim's gates come from gate_source; an
 ## accepted contract gets the best-fit gate its timetable fits at (with no
 ## stand_source every fallback gate takes any class, so the lowest letter);
-## reassign_gate moves a contract's days not yet issued, and the occurrences
-## already issued keep their gate. The shared runway and lane are the taxi
-## planner's (test_flight_planner_wiring.gd).
+## reassign_gate moves a contract's days not yet issued (plus SCHEDULED
+## occurrences); occurrences already in APPROACH or later keep their gate.
+## The shared runway and lane are the taxi planner's (test_flight_planner_wiring.gd).
 ##
 ## Times: tick 0 is 06:00. A contract departing at 10:00 (minute 600) has its
 ## first state at tick 2140, inside the issue lead, so it is issued when it is
@@ -77,13 +77,11 @@ func test_reassign_moves_the_contract_with_the_same_check() -> void:
 
 func test_issued_occurrences_keep_their_gate_as_fixed_holds() -> void:
 	_accept("X", 600)
-	_sim.on_tick(200)
+	_sim.on_tick(_sim.state_start("X-d0", FlightSim.State.APPROACH))
 	assert_array(_sim.flight_ids()).is_equal(["X-d0"])
 	assert_bool(_sim.reassign_gate("X", "B")).is_true()
-	# X-d0 was issued at gate A and stays there; day 1 is issued at B.
+	# X-d0 is already in APPROACH at gate A and stays there; day 1 is issued at B.
 	assert_str(_sim.flight_gate("X-d0")).is_equal("A")
-	assert_str(_sim.flight_at_gate("A")).is_equal("")
-	_sim.on_tick(2540)
 	assert_str(_sim.flight_at_gate("A")).is_equal("X-d0")
 	assert_str(_sim.flight_at_gate("B")).is_equal("")
 	# 11:00 overlaps X-d0 at gate A, which X-d0 still holds, and X's later days
@@ -105,7 +103,7 @@ func test_issued_occurrences_keep_their_gate_as_fixed_holds() -> void:
 
 func test_a_moved_occurrence_round_trips_and_bad_gates_are_refused() -> void:
 	_accept("X", 600)
-	_sim.on_tick(200)
+	_sim.on_tick(_sim.state_start("X-d0", FlightSim.State.APPROACH))
 	_sim.reassign_gate("X", "B")
 	var data: Dictionary = JSON.parse_string(JSON.stringify(_sim.to_snapshot()))
 	assert_str(data["contracts"][0]["gate"]).is_equal("B")

@@ -165,7 +165,7 @@ func test_while_dragging_refused_rows_are_greyed_and_fitting_rows_are_not() -> v
 	# A clashes with X; C fits; B is Y's own row, not a refusal.
 	assert_dict(during).is_equal({"A": true, "B": false, "C": false})
 	assert_str(_planner.message_text()).is_equal(PlannerDrag.drop_text("Rome", "C"))
-	assert_str(_planner.message_text()).contains("Days already issued keep their gate")
+	assert_str(_planner.message_text()).is_equal("Drop to move Rome to gate C.")
 	# Over X's bar on A the row's reason shows: the bar passes the drop check to its row.
 	await _move(_centre(_planner.bar_button("X", 0)))
 	var reason := DeparturesBoard.reason_text(_sim, _sim.reassign_problem("Y", "A"), "A")
@@ -188,11 +188,36 @@ func _issue_today() -> void:
 	_clock.tick = GameCalendar.tick_at(0, 7 * 60, 0)
 
 
-## After X moves from A to C, today's issued X bar stays on A and can still be
-## picked up. Dropping it on A, its own row, must not move X's future days back,
-## and C, the contract's gate now, takes no drop either. Neither row is greyed.
-func test_an_issued_bar_dropped_on_its_own_old_row_leaves_the_contract() -> void:
+## Runs the sim and the clock until `flight_id` enters APPROACH.
+func _start_approach(flight_id: String) -> void:
 	_issue_today()
+	var target := _sim.state_start(flight_id, FlightSim.State.APPROACH)
+	for t in range(_sim.tick + 1, target + 1):
+		_sim.on_tick(t)
+	_clock.tick = target
+	assert_int(_sim.state_of(flight_id)).is_equal(FlightSim.State.APPROACH)
+
+
+func test_dropping_a_scheduled_bar_moves_today_immediately() -> void:
+	_issue_today()
+	await _open()
+	assert_int(_sim.state_of("X-d0")).is_equal(FlightSim.State.SCHEDULED)
+	await _drag_over(_planner.bar_button("X", 0), _centre(_track("C")))
+	await _button(false)
+	await await_idle_frame()
+	assert_str(_sim.contract_of("X")["gate"]).is_equal("C")
+	assert_str(_sim.flight_gate("X-d0")).is_equal("C")
+	assert_str(_planner.message_text()).is_equal(
+		DeparturesBoard.MOVED_TEXT.format({"destination": "Oslo", "gate": "C"})
+	)
+	assert_object(_planner.bar_button("X", 0).get_parent()).is_equal(_track("C"))
+
+
+## After X moves from A to C while X-d0 is already approaching, today's active
+## X bar stays on A and can still be picked up. Dropping it on A (today's row)
+## or C (future gate) leaves the contract on C, and hovering explains both.
+func test_an_active_bar_dropped_on_its_own_old_row_leaves_the_contract() -> void:
+	_start_approach("X-d0")
 	await _open()
 	assert_bool(_sim.reassign_gate("X", "C")).is_true()
 	_planner.refresh()
@@ -211,8 +236,8 @@ func test_an_issued_bar_dropped_on_its_own_old_row_leaves_the_contract() -> void
 	print("greyed: ", greyed, " over C: '%s' over A: '%s'" % [over_c, over_a])
 	# B clashes with Y, so the drag is live and does grey a row.
 	assert_dict(greyed).is_equal({"A": false, "B": true, "C": false})
-	assert_str(over_c).is_equal(PlannerDrag.DRAG_TEXT)
-	assert_str(over_a).is_equal(PlannerDrag.DRAG_TEXT)
+	assert_str(over_c).is_equal("Gate C is already this flight's future gate.")
+	assert_str(over_a).is_equal("Today's flight is active at Gate A; future days use Gate C.")
 	await _button(false)
 	await await_idle_frame()
 	print("after the drop on A: gate=", _sim.contract_of("X")["gate"])
@@ -221,11 +246,12 @@ func test_an_issued_bar_dropped_on_its_own_old_row_leaves_the_contract() -> void
 	assert_str(_planner.message_text()).is_empty()
 
 
-func test_after_a_drop_an_issued_day_keeps_its_old_gate() -> void:
-	_issue_today()
+func test_after_a_drop_an_active_day_keeps_its_old_gate_and_moves_tomorrow() -> void:
+	_start_approach("X-d0")
 	await _open()
 	assert_str(_sim.contract_of("X")["gate"]).is_equal("A")
 	await _drag_over(_planner.bar_button("X", 0), _centre(_track("C")))
+	assert_str(_planner.message_text()).is_equal(PlannerDrag.drop_text("Oslo", "C", true))
 	await _button(false)
 	await await_idle_frame()
 	print(
@@ -233,15 +259,16 @@ func test_after_a_drop_an_issued_day_keeps_its_old_gate() -> void:
 	)
 	assert_str(_sim.contract_of("X")["gate"]).is_equal("C")
 	assert_str(_planner.message_text()).is_equal(
-		DeparturesBoard.MOVED_TEXT.format({"destination": "Oslo", "gate": "C"})
+		DeparturesBoard.MOVED_FUTURE_TEXT.format({"destination": "Oslo", "gate": "C"})
 	)
-	# Today's flight was issued at A and stays there.
-	assert_object(_planner.bar_button("X", 0).get_parent()).is_equal(_track("A"))
-	# Control: the next day, not yet issued, is on C.
-	_clock.tick = GameCalendar.tick_at(1, 7 * 60, 0)
+	# Today's approaching flight stays on A with a Tomorrow -> C indicator.
+	var today_bar := _planner.bar_button("X", 0)
+	assert_object(today_bar.get_parent()).is_equal(_track("A"))
+	assert_str(String(today_bar.get_meta(&"next_gate", ""))).is_equal("C")
+	# Tomorrow's view shows X-d1 on Gate C.
+	(_planner.part("PlannerTomorrow") as Button).pressed.emit()
 	await await_idle_frame()
-	await await_idle_frame()
-	print("day %d: X on %s" % [_planner.shown_day(), _planner.bar_button("X", 1).get_parent().name])
+	assert_int(_planner.shown_day()).is_equal(1)
 	assert_object(_planner.bar_button("X", 1).get_parent()).is_equal(_track("C"))
 
 
