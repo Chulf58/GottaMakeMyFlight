@@ -52,11 +52,11 @@ REACH_BUILT = 0.02
 PACK = (0.24, 0.42, 0.13)
 PACK_STRAP = 0.012
 # Tote: long side, height (top edge at -y), thickness.
-TOTE = (0.38, 0.28, 0.10)
+TOTE = (0.36, 0.27, 0.086)
 # Strap strips leave the top rim at x = +-TOTE_STRAP_X and converge smoothly to +-TOTE_ARCH_X.
-TOTE_STRAP_X = 0.120
-TOTE_ARCH_X = 0.088
-TOTE_STRAP_Z = TOTE[2] / 2.0
+TOTE_STRAP_X = 0.095
+TOTE_ARCH_X = 0.082
+TOTE_STRAP_Z = 0.036
 # Roller: width, length (top end at -y), thickness; wheels and rods on the back panel.
 ROLLER = (0.32, 0.44, 0.20)
 ROD_Y = 0.03  # Godot y (Blender z) of the axle and rod line
@@ -133,11 +133,13 @@ def build_carry_backpack(root, c):
 def _ribbon_mesh(name, samples, half_z, pal, parent, c):
     bm = bmesh.new()
     rings = []
-    for cx, cy, nx, ny, half_t in samples:
-        v0 = bm.verts.new((cx - nx * half_t, cy - ny * half_t, -half_z))
-        v1 = bm.verts.new((cx + nx * half_t, cy + ny * half_t, -half_z))
-        v2 = bm.verts.new((cx + nx * half_t, cy + ny * half_t, half_z))
-        v3 = bm.verts.new((cx - nx * half_t, cy - ny * half_t, half_z))
+    for sample in samples:
+        cx, cy, nx, ny, half_t = sample[:5]
+        cz = sample[5] if len(sample) > 5 else 0.0
+        v0 = bm.verts.new((cx - nx * half_t, cy - ny * half_t, cz - half_z))
+        v1 = bm.verts.new((cx + nx * half_t, cy + ny * half_t, cz - half_z))
+        v2 = bm.verts.new((cx + nx * half_t, cy + ny * half_t, cz + half_z))
+        v3 = bm.verts.new((cx - nx * half_t, cy - ny * half_t, cz + half_z))
         rings.append((v0, v1, v2, v3))
     for i in range(len(rings) - 1):
         a, b = rings[i], rings[i + 1]
@@ -155,29 +157,33 @@ def build_carry_shoulder_bag(root, c):
     hx, hy = w / 2.0, ln / 2.0
     tbox("Tote_Body", (-hx, -hy, 0.0), (hx, hy, t), "gold", root, c, bevel=0.02)
     tbox("Tote_Band", (-hx - 0.004, -hy + 0.03, 0.01), (hx + 0.004, -hy + 0.07, t - 0.01), "coffee", root, c)
-    tbox("Tote_Patch", (-0.08, -0.02, t), (0.08, 0.08, t + 0.006), "cream", root, c)
+    tbox("Tote_Patch", (-0.075, -0.02, t), (0.075, 0.07, t + 0.006), "cream", root, c)
     for side, x in (("L", -TOTE_STRAP_X), ("R", TOTE_STRAP_X)):
         tbox(
             "Tote_Anchor_" + side,
-            (x - 0.012, -hy - 0.002, TOTE_STRAP_Z - 0.015),
-            (x + 0.012, -hy + 0.025, TOTE_STRAP_Z + 0.015),
+            (x - 0.012, -hy - 0.002, TOTE_STRAP_Z - 0.014),
+            (x + 0.012, -hy + 0.025, TOTE_STRAP_Z + 0.014),
             "coffee",
             root,
             c,
         )
-    # Converging strap ribbons from tote top rim (stretched by game) to a snug shoulder arch.
+    # Converging strap ribbons from tote top rim (stretched by game) to a snug shoulder arch,
+    # curving gently outward (+Z in Blender / +Y in Godot) around the upper shoulder sleeve
+    # so Strap_Top can rest cleanly inward on the clavicle shelf without bicep clipping.
     reach = reach_group("Strap_Reach", "carry_shoulder_bag", root, c)
     for side, sign in (("L", -1.0), ("R", 1.0)):
         samples = []
-        for i in range(9):
-            t_param = i / 8.0
+        for i in range(13):
+            t_param = i / 12.0
             s = 1.0 - (1.0 - t_param) ** 2
             cx = sign * (TOTE_STRAP_X + (TOTE_ARCH_X - TOTE_STRAP_X) * s)
             cy = -REACH_BUILT * t_param
-            samples.append((cx, cy, 1.0, 0.0, 0.005))
+            # Smooth outward bow peaking around upper arm/deltoid (t ~ 0.72), zero at both ends.
+            bow = 0.050 * (math.sin(math.pi * t_param) ** 1.15) * (0.35 + 0.65 * t_param)
+            samples.append((cx, cy, 1.0, 0.0, 0.005, bow))
         _ribbon_mesh("Strap_Strip_" + side, samples, 0.011, "coffee", reach, c)
     top = reach_group("Strap_Top", "carry_shoulder_bag", root, c)
-    arch_h = 0.021
+    arch_h = 0.024
     bar_samples = []
     for i in range(11):
         theta = math.pi * (i / 10.0)
@@ -223,7 +229,7 @@ def build_carry_roller(root, c):
 # piece -> (builder, footprint, expected Blender bounds lo/hi).
 PIECES = {
     "carry_backpack": (build_carry_backpack, None, (-0.124, -0.235, 0.0), (0.124, 0.21, 0.177)),
-    "carry_shoulder_bag": (build_carry_shoulder_bag, None, (-0.194, -0.188, -0.0), (0.194, 0.14, 0.106)),
+    "carry_shoulder_bag": (build_carry_shoulder_bag, None, (-0.184, -0.186, -0.0), (0.184, 0.135, 0.092)),
     "carry_roller": (build_carry_roller, None, (-0.164, -0.274, 0.0), (0.164, 0.22, 0.225)),
 }
 
