@@ -45,9 +45,10 @@ extends Node
 ## outside 06:00 to 22:00 (FlightContract.window_problem, from its frozen
 ## traits), and with TAXI_BUSY_TEXT when no pause fits it or
 ## when it would leave an existing contract's occurrence with none (that
-## occurrence may gain a pause). reassign_gate and move_contracts move a
-## contract's days not yet issued through the same check; the occurrences
-## already issued keep their gate, stand and plan.
+## occurrence may gain a pause). reassign_gate moves a contract's days not yet
+## issued plus any already-issued occurrence still in SCHEDULED; occurrences in
+## APPROACH or later keep their gate, stand and plan. move_contracts keeps all
+## issued occurrences at their gate.
 ##
 ## end_contract stops a contract's future days (decision low-rating-ends-one-
 ## airline-contract-per-low-day): what it already issued still flies and the
@@ -94,6 +95,8 @@ signal snapshot_loaded
 ## runway's size or its works differ from the last check, so an answer of
 ## trial_assignment() (an offer card's fit line) may have changed.
 signal planning_changed
+## Fires when a contract's gate reassignment changes contracts or live flights.
+signal flights_changed
 ## Fires once when a pending side spur (StandPlacement.WEST or EAST) has moved
 ## to its wanted x (SpurMoves), after its contracts took the new stands' pairs.
 signal spur_moved(side: String)
@@ -770,22 +773,27 @@ func taxi_plan(id: String) -> Dictionary:
 	return {}
 
 
-## Moves a running contract's days not yet issued to `gate_id` (a regular gate
-## or remote stand). Moving to a remote stand auto-pairs the nearest free bus gate.
-## The occurrences it already issued keep their gate, stand and plan until they are
-## pruned. False (with an error) when reassign_problem names a reason.
+## Moves a running contract's days not yet issued (and any already-issued
+## occurrence still in State.SCHEDULED, unless its approach on the new gate
+## would already be due) to `gate_id` (a regular gate or remote stand). Moving
+## to a remote stand auto-pairs the nearest free bus gate. Occurrences already
+## in APPROACH or later keep their gate, stand and plan until they are pruned.
+## False (with an error) when reassign_problem names a reason.
 func reassign_gate(contract_id: String, gate_id: String) -> bool:
 	var problem := reassign_problem(contract_id, gate_id)
 	if problem != "":
 		push_error("FlightSim.reassign_gate: %s" % problem)
 		return false
 	var grounds := stand_grounds()
-	var resolved := _resolve_move(contract_of(contract_id), gate_id, _contracts, grounds)
+	var resolved := _resolve_move(contract_of(contract_id), gate_id, _contracts, grounds, true)
 	if resolved["problem"] != "":
 		push_error("FlightSim.reassign_gate: %s" % resolved["problem"])
 		return false
 	_contracts = _replaced(_contracts, resolved["contract"])
+	if not (resolved["flights"] as Array).is_empty():
+		_flights = resolved["flights"]
 	_changed()
+	flights_changed.emit()
 	return true
 
 
@@ -803,7 +811,7 @@ func reassign_problem(contract_id: String, gate_id: String) -> String:
 		return "gate '%s' has no stand" % gate_id
 	if BusGatePairing.stand_id_of(contract) == gate_id:
 		return "contract %s is already at gate %s" % [contract_id, gate_id]
-	return _move_problem(contract, gate_id, _contracts, stand_grounds())
+	return _move_problem(contract, gate_id, _contracts, stand_grounds(), true)
 
 
 ## Where the running contracts at `from_gates` would go if those gates went:
@@ -1868,16 +1876,23 @@ static func _assigned(
 ## Why running contract `contract` could not move to `gate_id` beside
 ## `contracts`.
 func _move_problem(
-	contract: Dictionary, gate_id: String, contracts: Array[Dictionary], grounds: Dictionary
+	contract: Dictionary,
+	gate_id: String,
+	contracts: Array[Dictionary],
+	grounds: Dictionary,
+	include_scheduled := false
 ) -> String:
-	return _resolve_move(contract, gate_id, contracts, grounds)["problem"]
+	return _resolve_move(contract, gate_id, contracts, grounds, include_scheduled)["problem"]
 
 
-func _move_check_contract(contract: Dictionary) -> Dictionary:
+func _move_check_contract(contract: Dictionary, min_day := -1) -> Dictionary:
 	var cid := String(contract["id"])
 	if FlightContract.is_charter(contract) or not _next_day.has(cid):
 		return contract
-	var effective_first := maxi(int(contract["first_day"]), int(_next_day[cid]))
+	var floor_day := int(_next_day[cid])
+	if min_day >= 0:
+		floor_day = mini(floor_day, min_day)
+	var effective_first := maxi(int(contract["first_day"]), floor_day)
 	if effective_first == int(contract["first_day"]):
 		return contract
 	var copy := contract.duplicate()
@@ -1885,8 +1900,45 @@ func _move_check_contract(contract: Dictionary) -> Dictionary:
 	return FlightContract.make(copy)
 
 
+func _moving_scheduled_indices(contract_id: String, moved_template: Dictionary) -> Array[int]:
+	var out: Array[int] = []
+	for i in _flights.size():
+		var flight: Dictionary = _flights[i]
+		if flight["contract"] != contract_id or int(flight["state"]) != State.SCHEDULED:
+			continue
+		var starts := FlightTimetable.starts_for(moved_template, int(flight["day"]), epoch)
+		if starts[State.SCHEDULED] >= 0 and starts[State.APPROACH] > tick:
+			out.append(i)
+	return out
+
+
+func _updated_flights_for_move(
+	moved: Dictionary, stand_id: String, stand: Dictionary, moving_indices: Array[int]
+) -> Array[Dictionary]:
+	var out := _flights.duplicate()
+	if moving_indices.is_empty():
+		return out
+	for idx in moving_indices:
+		var copy: Dictionary = (out[idx] as Dictionary).duplicate()
+		var day := int(copy["day"])
+		copy["gate"] = moved["gate"]
+		copy["stand_id"] = stand_id
+		copy["stand"] = stand
+		copy["starts"] = FlightTimetable.starts_for(moved, day, epoch)
+		copy["arriving_passengers"] = FlightTimetable.arriving_passengers_for(
+			moved, day, copy["id"]
+		)
+		out[idx] = copy
+	out.sort_custom(FlightTimetable.flight_before)
+	return out
+
+
 func _resolve_move(
-	contract: Dictionary, target_id: String, contracts: Array[Dictionary], grounds: Dictionary
+	contract: Dictionary,
+	target_id: String,
+	contracts: Array[Dictionary],
+	grounds: Dictionary,
+	include_scheduled := false
 ) -> Dictionary:
 	var is_bus_repair := (
 		BusGatePairing.is_remote_contract(contract) and bus_gate_ids().has(target_id)
@@ -1899,7 +1951,15 @@ func _resolve_move(
 		problem = "gate %s takes no %s plane" % [stand_id, contract["plane_size"]]
 	else:
 		problem = FlightContract.assignment_problem(stand_id, ground["stand"])
-	var check_contract := _move_check_contract(contract)
+	var moving_indices: Array[int] = []
+	var min_moving_day := -1
+	if problem == "" and include_scheduled:
+		var template := _at_gate(contract, target_id, grounds, stand_id)
+		moving_indices = _moving_scheduled_indices(String(contract["id"]), template)
+		for idx in moving_indices:
+			var d := int(_flights[idx]["day"])
+			min_moving_day = d if min_moving_day < 0 else mini(min_moving_day, d)
+	var check_contract := _move_check_contract(contract, min_moving_day)
 	var paired_gate := target_id
 	if problem == "" and is_remote_target:
 		problem = _stand_only_clash(check_contract, stand_id, ground["stand"], contracts)
@@ -1924,17 +1984,27 @@ func _resolve_move(
 				paired_gate = paired["gate"]
 				problem = paired["clash"] if paired_gate == "" else ""
 	if problem != "":
-		return {"contract": {}, "problem": problem}
+		return {"contract": {}, "flights": [], "problem": problem}
 	var moved := _at_gate(contract, paired_gate, grounds, stand_id)
 	var check_moved := _at_gate(check_contract, paired_gate, grounds, stand_id)
-	problem = _stand_or_gate_problem(check_moved, contracts, moved)
+	problem = _stand_or_gate_problem(check_moved, contracts, check_moved)
+	var trial_flights: Array[Dictionary] = []
 	if problem == "":
+		var from_day := int(_next_day[contract["id"]])
+		for idx in moving_indices:
+			from_day = mini(from_day, int(_flights[idx]["day"]))
+		if not moving_indices.is_empty():
+			trial_flights = _updated_flights_for_move(
+				moved, stand_id, ground["stand"], moving_indices
+			)
 		var refusal := _contracts_refusal(
-			_replaced(contracts, moved), moved, _next_day[contract["id"]], grounds
+			_replaced(contracts, moved), moved, from_day, grounds, [], false, trial_flights
 		)
 		if not refusal.is_empty():
 			problem = _ground_text(refusal)
-	return {"contract": moved if problem == "" else {}, "problem": problem}
+	return {
+		"contract": moved if problem == "" else {}, "flights": trial_flights, "problem": problem
+	}
 
 
 ## The taxi refusal ({"id", "reason"}) of the world with `contracts` in place
@@ -1950,10 +2020,13 @@ func _contracts_refusal(
 	from_day: int,
 	grounds: Dictionary,
 	also := [],
-	trial := false
+	trial := false,
+	override_flights: Array[Dictionary] = []
 ) -> Dictionary:
 	var world := _world(grounds)
 	world["contracts"] = contracts
+	if not override_flights.is_empty():
+		world["flights"] = override_flights
 	var start_day: Dictionary = _start_day.duplicate()
 	var next_day: Dictionary = _next_day.duplicate()
 	for contract: Dictionary in contracts:

@@ -62,6 +62,9 @@ const TOGGLE_LEFT := float(HudLayout.MARGIN + HudLayout.TOGGLE_W + HudLayout.GAP
 var _toggle := Button.new()
 var _sheet := PanelContainer.new()
 var _day_label := Label.new()
+var _today_btn := Button.new()
+var _tomorrow_btn := Button.new()
+var _day_offset := 0
 var _hours := Control.new()
 var _rows := VBoxContainer.new()
 var _scroll := ScrollContainer.new()
@@ -104,6 +107,7 @@ func _ready() -> void:
 	add_child(_drag)
 	if flights != null:
 		flights.planning_changed.connect(_mark_dirty)
+		flights.flights_changed.connect(_mark_dirty)
 		flights.occurrence_added.connect(_on_flight_event)
 		flights.contract_ended.connect(_on_flight_event)
 		flights.snapshot_loaded.connect(_on_snapshot_loaded)
@@ -124,6 +128,8 @@ func _retranslate() -> void:
 	var close_btn := _sheet.find_child("PlannerClose", true, false) as Button
 	if close_btn != null:
 		close_btn.text = tr("Close")
+	_today_btn.text = tr("Today")
+	_tomorrow_btn.text = tr("Tomorrow")
 	for band in peak_bands():
 		var peak_lbl := _sheet.find_child("PeakLabel_%s" % band["wave"], true, false) as Label
 		if peak_lbl != null:
@@ -210,6 +216,8 @@ func close() -> void:
 	if not _sheet.visible:
 		return
 	_sheet.visible = false
+	_day_offset = 0
+	_sync_day_buttons()
 	_deselect()
 
 
@@ -270,9 +278,14 @@ func selected_contract() -> String:
 	return _selected
 
 
-## The day the grid shows: the clock's.
+## The day the grid shows: today or tomorrow.
 func shown_day() -> int:
 	return _shown_day
+
+
+## 0 when viewing Today, 1 when viewing Tomorrow.
+func day_offset() -> int:
+	return _day_offset
 
 
 ## How many times the grid was rebuilt, for tests.
@@ -379,6 +392,23 @@ func _build_header() -> HBoxContainer:
 	_day_label.theme_type_variation = &"HudHint"
 	_day_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_day_label)
+	var day_tabs := HBoxContainer.new()
+	day_tabs.name = "PlannerDayTabs"
+	day_tabs.add_theme_constant_override("separation", 4)
+	_today_btn.name = "PlannerToday"
+	_today_btn.text = tr("Today")
+	_today_btn.toggle_mode = true
+	_today_btn.focus_mode = Control.FOCUS_NONE
+	_today_btn.pressed.connect(_set_day_offset.bind(0))
+	day_tabs.add_child(_today_btn)
+	_tomorrow_btn.name = "PlannerTomorrow"
+	_tomorrow_btn.text = tr("Tomorrow")
+	_tomorrow_btn.toggle_mode = true
+	_tomorrow_btn.focus_mode = Control.FOCUS_NONE
+	_tomorrow_btn.pressed.connect(_set_day_offset.bind(1))
+	day_tabs.add_child(_tomorrow_btn)
+	header.add_child(day_tabs)
+	_sync_day_buttons()
 	var close_btn := Button.new()
 	close_btn.name = "PlannerClose"
 	close_btn.text = tr("Close")
@@ -386,6 +416,27 @@ func _build_header() -> HBoxContainer:
 	close_btn.pressed.connect(close)
 	header.add_child(close_btn)
 	return header
+
+
+func _sync_day_buttons() -> void:
+	var on_today := _day_offset == 0
+	_today_btn.set_pressed_no_signal(on_today)
+	_tomorrow_btn.set_pressed_no_signal(not on_today)
+	_today_btn.theme_type_variation = &"HudButtonTeal" if on_today else &"HudButtonCompact"
+	_tomorrow_btn.theme_type_variation = &"HudButtonCompact" if on_today else &"HudButtonTeal"
+
+
+func _set_day_offset(offset: int) -> void:
+	var clamped := clampi(offset, 0, 1)
+	if clamped == _day_offset:
+		_sync_day_buttons()
+		return
+	_day_offset = clamped
+	_sync_day_buttons()
+	_deselect()
+	_message.text = ""
+	_dirty = true
+	_refresh()
 
 
 func _build_peak_row() -> HBoxContainer:
@@ -464,14 +515,18 @@ func _on_tool_changed(_tool: BuildMode.Tool) -> void:
 func _refresh() -> void:
 	if flights == null or clock == null:
 		return
-	var day := GameCalendar.day_of(clock.tick, clock.epoch)
+	var day := GameCalendar.day_of(clock.tick, clock.epoch) + _day_offset
 	var rows := FlightPlannerModel.rows_for_day(flights, day)
 	if _dirty or day != _shown_day or rows != _shown:
 		_dirty = false
 		_shown = rows
 		_shown_day = day
 		_rebuild()
-	var now := float(GameCalendar.tick_of_day(clock.tick, clock.epoch)) / GameCalendar.TICKS_PER_DAY
+	var now := (
+		float(GameCalendar.tick_of_day(clock.tick, clock.epoch)) / GameCalendar.TICKS_PER_DAY
+		if _day_offset == 0
+		else -1.0
+	)
 	for each in _tracks:
 		each.now = now
 
@@ -562,6 +617,8 @@ func _make_bar(bar: Dictionary) -> Button:
 	var key: String = bar["contract"] if bar["contract"] != "" else bar["flight"]
 	button.name = "Bar_%s_%d" % [key, bar["day"]]
 	var bus_gate := String(bar.get("bus_gate", ""))
+	var next_gate := String(bar.get("next_gate", ""))
+	var next_bus := String(bar.get("next_bus_gate", ""))
 	var full_label := (
 		tr("{label} · Bus {gate}").format({"label": bar["label"], "gate": bus_gate})
 		if bus_gate != ""
@@ -572,6 +629,10 @@ func _make_bar(bar: Dictionary) -> Button:
 		if bus_gate != ""
 		else String(bar["place"])
 	)
+	if next_gate != "":
+		full_label = "%s · %s" % [full_label, _next_gate_suffix(next_gate, next_bus)]
+		short_label = "%s %s" % [short_label, tr("→ {gate}").format({"gate": next_gate})]
+		button.set_meta(&"next_gate", next_gate)
 	button.text = full_label
 	button.set_meta(FULL_TEXT, full_label)
 	button.set_meta(SHORT_TEXT, short_label)
@@ -665,6 +726,10 @@ func _bar_tooltip(bar: Dictionary) -> String:
 		if bus_gate != ""
 		else tr("{label}{airline}\nGate {gate}, held {from} to {to}").format(where_args)
 	)
+	var next_gate := String(bar.get("next_gate", ""))
+	if next_gate != "":
+		var next_bus := String(bar.get("next_bus_gate", ""))
+		base = "%s\n%s" % [base, _tomorrow_move_line(next_gate, next_bus)]
 	if _is_hub_bar(bar):
 		base = "%s\n%s" % [base, tr("Hub Contract (+10% fee, +1 low-rating grace day)")]
 	if bar["active"]:
@@ -844,7 +909,7 @@ func _note_bar() -> Dictionary:
 func _hint_text() -> String:
 	return tr(
 		# gdlint:ignore = max-line-length
-		"Click a flight to move it or end its contract, or drag it to another gate. Days already issued keep their gate."
+		"Click a flight to move it or end its contract, or drag it to another gate. Active flights move from tomorrow."
 	)
 
 
@@ -958,44 +1023,86 @@ func _bar_at(pos: Vector2) -> Button:
 
 func _bar_head_text(bar: Dictionary) -> String:
 	var bus_gate := String(bar.get("bus_gate", ""))
+	var head := ""
 	if bus_gate != "":
-		return tr("{label}  Remote {gate} · Bus {bus}", "remote stand name").format(
+		head = tr("{label}  Remote {gate} · Bus {bus}", "remote stand name").format(
 			{"label": bar["label"], "gate": bar["gate"], "bus": bus_gate}
 		)
-	return tr("{label}  Gate {gate}", "gate name").format(
-		{"label": bar["label"], "gate": bar["gate"]}
-	)
+	else:
+		head = tr("{label}  Gate {gate}", "gate name").format(
+			{"label": bar["label"], "gate": bar["gate"]}
+		)
+	var next_gate := String(bar.get("next_gate", ""))
+	if next_gate != "":
+		var next_bus := String(bar.get("next_bus_gate", ""))
+		return "%s · %s" % [head, _tomorrow_move_line(next_gate, next_bus)]
+	return head
+
+
+func _next_gate_suffix(next_gate: String, next_bus: String) -> String:
+	if next_bus != "":
+		return tr("→ Remote {stand} (Bus {bus}) tomorrow").format(
+			{"stand": next_gate, "bus": next_bus}
+		)
+	if BusGatePairing.is_remote_stand_id(next_gate):
+		return tr("→ Remote {stand} tomorrow").format({"stand": next_gate})
+	return tr("→ Gate {gate} tomorrow").format({"gate": next_gate})
+
+
+func _tomorrow_move_line(next_gate: String, next_bus: String) -> String:
+	if next_bus != "":
+		return tr("Tomorrow → Remote {stand} (Bus {bus})").format(
+			{"stand": next_gate, "bus": next_bus}
+		)
+	if BusGatePairing.is_remote_stand_id(next_gate):
+		return tr("Tomorrow → Remote {stand}").format({"stand": next_gate})
+	return tr("Tomorrow → Gate {gate}").format({"gate": next_gate})
+
+
+func _gate_display_name(gate_id: String) -> String:
+	if BusGatePairing.is_remote_stand_id(gate_id):
+		return tr("Remote {gate}", "remote stand name").format({"gate": gate_id})
+	return tr("Gate {gate}", "gate name").format({"gate": gate_id})
 
 
 func _add_move_choices(bar: Dictionary) -> void:
 	var contract_id: String = bar["contract"]
 	var current := BusGatePairing.stand_id_of(flights.contract_of(contract_id))
-	var other_gates: Array[String] = []
-	for gate_id in flights.all_stand_ids():
-		if gate_id != current:
-			other_gates.append(gate_id)
+	var bar_gate := String(bar["gate"])
+	var split := bar_gate != current
+	var today := GameCalendar.day_of(clock.tick, clock.epoch)
+	var occ := FlightTimetable.occurrence_id(contract_id, today)
+	var today_active := flights.state_of(occ) > FlightSim.State.SCHEDULED
+	if split:
+		var status := Label.new()
+		status.name = "MoveStatus"
+		status.text = tr("Today's flight is active at {today}; future days use {future}.").format(
+			{"today": _gate_display_name(bar_gate), "future": _gate_display_name(current)}
+		)
+		status.theme_type_variation = &"HudHint"
+		status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_actions.add_child(status)
+	var all_stands := flights.all_stand_ids()
 	var note := Label.new()
 	note.name = "MoveNote"
-	if other_gates.is_empty():
+	if all_stands.size() <= 1 and not split:
 		note.text = tr("No other gate exists")
 		note.theme_type_variation = &"HudHint"
 		_actions.add_child(note)
 		return
-	note.text = tr("Move to:")
+	note.text = tr("Move future days to:") if (split or today_active) else tr("Move to:")
 	_actions.add_child(note)
-	for gate_id in other_gates:
-		var problem := flights.reassign_problem(contract_id, gate_id)
+	for gate_id in all_stands:
+		if gate_id == current and not split:
+			continue
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 6)
 		var choice := Button.new()
 		choice.name = "Move_%s" % gate_id
 		choice.text = gate_id
 		choice.focus_mode = Control.FOCUS_NONE
-		if problem == "":
-			choice.pressed.connect(_on_move_pressed.bind(contract_id, gate_id))
-			row.add_child(choice)
-		else:
-			var reason := PlannerDrag.refusal_text(flights, gate_id, problem)
+		if gate_id == current:
+			var reason := tr("Current future gate (tomorrow+)")
 			choice.disabled = true
 			choice.tooltip_text = reason
 			row.add_child(choice)
@@ -1006,6 +1113,23 @@ func _add_move_choices(bar: Dictionary) -> void:
 			why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(why)
+		else:
+			var problem := flights.reassign_problem(contract_id, gate_id)
+			if problem == "":
+				choice.pressed.connect(_on_move_pressed.bind(contract_id, gate_id))
+				row.add_child(choice)
+			else:
+				var reason := PlannerDrag.refusal_text(flights, gate_id, problem)
+				choice.disabled = true
+				choice.tooltip_text = reason
+				row.add_child(choice)
+				var why := Label.new()
+				why.name = "MoveReason_%s" % gate_id
+				why.text = reason
+				why.theme_type_variation = &"HudHint"
+				why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				row.add_child(why)
 		choice.theme_type_variation = GateColours.variation_of(gate_id)
 		_actions.add_child(row)
 
