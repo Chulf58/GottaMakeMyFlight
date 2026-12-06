@@ -185,3 +185,44 @@ func test_the_panel_stacks_above_right_floor_inspect_and_under_hover_tooltip() -
 	assert_bool(tip_rect.intersects(rect)).is_false()
 	assert_bool(tip_rect.intersects(inspect_rect)).is_false()
 	assert_float(tip_rect.end.y).is_less_equal(rect.position.y - float(HudLayout.GAP) + 1.0)
+
+
+func test_the_panel_scrolls_when_constrained_and_restores_natural_height_when_free() -> void:
+	_cafe(Rect2i(3, 3, 2, 2))
+	_mode.set_tool(BuildMode.Tool.NONE)
+	_mode.update_room_focus(_mode.grid.cell_to_world(Vector2i(4, 4)))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var panel := _menu.room_panel()
+	var scroll := panel.find_child("RoomScroll", true, false) as ScrollContainer
+	assert_object(scroll).is_not_null()
+	assert_int(scroll.vertical_scroll_mode).is_equal(ScrollContainer.SCROLL_MODE_DISABLED)
+	assert_float(scroll.custom_minimum_size.y).is_equal(0.0)
+	var natural_h := panel.size.y
+
+	var stack_card := PanelContainer.new()
+	stack_card.add_to_group(BottomDocks.BOTTOM_STACK_GROUP)
+	stack_card.position = Vector2(360.0, 280.0)
+	stack_card.size = Vector2(560.0, 360.0)
+	_port.add_child(stack_card)
+	var floor_card := PanelContainer.new()
+	floor_card.add_to_group(BottomDocks.RIGHT_FLOOR_GROUP)
+	floor_card.position = Vector2(1280.0 - float(HudLayout.MARGIN) - float(HudLayout.RAIL_W), 220.0)
+	floor_card.size = Vector2(float(HudLayout.RAIL_W), 420.0)
+	_port.add_child(floor_card)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var cramped := panel.get_global_rect()
+	assert_int(scroll.vertical_scroll_mode).is_equal(ScrollContainer.SCROLL_MODE_AUTO)
+	assert_float(cramped.position.y).is_greater_equal(TopRow.SHEET_TOP - 0.5)
+	assert_bool(cramped.intersects(stack_card.get_global_rect())).is_false()
+	assert_float(cramped.size.y).is_less(natural_h)
+
+	stack_card.free()
+	floor_card.free()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert_int(scroll.vertical_scroll_mode).is_equal(ScrollContainer.SCROLL_MODE_DISABLED)
+	assert_float(scroll.custom_minimum_size.y).is_equal(0.0)
+	assert_float(panel.size.y).is_equal_approx(natural_h, 1.0)
