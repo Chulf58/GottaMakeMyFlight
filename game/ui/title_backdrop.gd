@@ -95,6 +95,7 @@ var _road_cars: Array[Dictionary] = []
 var _apron_loops: Array[Dictionary] = []
 var _clouds: Array[Dictionary] = []
 var _cloud_material: ShaderMaterial
+var _paving_material: ShaderMaterial
 
 
 func _ready() -> void:
@@ -215,7 +216,15 @@ func _build_ground_and_paving() -> void:
 	var ground_mat := GROUND_MATERIAL.duplicate() as ShaderMaterial
 	ground_mat.set_shader_parameter("runway_half_length", 192.0)
 	ground_mat.set_shader_parameter("show_landside_surround", 0.0)
+	ground_mat.set_shader_parameter("weather_wetness", 0.0)
+	ground_mat.set_shader_parameter("weather_cloud_shadow", 0.0)
+	ground_mat.set_shader_parameter("weather_cloud_offset", Vector2.ZERO)
 	ground_mesh.material = ground_mat
+
+	_paving_material = PAVING_MATERIAL.duplicate() as ShaderMaterial
+	_paving_material.set_shader_parameter("weather_wetness", 0.0)
+	_paving_material.set_shader_parameter("weather_cloud_shadow", 0.0)
+	_paving_material.set_shader_parameter("weather_cloud_offset", Vector2.ZERO)
 
 	var ground := MeshInstance3D.new()
 	ground.name = "Ground"
@@ -252,7 +261,7 @@ func _build_apron_paving_mesh() -> ArrayMesh:
 	for rect in rects:
 		_add_flat_quad(rect, APRON_Y, CONCRETE_UV, verts, normals, uvs, index)
 	var mesh := ArrayMesh.new()
-	_commit_surface(mesh, verts, normals, uvs, index, PAVING_MATERIAL)
+	_commit_surface(mesh, verts, normals, uvs, index, _paving_material)
 	return mesh
 
 
@@ -279,6 +288,14 @@ func _build_apron_markings_mesh() -> ArrayMesh:
 func _build_runway_and_lights() -> void:
 	var runway := Runway.build(Runway.MEDIUM)
 	runway.position = Vector3(0.0, 0.0, RUNWAY_Z)
+	if (
+		runway is MeshInstance3D
+		and (runway as MeshInstance3D).mesh != null
+		and _paving_material != null
+	):
+		var rwy_mesh := (runway as MeshInstance3D).mesh
+		for s in rwy_mesh.get_surface_count():
+			rwy_mesh.surface_set_material(s, _paving_material)
 	_world_root.add_child(runway)
 
 	var marks := MeshInstance3D.new()

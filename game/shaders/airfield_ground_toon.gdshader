@@ -11,6 +11,9 @@ uniform sampler2D ramp_texture : filter_nearest, repeat_disable;
 uniform float light_gain = 1.0;
 uniform float runway_half_length = 192.0;
 uniform float show_landside_surround : hint_range(0.0, 1.0) = 1.0;
+uniform float weather_wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float weather_cloud_shadow : hint_range(0.0, 1.0) = 0.0;
+uniform vec2 weather_cloud_offset = vec2(0.0, 0.0);
 
 uniform vec3 grass_light : source_color = vec3(0.38, 0.56, 0.30);
 uniform vec3 grass_dark : source_color = vec3(0.33, 0.50, 0.26);
@@ -66,6 +69,35 @@ float value_noise(vec2 p) {
 	float c = hash21(i + vec2(0.0, 1.0));
 	float d = hash21(i + vec2(1.0, 1.0));
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float weather_hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float weather_value_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = weather_hash21(i);
+	float b = weather_hash21(i + vec2(1.0, 0.0));
+	float c = weather_hash21(i + vec2(0.0, 1.0));
+	float d = weather_hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float weather_puddle_mask(vec2 xz) {
+	float n_main = weather_value_noise(xz * 0.14 + vec2(4.7, 11.3));
+	float n_fine = weather_value_noise(xz * 0.31 + vec2(19.1, 2.9));
+	return smoothstep(0.56, 0.74, n_main * 0.72 + n_fine * 0.28);
+}
+
+float weather_cloud_mask(vec2 xz) {
+	float c_main = weather_value_noise(xz * 0.011);
+	float c_harm = weather_value_noise(xz * 0.023 + vec2(7.3, 19.1));
+	return smoothstep(0.42, 0.72, c_main * 0.72 + c_harm * 0.28);
 }
 
 float rect_sdf(vec2 p, vec2 bmin, vec2 bmax) {
@@ -237,6 +269,20 @@ void fragment() {
 	col = mix(col, urban_road_edge, road_curb_mask * 0.85);
 	col = mix(col, road_col, road_asphalt_mask);
 
+	if (weather_wetness > 0.001) {
+		float puddle_fade = 1.0 - smoothstep(220.0, 520.0, cam_dist);
+		float puddle = weather_puddle_mask(xz) * puddle_fade;
+		float paved_weight = max(road_asphalt_mask, se_urban_mask * 0.6);
+		float wet_base = mix(0.90, 0.84, paved_weight);
+		float wet_puddle = mix(0.82, 0.76, paved_weight);
+		col *= mix(1.0, mix(wet_base, wet_puddle, puddle), weather_wetness);
+		col = mix(col, col * vec3(0.96, 0.99, 1.03), puddle * weather_wetness * 0.45);
+	}
+	if (weather_cloud_shadow > 0.001) {
+		float cloud_patch = weather_cloud_mask(xz + weather_cloud_offset);
+		col *= mix(1.0, 0.84, cloud_patch * weather_cloud_shadow);
+	}
+
 	ALBEDO = col;
 	METALLIC = 0.0;
 	ROUGHNESS = 1.0;
@@ -247,5 +293,15 @@ void light() {
 	float half_lambert = dot(NORMAL, LIGHT) * 0.495 + 0.5;
 	float lit = clamp(half_lambert * ATTENUATION, 0.0, 1.0);
 	vec3 band = texture(ramp_texture, vec2(lit, 0.5)).rgb;
-	DIFFUSE_LIGHT += LIGHT_COLOR / PI * band * light_gain;
+	vec3 diffuse_term = LIGHT_COLOR / PI * band * light_gain;
+	if (weather_wetness > 0.001) {
+		float puddle = weather_puddle_mask(world_pos.xz);
+		float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+		float fresnel = pow(1.0 - ndotv, 2.2);
+		float ndotl_lit = clamp(dot(normalize(NORMAL), LIGHT), 0.0, 1.0);
+		float sheen = mix(0.04, 0.24, puddle) * mix(0.35, 1.0, fresnel);
+		vec3 glaze = (LIGHT_COLOR / PI) * vec3(0.86, 0.94, 1.0) * (sheen * ndotl_lit * ATTENUATION * weather_wetness);
+		diffuse_term += glaze;
+	}
+	DIFFUSE_LIGHT += diffuse_term;
 }
