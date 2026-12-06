@@ -76,7 +76,7 @@ func test_the_settings_page_holds_incidents_reset_hints_and_back() -> void:
 	var names: Array[String] = []
 	for child in switch.get_parent().get_children():
 		names.append(child.name)
-	assert_array(names).is_equal(["Title", "Incidents", "ResetHints", "Back"])
+	assert_array(names).is_equal(["Title", "Incidents", "ResetHints", "Credits", "Back"])
 	assert_bool(switch.button_pressed).is_false()
 	assert_str(_menu.reset_hints_button().text).is_equal("Reset hints")
 

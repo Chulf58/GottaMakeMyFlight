@@ -307,12 +307,16 @@ func _assert_audio_bar_panel(title: TitleScreen) -> void:
 
 	var bar_rect := bar_panel.get_global_rect()
 	var audio_rect := title.button("Audio").get_global_rect()
+	var credits_rect := title.button("Credits").get_global_rect()
 	var label_rect := lang_label.get_global_rect()
 	var option_rect := title.language_picker.option_button().get_global_rect()
 	assert_bool(bar_rect.encloses(audio_rect)).is_true()
+	assert_bool(bar_rect.encloses(credits_rect)).is_true()
 	assert_bool(bar_rect.encloses(label_rect)).is_true()
 	assert_bool(bar_rect.encloses(option_rect)).is_true()
 	assert_bool(bar_rect.intersects(main_panel.get_global_rect())).is_false()
+	assert_bool(audio_rect.intersects(credits_rect)).is_false()
+	assert_bool(credits_rect.intersects(label_rect)).is_false()
 	assert_bool(audio_rect.intersects(label_rect)).is_false()
 	assert_bool(label_rect.intersects(option_rect)).is_false()
 
