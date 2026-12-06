@@ -1,3 +1,5 @@
+# gdlint:disable = max-file-lines
+# Wiring WeatherCycle + UmbrellaProps into the 1600-line view hub pushes past max-file-lines.
 class_name PassengerViews
 extends Node3D
 ## Draws the passengers with pooled Toon characters. Each tick it records
@@ -75,6 +77,8 @@ const HEAD_RECT_MAX_PX := 96.0
 ## Scene BuildMode owning the runtime BuildView child (main.tscn, as RoofView
 ## and HoverTarget resolve it, since BuildMode creates BuildView in _ready()).
 @export var build_mode: BuildMode
+## Optional scene weather controller driving outdoor umbrellas and rain-hurry gait.
+@export var weather_cycle: WeatherCycle
 
 ## Moves with the selected passenger, for a camera to follow.
 var follow_anchor := Node3D.new()
@@ -101,6 +105,8 @@ var selected_id := 0:
 ## Moved pieces still in use, drawn at their old spot (RelocationGhosts).
 ## Holds no tick: it compares with the sim every frame.
 var ghosts := RelocationGhosts.new()
+## Pooled outdoor rain umbrellas attached via CarryOnProps + CarryArm.
+var umbrellas := UmbrellaProps.new()
 
 ## The need whose icons the Mood overlay shows this frame (NeedIcons.Need), or
 ## MoodOverlay.NO_NEED; draw() sets it for the cluster and crown passes.
@@ -242,6 +248,7 @@ func _ready() -> void:
 	_checked_bags.name = "CheckedSuitcaseViews"
 	add_child(_checked_bags)
 	_props.checked_bags = _checked_bags
+	umbrellas.setup(self)
 	_badge_root = Node3D.new()
 	_badge_root.name = NeedCluster.ROOT
 	add_child(_badge_root)
@@ -260,6 +267,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	umbrellas.teardown()
 	if RenderingServer.frame_pre_draw.is_connected(_on_frame_pre_draw):
 		RenderingServer.frame_pre_draw.disconnect(_on_frame_pre_draw)
 
@@ -397,6 +405,7 @@ func sync(flush_visuals: bool = true) -> void:
 		if not seen.has(id):
 			_release(id)
 	_props.sync()
+	umbrellas.sync(sim, self, _props, weather_cycle)
 	_resteer(steers, fresh)
 	if flush_visuals:
 		_flush_visuals()
@@ -520,6 +529,7 @@ func snap() -> void:
 			_turns.place(id, atan2(heading.x, heading.y))
 	if _checked_bags != null:
 		_checked_bags.snap()
+	umbrellas.snap(_props)
 	draw()
 
 
@@ -603,6 +613,7 @@ func draw() -> void:
 		var show_wish := zoomed_in and (_wishes_on or focused(id)) and not _wish_masked.has(id)
 		NeedIcons.layout(node, bubble, camera, unit, icons_shown, row_mask, show_wish)
 		VipMarker.layout(node, bubble, camera, unit, _badge_lifts.get(id, 0.0))
+	umbrellas.draw(sim, self, _props, weather_cycle)
 	_props.draw()
 	_sync_fidget_frames(now)
 	_markers.draw()
@@ -1192,6 +1203,7 @@ func _release(id: int) -> void:
 	RepackPose.apply(node, 0.0, 0.0, 0)
 	PassengerFidgetPose.reset(node)
 	_fidgets.erase(id)
+	umbrellas.release(id, node, _props)
 	_props.release(id)
 	_turns.release(id)
 	_setoffs.erase(id)
@@ -1221,6 +1233,8 @@ func _compute_pose(node: Node3D, p: Passenger) -> Array:
 	)
 	var moving := (outside and p.apron_mm < p.apron_total_mm()) or p.is_moving()
 	var mm := PassengerSim.RUN_MM if p.late else PassengerSim.WALK_MM
+	if sim.is_rain_hurrying(p):
+		mm = roundi(float(mm) * PassengerSim.RAIN_HURRY_MULT)
 	var activity := ActivityPoses.kind(sim, p)
 	var showering := activity == ActivityPoses.Kind.SHOWER
 	var drawn_step := _at_security(p) or StallCarry.in_doorway(p) or showering

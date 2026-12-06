@@ -173,6 +173,13 @@ const BROWSE_COOLDOWN_TICKS := 600
 ## Share of airside passengers willing to detour past near-door reach or leave
 ## a gate seat to kill time at a bar, restaurant, or cafe.
 const GATE_BROWSE_PERCENT := 60
+## Indoor demand boost multiplier while simulated rain is falling.
+const RAIN_DEMAND_MULT := 1.25
+## Deterministic 5-of-36 beat schedule giving an exact 1.25x hunger rise rate
+## over dry's 4-of-36 (every 9 beats).
+const RAIN_HUNGER_BEATS_MOD := 36
+const RAIN_HUNGER_RISE_MODS := [0, 7, 14, 22, 29]
+const RAIN_GATE_BROWSE_PERCENT := 75
 ## Safety lead before visit.deadline at which a lingering sit-down guest stands
 ## up as COMPLETE so boarding-file growth never turns a lingering stay SHORT.
 const LINGER_SAFETY_TICKS := PassengerSim.BEAT_TICKS
@@ -218,6 +225,7 @@ var deadlines_stale := false
 ## without the unlock controller has no hungry passengers and no cafe to feed
 ## them; a test or probe that needs hunger sets it.
 var hunger_enabled := false
+var weather_cycle: WeatherCycle
 
 var _sim: PassengerSim
 var _set_stage: Callable
@@ -246,6 +254,14 @@ func bind(
 	_layout_dirty = true
 	if not sim.grid.edit_applied.is_connected(_on_edit_applied):
 		sim.grid.edit_applied.connect(_on_edit_applied)
+
+
+func is_raining() -> bool:
+	return weather_cycle != null and weather_cycle.is_sim_raining()
+
+
+func demand_multiplier() -> float:
+	return RAIN_DEMAND_MULT if is_raining() else 1.0
 
 
 func visit_of(passenger_id: int) -> CafeVisit:
@@ -367,9 +383,14 @@ func start_hunger(rng: RandomNumberGenerator) -> int:
 func beat(p: Passenger) -> void:
 	@warning_ignore("integer_division")
 	var beat_number := _sim.tick / PassengerSim.BEAT_TICKS
+	var hunger_due := (
+		posmod(beat_number, RAIN_HUNGER_BEATS_MOD) in RAIN_HUNGER_RISE_MODS
+		if is_raining()
+		else posmod(beat_number, HUNGER_RISE_BEATS) == 0
+	)
 	if not hunger_enabled:
 		p.hunger = 0
-	elif posmod(beat_number, HUNGER_RISE_BEATS) == 0:
+	elif hunger_due:
 		p.hunger = mini(p.hunger + 1, HUNGER_MAX)
 	var visit: CafeVisit = _visits.get(p.id)
 	if visit != null:
@@ -1213,8 +1234,12 @@ func _candidate_browse_reach(q: Passenger) -> int:
 	return _browse_reach_mm(q)
 
 
-static func _is_gate_browser(p: Passenger) -> bool:
-	return WishTable._mix(p.id ^ 0x43414645) % 100 < GATE_BROWSE_PERCENT
+func _browse_percent() -> int:
+	return RAIN_GATE_BROWSE_PERCENT if is_raining() else GATE_BROWSE_PERCENT
+
+
+func _is_gate_browser(p: Passenger) -> bool:
+	return WishTable._mix(p.id ^ 0x43414645) % 100 < _browse_percent()
 
 
 ## Whether some open counter's order spot is within `reach` of `p`, by octile

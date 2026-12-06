@@ -52,6 +52,8 @@ const RUN_MM := 175
 const BRISK_APRON_MM := 270
 ## Brisk deplaning walk speed for non-bus arriving passengers clearing the bridge/apron.
 const DEPLANE_MM := 175
+## Walking pace multiplier when exposed outdoors during simulated rain.
+const RAIN_HURRY_MULT := 1.15
 const CHECKIN_TICKS := 80
 ## The sit clips last 1.2 s.
 const SIT_DOWN_TICKS := 24
@@ -133,6 +135,11 @@ const QUEUE_STAGES := [Passenger.Stage.CHECKIN_QUEUE, Passenger.Stage.SECURITY_Q
 		):
 			baggage.inbound_bag_lost.connect(_on_inbound_bag_lost)
 @export var auto_schedule := true
+@export var weather_cycle: WeatherCycle:
+	set(value):
+		weather_cycle = value
+		if cafes != null:
+			cafes.weather_cycle = value
 
 ## The apron walk after an exit door with no site (a test grid,
 ## OutsideWalks.departure()), world points: a fixed walk the boarding window
@@ -292,6 +299,7 @@ func bind(with_clock: SimClock, with_flights: FlightSim, with_grid: BuildGrid) -
 	routes.bind(grid)
 	security.bins.day = GameCalendar.day_of(tick, SimClock.epoch_of(clock))
 	security.bind(self, _security_admitted, _security_cleared, gates.placed.bind(self))
+	cafes.weather_cycle = weather_cycle
 	cafes.bind(self, _set_stage, _leave_station, _release_seat)
 	toilets.bind(self, _set_stage, _leave_station, _release_seat)
 	grid.set_meta(RoomMove.EXIT_CELLS_META, move_exit_cells)
@@ -887,6 +895,8 @@ func _move(p: Passenger) -> void:
 		speed = maxi(speed, BRISK_APRON_MM)
 	elif p.stage == Passenger.Stage.DEPLANING and not _is_remote_flight(p.flight_id):
 		speed = maxi(speed, DEPLANE_MM)
+	if is_rain_hurrying(p):
+		speed = roundi(float(speed) * RAIN_HURRY_MULT)
 	if files.holds(p.id) or files.waiters.back_mm(p.id) > 0:
 		speed = files.step_of(self, p, speed)
 	elif (
@@ -959,6 +969,55 @@ func _is_remote_flight(flight_id: String) -> bool:
 		and flight_id != ""
 		and BusGatePairing.is_remote_stand_id(flights.flight_stand_id(flight_id))
 	)
+
+
+## Whether `p` is physically outdoors without overhead terminal or jet-bridge cover.
+func is_exposed_outdoors(p: Passenger) -> bool:
+	if p == null:
+		return false
+	var outdoors := false
+	if p.stage == Passenger.Stage.MISSED:
+		outdoors = (
+			p.missed_walking_outside()
+			and not (p.missed_phase == Passenger.MissedPhase.APRON_RETURN and _is_docked_bridge(p))
+		)
+	elif not p.is_done():
+		if p.stage == Passenger.Stage.SPAWNED:
+			outdoors = (
+				(p.apron.size() >= 2 and p.apron_mm < p.apron_total_mm())
+				or (not p.apron.is_empty() and entrance.waiting(p.id))
+			)
+		elif p.stage == Passenger.Stage.APRON:
+			outdoors = (
+				p.apron.size() >= 2 and p.apron_mm < p.apron_total_mm() and not _is_docked_bridge(p)
+			)
+		elif p.walking_outside():
+			outdoors = not (p.stage == Passenger.Stage.DEPLANING and _is_docked_bridge(p))
+	return outdoors and not _apron_point_is_indoor(p)
+
+
+## Whether `p` hurries at `RAIN_HURRY_MULT` in outdoor simulated rain (excludes
+## late runners, docked bridges, and stationary entrance-queue waiters).
+func is_rain_hurrying(p: Passenger) -> bool:
+	if weather_cycle == null or not weather_cycle.is_sim_raining():
+		return false
+	if p == null or p.late or entrance.waiting(p.id):
+		return false
+	return is_exposed_outdoors(p)
+
+
+func _is_docked_bridge(p: Passenger) -> bool:
+	if p.exit_object <= 0 or layout.bus_exits.has(p.exit_object):
+		return false
+	var model := PlaneClasses.flight_model(flights, p.flight_id)
+	return OutsideWalks.docks_at(self, p.exit_object, model)
+
+
+func _apron_point_is_indoor(p: Passenger) -> bool:
+	if grid == null or p.apron.is_empty():
+		return false
+	var cell := grid.world_to_cell(p.apron_position())
+	return grid.in_bounds(cell) and grid.is_indoor(cell)
 
 
 ## Mood and the lateness forecast, once a simulated second per passenger.

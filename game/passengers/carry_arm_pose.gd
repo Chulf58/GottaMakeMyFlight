@@ -179,6 +179,8 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 	var outs := StallCarry.hand_out_degrees(held, now)
 	var walk := walk_share(held, body)
 	var still := unpack_still(held, now)
+	var umbrella_arm := int(body.get_meta(&"umbrella_arm", -1))
+	var umbrella_lift := snappedf(float(body.get_meta(&"umbrella_lift", 0.0)), 0.001)
 	var key := [
 		modes,
 		strap,
@@ -201,6 +203,8 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 		outs,
 		walk,
 		still,
+		umbrella_arm,
+		umbrella_lift,
 	]
 	if held.get("arm_key", []) == key and held.get("arm_body") == body:
 		return
@@ -210,8 +214,15 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 	for side in arms.size():
 		var arm := arms[side] as CarryArm
 		var pulling: bool = modes[side] == Arm.PULL
-		arm.holds = modes[side] == Arm.HAND or pulling or shoulder_holds[side]
-		var default_curl := 1.0 if modes[side] == Arm.HAND or shoulder_holds[side] else 0.0
+		var has_umbrella: bool = (
+			modes[side] == Arm.FREE and not bool(reach_on[side]) and umbrella_arm == side
+		)
+		arm.umbrella = has_umbrella
+		arm.umbrella_lift_m = umbrella_lift if has_umbrella else 0.0
+		arm.holds = modes[side] == Arm.HAND or pulling or shoulder_holds[side] or has_umbrella
+		var default_curl := (
+			1.0 if modes[side] == Arm.HAND or shoulder_holds[side] or has_umbrella else 0.0
+		)
 		arm.grip_curl = checked_curl if side == checked_hand and checked_holds else default_curl
 		arm.active = (
 			modes[side] != Arm.FREE
@@ -219,6 +230,7 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 			or free_tuck > 0.0
 			or reach_on[side]
 			or shoulder_opp_clear[side] > 0.0
+			or has_umbrella
 		)
 		var pull_out := lerpf(PULL_OUT_DEGREES, 2.0, pull_tuck[side])
 		arm.angle_degrees = pull_out if pulling else outs[side]
@@ -265,7 +277,11 @@ static func pose_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: 
 					arm.front_weight = total_w
 				else:
 					arm.front_half_width = BoothCarry.free_hand_width(free_beside > 0, free_tuck)
-					arm.front_weight = maxf(held["weight"] if free_beside > 0 else 0.0, free_tuck)
+					arm.front_weight = (
+						0.0
+						if has_umbrella
+						else maxf(held["weight"] if free_beside > 0 else 0.0, free_tuck)
+					)
 		CarrySwap.pose_arm(arm, swaps[side], held["weight"], outs[side], pull_out)
 		# The set twist with the pull while walking, eased in and out with a
 		# swap's share and with the walk clip's crossfade.
@@ -407,6 +423,8 @@ static func arms_off(props: CarryOnProps, body: Node3D) -> void:
 	for arm: CarryArm in rig["arms"]:
 		arm.active = false
 		arm.holds = false
+		arm.umbrella = false
+		arm.umbrella_lift_m = 0.0
 		arm.front_weight = 0.0
 		arm.rest_twist_weight = 0.0
 		arm.reach_weight = 0.0

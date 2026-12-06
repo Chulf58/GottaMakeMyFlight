@@ -719,6 +719,119 @@ func bar_gap_of(id: int, index: int) -> float:
 	return (node.global_transform * bar).distance_to(grip_of(body, held["hands"][index]))
 
 
+## Returns an unencumbered arm side (`0` right `.R` preferred, `1` left `.L`
+## fallback, `-1` if neither is free) for an upright outdoor umbrella hold.
+## Read-only against carry-on bags, checked bags, SHOULDER worn_side(), front
+## carry, CarryLead reaches, airstairs, and seated/stowed poses.
+func free_arm_for_umbrella(id: int, p: Passenger, check_views: Node = null) -> int:
+	if _umbrella_pose_blocked(p):
+		return -1
+	var held: Dictionary = _held.get(id, {})
+	if _carrying_in_front(p, held):
+		return -1
+	var busy := [false, false]
+	_mark_busy_umbrella_arms(id, p, held, check_views, busy)
+	if not busy[0]:
+		return 0
+	return 1 if not busy[1] else -1
+
+
+func _umbrella_pose_blocked(p: Passenger) -> bool:
+	if p == null or sim == null:
+		return true
+	var blocked_stage := (
+		StageKinds.pose(p.stage) != StageKinds.Pose.UPRIGHT
+		or ActivityPoses.kind(sim, p) != ActivityPoses.Kind.NONE
+		or p.stage == Passenger.Stage.ON_BUS
+		or (
+			p.stage
+			in [
+				Passenger.Stage.SECURITY_QUEUE,
+				Passenger.Stage.SECURITY,
+				Passenger.Stage.TOILET_WALK,
+			]
+		)
+		or StallCarry.in_stall(p)
+		or StallCarry.in_doorway(p)
+	)
+	if blocked_stage:
+		return true
+	if p.stage in [Passenger.Stage.APRON, Passenger.Stage.DEPLANING] and p.apron.size() >= 2:
+		var ground_y := float(sim.site.apron_height) if sim.site != null else 0.0
+		return p.apron_position().y > ground_y + 0.35
+	return false
+
+
+func _carrying_in_front(p: Passenger, held: Dictionary) -> bool:
+	var now := _now()
+	if (
+		bool(held.get("front", false))
+		or CarryHand.front_weight(held, now) > 0.01
+		or BoothCarry.tuck_weight(held, now) > 0.01
+	):
+		return true
+	return SecurityLooks.carry_front(sim, p)
+
+
+func _mark_busy_umbrella_arms(
+	_id: int, p: Passenger, held: Dictionary, check_views: Node, busy: Array
+) -> void:
+	var checked_hand := int(held.get("checked_hand", SecurityLooks.checked_hand(sim, p)))
+	if checked_hand == 0 or checked_hand == 1:
+		busy[checked_hand] = true
+	var reach_on: Array = held.get("reach_on", [false, false])
+	for s in mini(2, reach_on.size()):
+		if bool(reach_on[s]):
+			busy[s] = true
+	var now := _now()
+	if not held.is_empty():
+		var homes: Array = held.get("homes", [])
+		var kinds: Array = held.get("kinds", [])
+		var hands: Array = held.get("hands", [])
+		var bags: Array = held.get("bags", [])
+		for i in homes.size():
+			var kind: SecurityLooks.Kind = kinds[i]
+			var hand := int(hands[i])
+			var bag: Dictionary = bags[i] if i < bags.size() else {}
+			var carry: SecurityLooks.Carry = bag.get("carry", SecurityLooks.KIND_CARRY[kind])
+			var lweights: Array = bag.get("lead", {}).get("weights", [])
+			for s in mini(2, lweights.size()):
+				if float(lweights[s]) > 0.01:
+					busy[s] = true
+			if homes[i] == SecurityLooks.Home.HAND:
+				if carry == SecurityLooks.Carry.SHOULDER:
+					busy[SecurityLooks.worn_side(i)] = true
+					if hand == 0 or hand == 1:
+						busy[hand] = true
+				elif carry == SecurityLooks.Carry.HAND or carry == SecurityLooks.Carry.PULL:
+					if hand == 0 or hand == 1:
+						busy[hand] = true
+			elif CarryPlace.leading(bag, now) or CarryPlace.progress_of(bag, now) < 1.0:
+				if hand == 0 or hand == 1:
+					busy[hand] = true
+	else:
+		for i in mini(p.carry_on, 2):
+			var kind := SecurityLooks.bag_kind_for(sim, p, i)
+			var carry: SecurityLooks.Carry = SecurityLooks.KIND_CARRY[kind]
+			if carry == SecurityLooks.Carry.SHOULDER:
+				busy[SecurityLooks.worn_side(i)] = true
+			elif carry == SecurityLooks.Carry.HAND or carry == SecurityLooks.Carry.PULL:
+				var hand := SecurityLooks.hand_of(sim, p, i)
+				if checked_hand >= 0 and hand == checked_hand:
+					hand = 1 - checked_hand
+				if hand == 0 or hand == 1:
+					busy[hand] = true
+	if check_views != null and check_views.has_method(&"node_for"):
+		var body := check_views.call(&"node_for", p.id) as Node3D
+		if body != null and body.has_meta(&"carry_rig"):
+			var arms: Array = body.get_meta(&"carry_rig").get("arms", [])
+			for s in mini(2, arms.size()):
+				var arm := arms[s] as CarryArm
+				if arm != null and arm.active and not arm.umbrella:
+					if arm.holds or arm.front_weight > 0.01 or arm.reach_weight > 0.01:
+						busy[s] = true
+
+
 ## Whether roller `index` of passenger `id` is going between the hand and the
 ## pull by its grip bar now (CarryHand.swap_transform).
 func swapping(id: int, index: int) -> bool:
