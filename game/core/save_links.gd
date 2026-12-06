@@ -530,6 +530,7 @@ static func _ramp_problem(
 			or shuttle.phase == BaggageShuttle.Phase.TRANSFER_OUT
 			or shuttle.phase == BaggageShuttle.Phase.WAIT_BAGS_OUT
 			or shuttle.phase == BaggageShuttle.Phase.TRANSFER_IN
+			or (shuttle.inbound and shuttle.phase == BaggageShuttle.Phase.RETURNING)
 		)
 		if shuttle.driver_staff_id == 0 and is_paused_phase and not has_available_ramp:
 			continue
