@@ -37,18 +37,26 @@ const float PAD_HALF_WIDTH = 12.0;
 const float PAD_CLEAR_MARGIN = 0.6;
 
 const vec2 SE_URBAN_MIN = vec2(147.0, -2.0);
-const vec2 SE_URBAN_MAX = vec2(333.0, 122.0);
+const vec2 SE_URBAN_MAX = vec2(455.0, 206.0);
 const float SE_URBAN_FEATHER = 6.0;
 
 const float SPUR_CENTER_X = 172.0;
 const float SPUR_HALF_WIDTH = 4.5;
 const float SPUR_Z_MIN = -40.5;
-const float SPUR_Z_MAX = 92.0;
+const float SPUR_Z_MAX = 168.0;
+const float AVE_X_2 = 246.0;
+const float AVE_X_3 = 320.0;
+const float AVE_X_4 = 394.0;
+const float AVE_HALF_WIDTH = 3.75;
+const float AVE_Z_MIN = 12.0;
+const float AVE_Z_MAX = 164.0;
 const float CROSS_X_MIN = 152.0;
-const float CROSS_X_MAX = 313.0;
+const float CROSS_X_MAX = 436.0;
 const float CROSS_Z_1 = 12.0;
 const float CROSS_Z_2 = 50.0;
 const float CROSS_Z_3 = 88.0;
+const float CROSS_Z_4 = 126.0;
+const float CROSS_Z_5 = 164.0;
 const float CROSS_HALF_WIDTH = 4.0;
 const float ROAD_CURB_WIDTH = 1.4;
 
@@ -120,6 +128,40 @@ float south_pads_sdf(vec2 xz) {
 	d = min(d, rect_sdf(xz, vec2(88.0 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(88.0 + PAD_HALF_WIDTH, -5.5)));
 	d = min(d, rect_sdf(xz, vec2(116.0 - PAD_HALF_WIDTH, SOUTH_VERGE_Z_MIN), vec2(116.0 + PAD_HALF_WIDTH, -5.5)));
 	return d;
+}
+
+float crosswalk_bars(vec2 xz, vec2 center, float ave_hw) {
+	float dx = abs(xz.x - center.x);
+	float dz = abs(xz.y - center.y);
+	float ns_band = step(4.3, dz) * step(dz, 6.9) * step(dx, ave_hw - 0.55);
+	float ns_stripes = step(0.46, fract((xz.x - center.x) / 1.1));
+	float ew_band = step(ave_hw + 0.55, dx) * step(dx, ave_hw + 3.15) * step(dz, CROSS_HALF_WIDTH - 0.55);
+	float ew_stripes = step(0.46, fract((xz.y - center.y) / 1.1));
+	return max(ns_band * ns_stripes, ew_band * ew_stripes);
+}
+
+float main_intersection_crosswalks(vec2 xz) {
+	float ix = SPUR_CENTER_X;
+	float ihw = SPUR_HALF_WIDTH;
+	if (abs(xz.x - AVE_X_2) < abs(xz.x - ix)) {
+		ix = AVE_X_2;
+		ihw = AVE_HALF_WIDTH;
+	}
+	if (abs(xz.x - AVE_X_3) < abs(xz.x - ix)) {
+		ix = AVE_X_3;
+		ihw = AVE_HALF_WIDTH;
+	}
+	float iz = CROSS_Z_1;
+	if (abs(xz.y - CROSS_Z_2) < abs(xz.y - iz)) {
+		iz = CROSS_Z_2;
+	}
+	if (abs(xz.y - CROSS_Z_3) < abs(xz.y - iz)) {
+		iz = CROSS_Z_3;
+	}
+	if (abs(xz.y - CROSS_Z_4) < abs(xz.y - iz)) {
+		iz = CROSS_Z_4;
+	}
+	return crosswalk_bars(xz, vec2(ix, iz), ihw);
 }
 
 void vertex() {
@@ -200,7 +242,7 @@ void fragment() {
 	col = mix(col, shoulder_turf, verge_mask * verge_turf_z * 0.68);
 	col = mix(col, gravel_col, verge_mask * verge_gravel_z * 0.52);
 
-	// Distant SE Toon City urban parcel blocks strictly in x in (140, 340), z in (-15, 130),
+	// Distant SE Toon City urban parcel blocks strictly in x in (140, 462), z in (-15, 213),
 	// completely clear of airfield_mask's z = -30..-8 feathering.
 	float se_urban_d = rect_sdf(xz, SE_URBAN_MIN, SE_URBAN_MAX);
 	float se_urban_mask = (1.0 - smoothstep(0.0, SE_URBAN_FEATHER, se_urban_d)) * show_landside_surround;
@@ -225,8 +267,8 @@ void fragment() {
 	parcel_col = mix(parcel_col, urban_lawn, outer_lawn_fade * 0.85);
 	col = mix(col, parcel_col, se_urban_mask);
 
-	// SE connecting road-spur (x = 172.0, ~9 m wide, z = -40.5..92.0) and cross-streets
-	// inside x in [150.0, 315.0], z in [5.0, 95.0], leaving z < -40.5 untouched.
+	// SE connecting road-spur (x = 172.0, ~9 m wide, z = -40.5..168.0), 3 avenues (x = 246/320/394),
+	// and 5 cross-streets inside x in [152.0, 436.0], leaving z < -40.5 untouched.
 	float spur_north_gate = smoothstep(SPUR_Z_MIN, -40.15, xz.y);
 	float spur_flare = (1.0 - smoothstep(SPUR_Z_MIN, -36.5, xz.y)) * 1.8;
 	float spur_hw = SPUR_HALF_WIDTH + spur_flare;
@@ -234,8 +276,14 @@ void fragment() {
 	float d_cross1 = rect_sdf(xz, vec2(CROSS_X_MIN, CROSS_Z_1 - CROSS_HALF_WIDTH), vec2(CROSS_X_MAX, CROSS_Z_1 + CROSS_HALF_WIDTH));
 	float d_cross2 = rect_sdf(xz, vec2(CROSS_X_MIN, CROSS_Z_2 - CROSS_HALF_WIDTH), vec2(CROSS_X_MAX, CROSS_Z_2 + CROSS_HALF_WIDTH));
 	float d_cross3 = rect_sdf(xz, vec2(CROSS_X_MIN, CROSS_Z_3 - CROSS_HALF_WIDTH), vec2(CROSS_X_MAX, CROSS_Z_3 + CROSS_HALF_WIDTH));
-	float d_ns2 = rect_sdf(xz, vec2(246.0 - 3.75, CROSS_Z_1), vec2(246.0 + 3.75, CROSS_Z_3));
-	float d_road = min(d_spur, min(min(d_cross1, d_cross2), min(d_cross3, d_ns2)));
+	float d_cross4 = rect_sdf(xz, vec2(CROSS_X_MIN, CROSS_Z_4 - CROSS_HALF_WIDTH), vec2(CROSS_X_MAX, CROSS_Z_4 + CROSS_HALF_WIDTH));
+	float d_cross5 = rect_sdf(xz, vec2(CROSS_X_MIN, CROSS_Z_5 - CROSS_HALF_WIDTH), vec2(CROSS_X_MAX, CROSS_Z_5 + CROSS_HALF_WIDTH));
+	float d_ns2 = rect_sdf(xz, vec2(AVE_X_2 - AVE_HALF_WIDTH, AVE_Z_MIN), vec2(AVE_X_2 + AVE_HALF_WIDTH, AVE_Z_MAX));
+	float d_ns3 = rect_sdf(xz, vec2(AVE_X_3 - AVE_HALF_WIDTH, AVE_Z_MIN), vec2(AVE_X_3 + AVE_HALF_WIDTH, AVE_Z_MAX));
+	float d_ns4 = rect_sdf(xz, vec2(AVE_X_4 - AVE_HALF_WIDTH, AVE_Z_MIN), vec2(AVE_X_4 + AVE_HALF_WIDTH, AVE_Z_MAX));
+	float d_cross_all = min(min(d_cross1, d_cross2), min(d_cross3, min(d_cross4, d_cross5)));
+	float d_ave_all = min(d_ns2, min(d_ns3, d_ns4));
+	float d_road = min(d_spur, min(d_cross_all, d_ave_all));
 
 	float road_curb_mask = (1.0 - smoothstep(ROAD_CURB_WIDTH - 0.25, ROAD_CURB_WIDTH, d_road)) * spur_north_gate * show_landside_surround;
 	float road_asphalt_mask = (1.0 - smoothstep(-0.15, 0.20, d_road)) * spur_north_gate * show_landside_surround;
@@ -243,9 +291,11 @@ void fragment() {
 	vec3 road_col = urban_road_asphalt * (1.0 + road_grain);
 
 	float spur_clear_jct = (
-		smoothstep(4.2, 5.2, abs(xz.y - CROSS_Z_1))
-		* smoothstep(4.2, 5.2, abs(xz.y - CROSS_Z_2))
-		* smoothstep(4.2, 5.2, abs(xz.y - CROSS_Z_3))
+		smoothstep(7.0, 8.0, abs(xz.y - CROSS_Z_1))
+		* smoothstep(7.0, 8.0, abs(xz.y - CROSS_Z_2))
+		* smoothstep(7.0, 8.0, abs(xz.y - CROSS_Z_3))
+		* smoothstep(7.0, 8.0, abs(xz.y - CROSS_Z_4))
+		* smoothstep(4.2, 5.2, abs(xz.y - CROSS_Z_5))
 	);
 	float spur_dash_line = (
 		(1.0 - smoothstep(0.10, 0.22, abs(xz.x - SPUR_CENTER_X)))
@@ -254,8 +304,24 @@ void fragment() {
 		* step(0.45, fract(xz.y / 6.0))
 		* spur_clear_jct
 	);
-	float cross_z_min_dist = min(abs(xz.y - CROSS_Z_1), min(abs(xz.y - CROSS_Z_2), abs(xz.y - CROSS_Z_3)));
-	float cross_clear_jct = smoothstep(4.8, 5.8, abs(xz.x - SPUR_CENTER_X)) * smoothstep(4.0, 5.0, abs(xz.x - 246.0));
+	float ave_x_min_dist = min(abs(xz.x - AVE_X_2), min(abs(xz.x - AVE_X_3), abs(xz.x - AVE_X_4)));
+	float ave_dash_line = (
+		(1.0 - smoothstep(0.10, 0.22, ave_x_min_dist))
+		* smoothstep(AVE_Z_MIN + 2.0, AVE_Z_MIN + 4.0, xz.y)
+		* (1.0 - smoothstep(AVE_Z_MAX - 4.0, AVE_Z_MAX - 2.0, xz.y))
+		* step(0.45, fract(xz.y / 6.0))
+		* spur_clear_jct
+	);
+	float cross_z_min_dist = min(
+		min(abs(xz.y - CROSS_Z_1), abs(xz.y - CROSS_Z_2)),
+		min(abs(xz.y - CROSS_Z_3), min(abs(xz.y - CROSS_Z_4), abs(xz.y - CROSS_Z_5)))
+	);
+	float cross_clear_jct = (
+		smoothstep(7.8, 8.8, abs(xz.x - SPUR_CENTER_X))
+		* smoothstep(7.0, 8.0, abs(xz.x - AVE_X_2))
+		* smoothstep(7.0, 8.0, abs(xz.x - AVE_X_3))
+		* smoothstep(4.0, 5.0, abs(xz.x - AVE_X_4))
+	);
 	float cross_dash_line = (
 		(1.0 - smoothstep(0.10, 0.22, cross_z_min_dist))
 		* smoothstep(CROSS_X_MIN + 2.0, CROSS_X_MIN + 4.0, xz.x)
@@ -263,8 +329,10 @@ void fragment() {
 		* step(0.45, fract(xz.x / 6.0))
 		* cross_clear_jct
 	);
-	float road_dash = max(spur_dash_line, cross_dash_line) * detail_fade * 0.72;
+	float road_dash = max(max(spur_dash_line, ave_dash_line), cross_dash_line) * detail_fade * 0.72;
 	road_col = mix(road_col, urban_road_dash, road_dash);
+	float road_crosswalk = main_intersection_crosswalks(xz) * detail_fade * 0.78;
+	road_col = mix(road_col, vec3(0.86, 0.85, 0.81), road_crosswalk);
 
 	col = mix(col, urban_road_edge, road_curb_mask * 0.85);
 	col = mix(col, road_col, road_asphalt_mask);

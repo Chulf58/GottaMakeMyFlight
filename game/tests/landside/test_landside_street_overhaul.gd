@@ -17,6 +17,43 @@ const SE_BUILDING_KINDS := [
 	"skyscraper_1a",
 	"skyscraper_2a",
 ]
+const SE_CAR_KINDS := [
+	"car_3b",
+	"car_6e",
+	"car_7d",
+	"car_14d",
+	"tp_suv_01a",
+	"tp_suv_01b",
+	"tp_suv_01c",
+	"tp_taxi_01a",
+	"tp_taxi_01b",
+	"tp_taxi_01c",
+	"tp_van_01a",
+	"tp_van_01b",
+	"tp_van_01c",
+]
+const SE_FURNITURE_KINDS := [
+	"lamp_ped",
+	"lamp_hwy",
+	"bench",
+	"trash",
+	"tc_umbrella_1a",
+	"tc_umbrella_2a",
+	"tc_bicycle_stand_1a",
+	"tc_hydrant_1a",
+	"plant_pot_1a",
+	"plant_pot_2a",
+	"metal_fence",
+	"billboard_small",
+	"billboard_large",
+	"signpost",
+	"tree_4a",
+	"tree_5a",
+	"tree_5d",
+	"tree_1c",
+	"bush_1b",
+	"bush_2b",
+]
 
 
 func test_vehicle_endpoints_sit_inside_tiled_highway_extensions() -> void:
@@ -166,7 +203,7 @@ func test_landside_places_mounts_dressing_clear_of_protected_footprints() -> voi
 			bad.append("woodland out of corridor x=%.1f" % wp.x)
 		if wp.z > -56.4 and wp.z < -35.8:
 			bad.append("woodland too close to road at (%.1f, %.1f)" % [wp.x, wp.z])
-		if wp.x > 140.0 and wp.x < 341.0 and wp.z > -10.5 and wp.z < 129.0:
+		if wp.x > 140.0 and wp.x < 465.0 and wp.z > -10.5 and wp.z < 215.0:
 			bad.append("woodland inside SE urban zone at (%.1f, %.1f)" % [wp.x, wp.z])
 
 	var specs := LandsideStreetDressing.prop_specs()
@@ -174,15 +211,21 @@ func test_landside_places_mounts_dressing_clear_of_protected_footprints() -> voi
 
 	var berths := _all_berth_xs()
 	var se_buildings := 0
+	var se_cars := 0
+	var se_tp_cars := 0
+	var se_tinted_glass_surfaces := 0
+	var se_furniture := 0
 	var has_sky1 := false
 	var has_sky2 := false
+	var raw_glass := load(PlaneView.GLASS_MATERIAL_PATH)
 	for i in specs.size():
 		var s: Dictionary = specs[i]
 		var name_s: String = s["name"]
 		var kind_s: String = s["kind"]
 		var pos: Vector3 = s["pos"]
 		var half_p: Vector2 = s["half"]
-		assert_object(dressing.find_child(name_s, true, false)).is_not_null()
+		var prop_node := dressing.find_child(name_s, true, false)
+		assert_object(prop_node).is_not_null()
 
 		# 1. Terminal buildable zone & SIDEWALK_Z kept clear.
 		if pos.z - half_p.y <= TERMINAL_CLEAR_Z:
@@ -229,13 +272,14 @@ func test_landside_places_mounts_dressing_clear_of_protected_footprints() -> voi
 			):
 				bad.append("%s overlaps BirdPerch %d at %s" % [name_s, j, spot])
 
-		# 6. SE urban streets & parcel containment for buildings.
-		if _in_rect(pos, half_p, 166.1, 177.9, -40.5, 92.0):
+		# 6. SE urban streets & parcel containment for buildings, parked cars, and furniture.
+		if _in_rect(pos, half_p, 166.1, 177.9, -40.5, 168.0):
 			bad.append("%s blocks SE collector spur x=172" % name_s)
-		if _in_rect(pos, half_p, 240.85, 251.15, 6.6, 93.4):
-			bad.append("%s blocks SE street x=246" % name_s)
-		for cz in [12.0, 50.0, 88.0]:
-			if _in_rect(pos, half_p, 150.6, 314.4, cz - 5.4, cz + 5.4):
+		for ax in [246.0, 320.0, 394.0]:
+			if _in_rect(pos, half_p, ax - 5.15, ax + 5.15, 6.6, 169.4):
+				bad.append("%s blocks SE avenue x=%.1f" % [name_s, ax])
+		for cz in [12.0, 50.0, 88.0, 126.0, 164.0]:
+			if _in_rect(pos, half_p, 150.6, 437.4, cz - 5.4, cz + 5.4):
 				bad.append("%s blocks SE cross-street z=%.1f" % [name_s, cz])
 
 		if kind_s in SE_BUILDING_KINDS:
@@ -253,6 +297,19 @@ func test_landside_places_mounts_dressing_clear_of_protected_footprints() -> voi
 				bad.append("%s outside SE urban parcel block" % name_s)
 			if not is_equal_approx(pos.y, LandsideStreetDressing.GROUND_Y):
 				bad.append("%s not grounded at GROUND_Y (y=%.2f)" % [name_s, pos.y])
+		elif kind_s in SE_CAR_KINDS and name_s.begins_with("SE_"):
+			se_cars += 1
+			if not is_equal_approx(pos.y, LandsideStreetDressing.GROUND_Y):
+				bad.append("%s car not grounded at GROUND_Y (y=%.2f)" % [name_s, pos.y])
+			if kind_s.begins_with("tp_") and prop_node != null:
+				se_tp_cars += 1
+				se_tinted_glass_surfaces += _check_tp_vehicle_tinted_glass(
+					prop_node, name_s, raw_glass, bad
+				)
+		elif kind_s in SE_FURNITURE_KINDS and name_s.begins_with("SE_"):
+			se_furniture += 1
+			if not is_equal_approx(pos.y, LandsideStreetDressing.GROUND_Y):
+				bad.append("%s furniture not grounded at GROUND_Y (y=%.2f)" % [name_s, pos.y])
 
 		# 7. Props do not collide with one another.
 		for j in range(i + 1, specs.size()):
@@ -265,10 +322,57 @@ func test_landside_places_mounts_dressing_clear_of_protected_footprints() -> voi
 			):
 				bad.append("%s collides with %s" % [name_s, o["name"]])
 
+	print(
+		(
+			"LANDSIDE_DRESSING total=%d buildings=%d cars=%d tp_cars=%d glass=%d furniture=%d"
+			% [
+				specs.size(),
+				se_buildings,
+				se_cars,
+				se_tp_cars,
+				se_tinted_glass_surfaces,
+				se_furniture,
+			]
+		)
+	)
 	assert_array(bad).is_empty()
-	assert_int(se_buildings).is_greater_equal(15)
+	assert_int(se_buildings).is_greater_equal(45)
+	assert_int(se_cars).is_greater_equal(12)
+	assert_int(se_tp_cars).is_greater_equal(12)
+	assert_int(se_tinted_glass_surfaces).is_greater_equal(12)
+	assert_int(se_furniture).is_greater_equal(40)
 	assert_bool(has_sky1).is_true()
 	assert_bool(has_sky2).is_true()
+
+
+func _check_tp_vehicle_tinted_glass(
+	vehicle: Node, vehicle_name: String, raw_glass: Material, bad: Array[String]
+) -> int:
+	var count := 0
+	for child in vehicle.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for surface in mi.mesh.get_surface_count():
+			var base_mat := mi.mesh.surface_get_material(surface)
+			if base_mat == null:
+				continue
+			if (
+				base_mat.resource_name == PlaneView.GLASS_MATERIAL_NAME
+				or base_mat.resource_path == PlaneView.GLASS_MATERIAL_PATH
+			):
+				count += 1
+				var active := mi.get_active_material(surface)
+				var over := mi.get_surface_override_material(surface)
+				if over != PlaneView.TINTED_GLASS_MATERIAL:
+					bad.append(
+						"%s missing tinted glass override on surf %d" % [vehicle_name, surface]
+					)
+				if active != PlaneView.TINTED_GLASS_MATERIAL or active == raw_glass:
+					bad.append("%s retains raw glass on surf %d" % [vehicle_name, surface])
+	if count == 0:
+		bad.append("%s expected >=1 TP_Glass_1A_D surface" % vehicle_name)
+	return count
 
 
 func _all_berth_xs() -> Array[float]:

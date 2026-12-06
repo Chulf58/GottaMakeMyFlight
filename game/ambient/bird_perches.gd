@@ -241,12 +241,16 @@ static func _elevated_from_prop(kind: String, pos: Vector3, rot_y: float) -> Dic
 	var slots: Array[Vector3] = []
 	var cap := 1
 	if kind == "lamp_ped":
+		if absf(pos.x) > MAX_ELEVATED_X:
+			return {}
 		local = LAMP_PED_LOCAL
 	elif kind == "lamp_hwy":
 		if absf(pos.x) > MAX_HWY_LAMP_X:
 			return {}
 		local = LAMP_HWY_LOCAL
 	elif kind == "bench":
+		if absf(pos.x) > MAX_ELEVATED_X:
+			return {}
 		local = BENCH_LOCAL
 		cap = BENCH_SLOTS_LOCAL.size()
 		var center_world := pos + local.rotated(Vector3.UP, rot_y)
