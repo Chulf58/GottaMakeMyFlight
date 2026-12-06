@@ -898,7 +898,7 @@ func _dress_speed_button(button: Button, value: int) -> void:
 		button.tooltip_text = tr("Pause ({key})", "speed button").format({"key": PAUSE_KEY})
 	else:
 		button.tooltip_text = tr("Speed {speed}x ({key})", "speed button").format(
-			{"speed": value, "key": SPEED_KEY_PREFIX + str(value)}
+			{"speed": SimClock.rate_text(value), "key": SPEED_KEY_PREFIX + str(value)}
 		)
 
 
