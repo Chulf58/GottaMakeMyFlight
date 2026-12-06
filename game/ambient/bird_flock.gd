@@ -12,7 +12,8 @@ extends Node3D
 ## (anti-pattern a-per-id-view-record-holding-a-sim-tick-must-start-over-on-l).
 ##
 ## Time: the flock runs on SimClock's time, freezing poses, strolling, flight
-## banking and takeoff puffs when paused, and scaling playback at 3x.
+## banking and takeoff puffs when paused, and scaling playback with
+## clock.speed_multiplier().
 
 const CROW := preload("res://assets/birds/tfp_crow_01.glb")
 const VARIANTS: Array[String] = ["TFP_Crow_01A", "TFP_Crow_01B", "TFP_Crow_01C"]

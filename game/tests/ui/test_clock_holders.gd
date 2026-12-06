@@ -85,7 +85,8 @@ func test_build_mode_then_offers_closing_offers_first_stays_paused() -> void:
 	assert_bool(_clock.paused).is_false()
 	assert_int(_clock.speed).is_equal(3)
 	assert_int(_clock.holds.count()).is_equal(0)
-	assert_int(_ticks_after(0.11)).is_equal(6)
+	var expected_ticks := int(floor(0.11 * SimClock.rate_for(3) * SimClock.TICK_RATE))
+	assert_int(_ticks_after(0.11)).is_equal(expected_ticks)
 
 
 func test_build_mode_then_offers_ending_build_mode_first_stays_paused() -> void:
@@ -178,7 +179,8 @@ func test_an_unlock_reached_while_play_runs_under_offers_waits_for_the_sheet() -
 	_panel.open()
 	_press_speed(3)
 	assert_bool(_clock.paused).is_false()
-	assert_int(_ticks_after(0.11)).is_equal(6)
+	var expected_ticks := int(floor(0.11 * SimClock.rate_for(3) * SimClock.TICK_RATE))
+	assert_int(_ticks_after(0.11)).is_equal(expected_ticks)
 	_guide.open_dialog([2])
 	assert_bool(_guide.is_open()).is_false()
 	assert_bool(_panel.is_open()).is_true()

@@ -155,6 +155,18 @@ func test_the_leftover_at_the_stop_is_rescaled_to_speed_3_rate() -> void:
 	assert_int(clock.tick).is_equal(2)
 
 
+func test_stopping_after_ten_fast_ticks_runs_remaining_player_ticks() -> void:
+	var clock := _new_clock()
+	clock.set_speed(3)
+	# Stop on tick 12 of a 40-tick fast frame: 28 fast ticks remain, which is
+	# 28 * 4.5 / 120 = 1.05 player-speed ticks -> runs tick 13 and leaves 0.05.
+	clock.fast_forward_source = _source_at(12)
+	clock.advance(SimClock.STEP * 40.0 / SimClock.FAST_FORWARD_SPEED)
+	assert_int(clock.tick).is_equal(13)
+	assert_float(clock.alpha).is_equal_approx(0.05, 0.001)
+	assert_bool(clock.is_fast_forwarding()).is_false()
+
+
 func test_the_fast_forward_stops_on_the_stop_tick() -> void:
 	var clock := _new_clock()
 	clock.fast_forward_source = _source_at(237)

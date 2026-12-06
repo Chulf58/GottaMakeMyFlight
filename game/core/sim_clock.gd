@@ -8,10 +8,10 @@ extends Node
 ## Quiet-night fast-forward (decision quiet-nights-fast-forward-automatically-
 ## when-nothing-is-due): once a frame, before any step, fast_forward_source
 ## (QuietNight) names the tick a fast-forward may run to. Until that tick the
-## clock runs at FAST_FORWARD_SPEED instead of `speed`, still one tick at a time
-## and within MAX_STEPS_PER_FRAME, and it stops on that exact tick; the rest of
-## the frame runs at `speed`. `speed` itself never changes, and nothing of the
-## fast-forward is saved: a load ends it.
+## clock runs at FAST_FORWARD_SPEED instead of `speed_multiplier()`, still one
+## tick at a time and within FAST_FORWARD_MAX_STEPS, and it stops on that exact
+## tick; the rest of the frame runs at `speed_multiplier()`. `speed` itself
+## never changes, and nothing of the fast-forward is saved: a load ends it.
 ##
 ## Pause is two things (decision daily-incidents-technical-design-
 ## incidentdirector-shared-clo): the player's own pause (set_paused: Space, the
@@ -137,6 +137,7 @@ func advance(real_delta: float) -> void:
 	var fast := is_fast_forwarding()
 	_accumulator += real_delta * (FAST_FORWARD_SPEED if fast else speed_multiplier())
 	var steps := 0
+	var total_steps := 0
 	_stepping_frame = true
 	while (
 		_accumulator >= STEP and steps < (FAST_FORWARD_MAX_STEPS if fast else MAX_STEPS_PER_FRAME)
@@ -144,12 +145,14 @@ func advance(real_delta: float) -> void:
 		_accumulator -= STEP
 		tick += 1
 		steps += 1
+		total_steps += 1
 		_in_tick = true
 		ticked.emit(tick)
 		_in_tick = false
 		if fast and (paused or tick >= fast_forward_until):
 			# The stop: what is left of the frame is player-speed time.
 			fast = false
+			steps = 0
 			_accumulator *= speed_multiplier() / FAST_FORWARD_SPEED
 		# A listener paused (UnlockGuide at midnight): no tick runs under it.
 		if paused:
@@ -157,7 +160,7 @@ func advance(real_delta: float) -> void:
 	if _accumulator >= STEP:
 		_accumulator = fposmod(_accumulator, STEP)
 	_stepping_frame = false
-	if steps > 0:
+	if total_steps > 0:
 		frame_flushed.emit(tick)
 
 
