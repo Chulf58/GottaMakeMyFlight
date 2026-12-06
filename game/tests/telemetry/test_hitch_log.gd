@@ -217,7 +217,64 @@ func test_pruning_keeps_newest_hitchlogs_and_never_touches_quitlogs() -> void:
 		s.end("done")
 	var left := Array(DirAccess.get_files_at(absolute))
 	var hitch_left := left.filter(func(n: String) -> bool: return HitchLogFile.is_session_name(n))
-	assert_int(hitch_left.size()).is_equal(HitchLog.KEEP_SESSIONS)
+	hitch_left.sort()
+	var expected: Array[String] = []
+	for i in range(3, HitchLog.KEEP_SESSIONS + 3):
+		expected.append("hitchlog_s%02d.jsonl" % i)
+	assert_array(hitch_left).is_equal(expected)
 	assert_array(left).contains(
 		["quitlog_keep_1.jsonl", "quitlog_keep_2.jsonl", "testers_notes.jsonl"]
 	)
+
+
+func test_write_failure_sets_failed_and_stops_enqueue_and_flush() -> void:
+	var fail_path := ProjectSettings.globalize_path("%s/readonly.jsonl" % _dir)
+	DirAccess.make_dir_recursive_absolute(fail_path.get_base_dir())
+	FileAccess.open(fail_path, FileAccess.WRITE).close()
+	var hf := HitchLogFile.new()
+	hf.use(FileAccess.open(fail_path, FileAccess.READ), fail_path)
+	assert_int(hf.put({"type": "x"})).is_equal(HitchLogFile.Put.FAILED)
+	assert_bool(hf.failed).is_true()
+	assert_int(hf.put({"type": "y"})).is_equal(HitchLogFile.Put.DROPPED)
+	hf.put_tail({"type": "session_end"})
+	hf.close()
+	assert_int(FileAccess.get_file_as_bytes(fail_path).size()).is_equal(0)
+
+	var session := HitchLog.new()
+	session.max_bytes = 900
+	session.open(_dir, "cap_stop")
+	for i in 20:
+		session.begin_frame()
+		session.end_frame(0.045, {"tick": i, "day": 1, "clock": "06:00"})
+	session.flush_pending()
+	var count_at_cap := session.spike_count()
+	session.begin_frame()
+	session.end_frame(0.045, {"tick": 99, "day": 1, "clock": "06:00"})
+	assert_int(session.spike_count()).is_equal(count_at_cap)
+	assert_int(session.pending_count()).is_equal(0)
+	session.end("done")
+
+
+func test_opening_replaces_existing_session_and_failed_open_keeps_old_sessions() -> void:
+	var first := HitchLog.new()
+	assert_bool(first.open(_dir, "first")).is_true()
+	var second := HitchLog.new()
+	assert_bool(second.open(_dir, "second")).is_true()
+	assert_object(HitchLog.current).is_same(second)
+	assert_bool(first.is_open()).is_false()
+	assert_str(_records(first.path).back()["reason"]).is_equal("replaced")
+	second.end("done")
+
+	# Blocking the target filename with a directory fails open() without pruning old files.
+	var blocked_dir := ProjectSettings.globalize_path("%s/hitchlog_blocked.jsonl" % _dir)
+	DirAccess.make_dir_recursive_absolute(blocked_dir)
+	for i in HitchLog.KEEP_SESSIONS + 2:
+		var old := HitchLog.new()
+		old.open(_dir, "keep_%02d" % i)
+		old.end("done")
+	var before_count := DirAccess.get_files_at(ProjectSettings.globalize_path(_dir)).size()
+	var third := HitchLog.new()
+	assert_bool(third.open(_dir, "blocked")).is_false()
+	var after_count := DirAccess.get_files_at(ProjectSettings.globalize_path(_dir)).size()
+	assert_int(after_count).is_equal(before_count)
+	DirAccess.remove_absolute(blocked_dir)

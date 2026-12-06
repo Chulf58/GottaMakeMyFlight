@@ -113,28 +113,65 @@ func test_script_run_shield_prevents_default_dir_writes() -> void:
 	)
 
 
-func test_simulated_spike_frame_records_sim_events_and_flushes_on_close() -> void:
+func test_real_frame_spike_captures_exact_process_spans_events_and_script_ms() -> void:
 	_kit.port.add_child(_recorder)
-	_recorder._begin_hook._process(0.045)
-	_kit.clock.advance(SimClock.STEP)
-	HitchLog.add_span(HitchLog.Span.PAX_SIM, 8000)
-	_recorder._process(0.045)
-	_recorder.notification(NOTIFICATION_WM_CLOSE_REQUEST)
+	var staller := _StallProbe.new()
+	staller.on_process = func() -> void:
+		HitchLog.mark_event(HitchLog.Event.NEW_DAY)
+		HitchLog.add_span(HitchLog.Span.PAX_SIM, 45000)
+		OS.delay_msec(48)
+	_kit.port.add_child(staller)
 
+	await await_idle_frame()
+	await await_idle_frame()
+	staller.arm_next = true
+	await await_idle_frame()
+	await await_idle_frame()
+
+	_recorder.notification(NOTIFICATION_WM_CLOSE_REQUEST)
 	var recs := _records()
-	assert_int(recs.size()).is_equal(3)
-	var spike: Dictionary = recs[1]
-	assert_str(spike["type"]).is_equal("hitch")
-	assert_str(spike["severity"]).is_equal("warn")
-	assert_int(int(spike["steps"])).is_equal(1)
-	assert_bool(spike["spans_ms"].has("sim_total")).is_true()
-	assert_bool(spike["spans_ms"].has("pax_sim")).is_true()
+	var spikes := recs.filter(func(r: Dictionary) -> bool: return r.get("type", "") == "hitch")
+	var matching := spikes.filter(func(r: Dictionary) -> bool: return r["spans_ms"].has("pax_sim"))
+	assert_int(matching.size()).is_equal(1)
+	var spike: Dictionary = matching[0]
+	assert_float(float(spike["delta_ms"])).is_greater_equal(33.0)
+	assert_float(float(spike["script_ms"])).is_greater_equal(40.0)
+	assert_float(float(spike["spans_ms"]["pax_sim"])).is_equal(45.0)
+	assert_array(spike["events"]).contains(["new_day"])
+	assert_dict(spike["monitors"]).contains_keys(["draw_calls", "nodes", "mem_mb"])
 	assert_int(int(spike["counts"]["pax"])).is_equal(0)
-	assert_int(int(spike["counts"]["flights"])).is_equal(0)
-	assert_int(int(spike["counts"]["bags"])).is_equal(0)
-	assert_int(int(spike["counts"]["staff"])).is_equal(0)
-	assert_str(recs[2]["type"]).is_equal("session_end")
-	assert_str(recs[2]["reason"]).is_equal(HitchLogRecorder.REASON_WINDOW_CLOSE)
+	assert_str(recs.back()["type"]).is_equal("session_end")
+	assert_str(recs.back()["reason"]).is_equal(HitchLogRecorder.REASON_WINDOW_CLOSE)
+
+
+func test_pre_process_input_events_and_spans_survive_begin_hook_to_spike() -> void:
+	_kit.port.add_child(_recorder)
+	var pre_hook := _StallProbe.new()
+	pre_hook.process_priority = HitchLogRecorder.BEGIN_PRIORITY - 100
+	pre_hook.on_process = func() -> void:
+		HitchLog.mark_event(HitchLog.Event.BUILD_EDIT | HitchLog.Event.MANUAL_SAVE)
+		HitchLog.add_span(HitchLog.Span.SAVE_GAME, 42000)
+		OS.delay_msec(48)
+	_kit.port.add_child(pre_hook)
+
+	await await_idle_frame()
+	await await_idle_frame()
+	pre_hook.arm_next = true
+	await await_idle_frame()
+	await await_idle_frame()
+
+	_recorder.stop("test_done")
+	var recs := _records()
+	var spikes := recs.filter(func(r: Dictionary) -> bool: return r.get("type", "") == "hitch")
+	var matching := spikes.filter(
+		func(r: Dictionary) -> bool: return r["spans_ms"].has("save_game")
+	)
+	assert_int(matching.size()).is_equal(1)
+	var spike: Dictionary = matching[0]
+	assert_float(float(spike["delta_ms"])).is_greater_equal(33.0)
+	assert_float(float(spike["script_ms"])).is_greater_equal(42.0)
+	assert_float(float(spike["spans_ms"]["save_game"])).is_equal(42.0)
+	assert_array(spike["events"]).contains(["build_edit", "manual_save"])
 
 
 func test_leaving_tree_ends_session_with_left_game_reason() -> void:
@@ -242,3 +279,16 @@ func test_main_scene_wires_hitch_log_and_respects_script_shield() -> void:
 		. is_false()
 	)
 	main.free()
+
+
+class _StallProbe:
+	extends Node
+	var arm_next := false
+	var on_process: Callable
+
+	func _process(_delta: float) -> void:
+		if not arm_next:
+			return
+		arm_next = false
+		if on_process.is_valid():
+			on_process.call()

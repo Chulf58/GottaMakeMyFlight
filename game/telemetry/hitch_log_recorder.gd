@@ -4,9 +4,12 @@ extends Node
 ## ships-under-game-telemetry-defa). Default ON in real gameplay; off in a
 ## script run unless log_dir is overridden away from the player's folder.
 ##
-## Owns a frame-start hook (process_priority = -1000) to zero per-frame span
-## accumulators and runs at process_priority = 999 to evaluate frame delta_ms
-## after all sim, view, HUD, and weather nodes have finished _process.
+## Owns a frame-start hook (process_priority = -1000) that evaluates the
+## previously snapshotted frame against the delta Godot just delivered (the
+## prior frame's true CPU + GPU wall time) and starts the _process timer
+## without wiping pre-_process input/GUI/physics spans or events. At
+## process_priority = 999 this node snapshots the finished frame's accumulators
+## and clears them for the next frame.
 
 const REASON_WINDOW_CLOSE := "window_close"
 const REASON_QUIT_MENU := "quit_menu"
@@ -32,6 +35,12 @@ var _begin_hook: _FrameBeginHook
 var _grid: BuildGrid
 var _last_incident_roll_day := -1
 
+var _snap_tick := 0
+var _snap_epoch := 0
+var _snap_speed := 1
+var _snap_ff := false
+var _snap_paused := false
+
 
 func _ready() -> void:
 	name = "HitchLogRecorder"
@@ -55,13 +64,33 @@ func _notification(what: int) -> void:
 		stop(REASON_WINDOW_CLOSE)
 
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if _log == null:
 		return
-	if delta * 1000.0 >= _log.threshold_ms:
-		_log.end_frame(delta, _frame_state(), _entity_counts())
+	if clock != null:
+		_snap_tick = clock.tick
+		_snap_epoch = clock.epoch
+		_snap_speed = clock.speed
+		_snap_ff = clock.is_fast_forwarding()
+		_snap_paused = clock.paused
 	else:
-		_log.end_frame(delta)
+		_snap_tick = 0
+		_snap_epoch = 0
+		_snap_speed = 1
+		_snap_ff = false
+		_snap_paused = false
+	_log.snapshot_frame()
+
+
+func _on_begin_process(delta: float) -> void:
+	if _log == null:
+		return
+	if _log.has_pending:
+		if delta * 1000.0 >= _log.threshold_ms:
+			_log.evaluate_pending_frame(delta, _snap_frame_state(), _entity_counts())
+		else:
+			_log.evaluate_pending_frame(delta)
+	_log.mark_process_start()
 
 
 ## The player's saved switch.
@@ -110,7 +139,7 @@ func start() -> bool:
 	_connect_parts()
 	set_process(true)
 	if _begin_hook != null:
-		_begin_hook.session = _log
+		_begin_hook.recorder = self
 		_begin_hook.set_process(true)
 	return true
 
@@ -123,7 +152,7 @@ func stop(reason: String) -> void:
 	set_process(false)
 	if _begin_hook != null:
 		_begin_hook.set_process(false)
-		_begin_hook.session = null
+		_begin_hook.recorder = null
 	_log.end(reason)
 	_log = null
 
@@ -160,16 +189,16 @@ func _on_edit_applied(_edit: BuildEdit, _result: BuildResult) -> void:
 	HitchLog.mark_event(HitchLog.Event.BUILD_EDIT)
 
 
-func _frame_state() -> Dictionary:
+func _snap_frame_state() -> Dictionary:
 	if clock == null:
 		return {"tick": 0, "day": 0, "clock": "", "speed": 1, "ff": false, "paused": false}
 	return {
-		"tick": clock.tick,
-		"day": GameCalendar.day_of(clock.tick, clock.epoch),
-		"clock": GameCalendar.clock_text(clock.tick, clock.epoch),
-		"speed": clock.speed,
-		"ff": clock.is_fast_forwarding(),
-		"paused": clock.paused,
+		"tick": _snap_tick,
+		"day": GameCalendar.day_of(_snap_tick, _snap_epoch),
+		"clock": GameCalendar.clock_text(_snap_tick, _snap_epoch),
+		"speed": _snap_speed,
+		"ff": _snap_ff,
+		"paused": _snap_paused,
 	}
 
 
@@ -191,8 +220,8 @@ func _entity_counts() -> Dictionary:
 
 class _FrameBeginHook:
 	extends Node
-	var session: HitchLog
+	var recorder: HitchLogRecorder
 
-	func _process(_delta: float) -> void:
-		if session != null:
-			session.begin_frame()
+	func _process(delta: float) -> void:
+		if recorder != null:
+			recorder._on_begin_process(delta)

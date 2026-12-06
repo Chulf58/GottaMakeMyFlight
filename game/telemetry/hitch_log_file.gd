@@ -28,14 +28,15 @@ var _noticed := false
 
 ## The newest `keep` sessions in `dir` stay; the others are deleted. A session
 ## is a hitchlog_<stem>.jsonl file, ordered by modified time and then by name.
-## Every other file (including quitlog_*.jsonl) is left alone.
-static func prune_sessions(dir: String, keep: int) -> int:
+## Every other file (including quitlog_*.jsonl and optional `exclude_name`) is
+## left alone.
+static func prune_sessions(dir: String, keep: int, exclude_name := "") -> int:
 	var absolute := ProjectSettings.globalize_path(dir)
 	if not DirAccess.dir_exists_absolute(absolute):
 		return 0
 	var sessions: Array[Array] = []
 	for name in DirAccess.get_files_at(absolute):
-		if is_session_name(name):
+		if is_session_name(name) and name != exclude_name:
 			var file := "%s/%s" % [absolute, name]
 			sessions.append([FileAccess.get_modified_time(file), name])
 	sessions.sort()
