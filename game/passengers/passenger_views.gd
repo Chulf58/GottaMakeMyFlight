@@ -273,9 +273,11 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	_in_process = true
 	draw()
 	_in_process = false
+	HitchLog.add_span(HitchLog.Span.PAX_VIEWS, Time.get_ticks_usec() - hitch_t0)
 
 
 func node_for(id: int) -> Node3D:
@@ -1068,6 +1070,7 @@ func pick_body(camera: Camera3D, screen: Vector2) -> int:
 
 
 func _on_ticked(tick: int) -> void:
+	var hitch_t0 := Time.get_ticks_usec()
 	if _last_sync_tick >= 0 and tick < _last_sync_tick:
 		_pending_flush = false
 		_pending_poses.clear()
@@ -1076,12 +1079,15 @@ func _on_ticked(tick: int) -> void:
 	sync(not stepping)
 	if stepping:
 		_pending_flush = true
+	HitchLog.add_span(HitchLog.Span.PAX_VIEWS, Time.get_ticks_usec() - hitch_t0)
 
 
 func _on_frame_flushed(_tick: int) -> void:
 	if _pending_flush:
+		var hitch_t0 := Time.get_ticks_usec()
 		_pending_flush = false
 		_flush_visuals()
+		HitchLog.add_span(HitchLog.Span.PAX_VIEWS, Time.get_ticks_usec() - hitch_t0)
 
 
 func _on_loaded(ok: bool) -> void:

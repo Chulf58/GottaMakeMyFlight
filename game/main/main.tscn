@@ -1,4 +1,4 @@
-[gd_scene load_steps=61 format=3]
+[gd_scene load_steps=62 format=3]
 
 [ext_resource type="PackedScene" path="res://camera/tycoon_camera.tscn" id="1_cam"]
 [ext_resource type="Script" path="res://core/sim_clock.gd" id="2_clock"]
@@ -59,6 +59,7 @@
 [ext_resource type="Script" path="res://world/day_night_cycle.gd" id="60_daynight"]
 [ext_resource type="Script" path="res://world/weather_cycle.gd" id="61_weather"]
 [ext_resource type="Script" path="res://world/weather_visuals.gd" id="62_weathervis"]
+[ext_resource type="Script" path="res://telemetry/hitch_log_recorder.gd" id="63_hitchlog"]
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
 size = Vector2(2400, 2400)
@@ -460,7 +461,7 @@ director = NodePath("../IncidentDirector")
 clock = NodePath("../SimClock")
 save_game = NodePath("../SaveGame")
 
-[node name="GameMenu" type="Node" parent="." node_paths=PackedStringArray("director", "clock", "build_menu", "build_mode", "save_game", "quit_log", "day_night_cycle", "weather_cycle")]
+[node name="GameMenu" type="Node" parent="." node_paths=PackedStringArray("director", "clock", "build_menu", "build_mode", "save_game", "quit_log", "hitch_log", "day_night_cycle", "weather_cycle")]
 script = ExtResource("50_gamemenu")
 director = NodePath("../IncidentDirector")
 clock = NodePath("../SimClock")
@@ -468,6 +469,7 @@ build_menu = NodePath("../BuildMenu")
 build_mode = NodePath("../BuildMode")
 save_game = NodePath("../SaveGame")
 quit_log = NodePath("../QuitLogRecorder")
+hitch_log = NodePath("../HitchLogRecorder")
 day_night_cycle = NodePath("../DayNightCycle")
 weather_cycle = NodePath("../WeatherCycle")
 
@@ -571,3 +573,13 @@ clock = NodePath("../SimClock")
 finances = NodePath("../Finances")
 rating = NodePath("../AirportRating")
 build_mode = NodePath("../BuildMode")
+
+[node name="HitchLogRecorder" type="Node" parent="." node_paths=PackedStringArray("clock", "flights", "passengers", "baggage", "staff", "build_mode", "incidents")]
+script = ExtResource("63_hitchlog")
+clock = NodePath("../SimClock")
+flights = NodePath("../FlightSim")
+passengers = NodePath("../PassengerSim")
+baggage = NodePath("../BaggageSim")
+staff = NodePath("../Staff")
+build_mode = NodePath("../BuildMode")
+incidents = NodePath("../IncidentDirector")
