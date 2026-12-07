@@ -87,7 +87,7 @@ func _add_second_stand(stands: Dictionary, gate_id: String, door_x: float, wall_
 	}
 
 
-func test_idle_ramp_agent_patrols_waypoints_with_clipboard_pauses_and_walk_yaw() -> void:
+func test_idle_ramp_agent_patrols_waypoints_with_idle_pauses_and_walk_yaw() -> void:
 	_setup_world()
 	var ramp_id := _world.staff.hire(RAMP)
 	_views.sync(true)
@@ -96,7 +96,7 @@ func test_idle_ramp_agent_patrols_waypoints_with_clipboard_pauses_and_walk_yaw()
 	assert_object(node).is_not_null()
 
 	var distinct_positions: Array[Vector3] = []
-	var saw_idle_clipboard := false
+	var saw_idle_clip := false
 	var saw_walk_clip := false
 	var walk_yaw_ok := false
 	var prev_walk_pos := Vector3.ZERO
@@ -115,8 +115,9 @@ func test_idle_ramp_agent_patrols_waypoints_with_clipboard_pauses_and_walk_yaw()
 			distinct_positions.append(pos)
 		var clip := String(node.get_meta(&"clip", ""))
 		var prop := _views.hand_prop_of(ramp_id)
-		if clip == "idle" and prop == StaffHandProps.PropKind.CLIPBOARD:
-			saw_idle_clipboard = true
+		if clip == "idle":
+			assert_int(prop).is_equal(StaffHandProps.PropKind.NONE)
+			saw_idle_clip = true
 		if clip == "walk":
 			saw_walk_clip = true
 			assert_int(prop).is_equal(StaffHandProps.PropKind.NONE)
@@ -136,7 +137,7 @@ func test_idle_ramp_agent_patrols_waypoints_with_clipboard_pauses_and_walk_yaw()
 	assert_int(distinct_positions.size()).is_greater_equal(3)
 	assert_bool(saw_walk_clip).is_true()
 	assert_bool(walk_yaw_ok).is_true()
-	assert_bool(saw_idle_clipboard).is_true()
+	assert_bool(saw_idle_clip).is_true()
 
 
 func _assert_clear_of_stands(pos: Vector3, stands: Dictionary, check_wall := true) -> void:

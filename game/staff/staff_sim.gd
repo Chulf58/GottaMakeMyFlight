@@ -1321,18 +1321,52 @@ func pool_path_in(to: Vector2i) -> Array[Vector2i]:
 	if _pool_path_cache.has(to):
 		var cached: Array[Vector2i] = _pool_path_cache[to]
 		return cached.duplicate()
+	var cands: Array = []
+	for i in sim.layout.entrances.size():
+		var door_cell := sim.layout.door_cell(sim.grid, sim.layout.entrances[i])
+		if StaffPosts._joined(sim.grid, door_cell, to):
+			cands.append([Passenger.octile_mm(door_cell, to), i, door_cell])
+	cands.sort()
 	var best: Array[Vector2i] = []
 	var best_mm := 0
-	for door in sim.layout.entrances:
-		var way := staff_path(sim.layout.door_cell(sim.grid, door), to)
+	var best_idx := 0
+	for cand: Array in cands:
+		if not best.is_empty() and int(cand[0]) > best_mm:
+			break
+		var way := staff_path(cand[2] as Vector2i, to)
 		if way.is_empty():
 			continue
 		var mm := Passenger.path_mm(way)
-		if best.is_empty() or mm < best_mm:
+		var idx := int(cand[1])
+		if best.is_empty() or mm < best_mm or (mm == best_mm and idx < best_idx):
 			best = way
 			best_mm = mm
+			best_idx = idx
 	_pool_path_cache[to] = best.duplicate()
 	return best
+
+
+func seed_grid_caches_from(other: StaffSim) -> void:
+	if other == null or not other._can_hold_grid_cache() or not _can_hold_grid_cache():
+		return
+	var route_ver := sim.grid.route_version()
+	var env_rev := sim.env_revision
+	if other._path_cache_route_ver == route_ver and other._path_cache_env_rev == env_rev:
+		_staff_path_cache = other._staff_path_cache.duplicate()
+		_pool_path_cache = other._pool_path_cache.duplicate()
+		_path_cache_route_ver = route_ver
+		_path_cache_env_rev = env_rev
+	if (
+		not other._post_cache_dirty
+		and other._post_cache_route_ver == route_ver
+		and other._post_cache_env_rev == env_rev
+	):
+		_workable_cache = other._workable_cache.duplicate()
+		_spot_cache = other._spot_cache.duplicate()
+		_station_role_set = other._station_role_set.duplicate()
+		_post_cache_route_ver = route_ver
+		_post_cache_env_rev = env_rev
+		_post_cache_dirty = false
 
 
 func patrol_bin_spots() -> Array[Vector2i]:

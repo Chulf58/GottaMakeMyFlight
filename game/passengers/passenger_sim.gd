@@ -439,8 +439,12 @@ func on_tick(new_tick: int) -> void:
 	PassengerLifecycle.spawn_due(self)
 	PassengerArrivals.spawn_due(self)
 	PassengerArrivals.gate_boarding(self)
+	var staff_usec := 0
 	if staff != null:
+		var staff_t0 := Time.get_ticks_usec()
 		staff.step()
+		staff_usec = Time.get_ticks_usec() - staff_t0
+		HitchLog.add_span(HitchLog.Span.STAFF_SIM, staff_usec)
 	_reconcile()
 	messes.step()
 	PassengerLifecycle.close_doors(self)
@@ -462,21 +466,24 @@ func on_tick(new_tick: int) -> void:
 	# The tick's boundary: every forecast that decides something on the next
 	# tick, against one state (SecurityForecast.begin_boundary()).
 	SecurityForecast.begin_boundary(self)
+	VisitForecast.begin_boundary(self)
 	_settle_lateness()
 	cafes.refresh_live_deadlines()
 	toilets.refresh_live_deadlines()
 	shops.refresh_live_deadlines()
+	VisitForecast.end_boundary()
 	SecurityForecast.end_boundary()
 	var before_retire := _passengers.size()
 	PassengerLifecycle.retire_settled(self)
 	if _passengers.size() != before_retire or _passengers.size() != _cached_ids.size():
 		_ids_dirty = true
 	PassengerLifecycle.prune_results(self)
-	tick_usec_last = Time.get_ticks_usec() - started
+	var pax_usec := maxi(0, Time.get_ticks_usec() - started - staff_usec)
+	tick_usec_last = pax_usec
 	tick_usec_max = maxi(tick_usec_max, tick_usec_last)
 	tick_usec_total += tick_usec_last
 	ticks_measured += 1
-	HitchLog.add_span(HitchLog.Span.PAX_SIM, tick_usec_last)
+	HitchLog.add_span(HitchLog.Span.PAX_SIM, pax_usec)
 
 
 ## Moves `revision`: the passengers' state changed. The sim calls it itself
@@ -1026,12 +1033,10 @@ func _apron_point_is_indoor(p: Passenger) -> bool:
 func _at_any_door_cell(p: Passenger) -> bool:
 	if grid == null or layout == null:
 		return false
-	for door_id: int in layout.entrances:
-		if layout.door_cell(grid, door_id) == p.at:
-			return true
-	for door_id: int in layout.exits:
-		if layout.door_cell(grid, door_id) == p.at:
-			return true
+	for door_list in [layout.entrances, layout.exits, layout.airside_exits]:
+		for door_id: int in door_list:
+			if layout.door_cell(grid, door_id) == p.at:
+				return true
 	return false
 
 
@@ -1039,7 +1044,7 @@ func _near_doorway_threshold(p: Passenger) -> bool:
 	if grid == null or layout == null or p.apron.is_empty():
 		return false
 	var pos := p.apron_position()
-	for door_list in [layout.entrances, layout.exits]:
+	for door_list in [layout.entrances, layout.exits, layout.airside_exits]:
 		for door_id: int in door_list:
 			var door_cell := layout.door_cell(grid, door_id)
 			if not grid.in_bounds(door_cell):

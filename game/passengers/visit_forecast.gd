@@ -29,6 +29,38 @@ const MARGIN_TICKS := 100
 ## How many times leave_ticks() takes the boarding file wait again.
 const FILE_TRIES := 4
 
+static var _boundary_sim: PassengerSim
+static var _boundary_cache: Dictionary = {}
+static var _boundary_wait_ids: Array[int] = []
+static var _boundary_sec_ids: Array[int] = []
+static var _boundary_plane_ids: Dictionary = {}
+
+
+## Starts a tick-boundary memoization scope for leave_ticks(). Within the
+## boundary nothing mutates sim/staff/flights/grid state.
+static func begin_boundary(sim: PassengerSim) -> void:
+	end_boundary()
+	_boundary_sim = sim
+	if sim == null:
+		return
+	for p in sim._passengers:
+		if PassengerStations.is_seeking(sim, p, false):
+			_boundary_wait_ids.append(p.id)
+		var leg := StageKinds.leg(p.stage)
+		if leg == StageKinds.Leg.SECURITY and p.station != 0:
+			_boundary_sec_ids.append(p.id)
+	_boundary_wait_ids.sort()
+	_boundary_sec_ids.sort()
+
+
+## Ends the boundary started by begin_boundary().
+static func end_boundary() -> void:
+	_boundary_sim = null
+	_boundary_cache.clear()
+	_boundary_wait_ids.clear()
+	_boundary_sec_ids.clear()
+	_boundary_plane_ids.clear()
+
 
 ## The tick `p` would reach the plane door, at a walk, after a visit that
 ## keeps it `duration` ticks from now and then sets off from `cell` after
@@ -55,13 +87,22 @@ static func arrival(
 static func leave_ticks(
 	sim: PassengerSim, p: Passenger, cell: Vector2i, delay: int, resume: Passenger.Stage
 ) -> int:
+	var cache_key: Variant = null
+	if _boundary_sim == sim:
+		cache_key = _boundary_key(sim, p, cell, resume)
+		if _boundary_cache.has(cache_key):
+			return mini(int(_boundary_cache[cache_key]) + delay, JourneyForecast.NEVER)
 	var after := _leaving(p, cell, resume)
 	after.boarding_tick = 0
 	var own := JourneyForecast.own_times(sim, after, 0, true)
 	if own.is_empty():
+		if cache_key != null:
+			_boundary_cache[cache_key] = JourneyForecast.NEVER
 		return JourneyForecast.NEVER
 	var ticks := int(own["plane_tick"])
 	if ticks >= JourneyForecast.NEVER:
+		if cache_key != null:
+			_boundary_cache[cache_key] = JourneyForecast.NEVER
 		return JourneyForecast.NEVER
 	var base_enter := int(own.get("enter_tick", -1))
 	var base_leave := maxi(base_enter, 0)
@@ -85,7 +126,79 @@ static func leave_ticks(
 		if queued <= wait:
 			break
 		wait = queued
-	return mini(ticks + wait + delay, JourneyForecast.NEVER)
+	var core := mini(ticks + wait, JourneyForecast.NEVER)
+	if cache_key != null:
+		_boundary_cache[cache_key] = core
+	return mini(core + delay, JourneyForecast.NEVER)
+
+
+static func _has_sorted_id(ids: Array[int], target: int) -> bool:
+	var idx := ids.bsearch(target)
+	return idx < ids.size() and ids[idx] == target
+
+
+static func _boundary_key(
+	sim: PassengerSim, p: Passenger, cell: Vector2i, resume: Passenger.Stage
+) -> Array:
+	var known_ids: Array[int] = _boundary_plane_ids.get("all", [] as Array[int])
+	if not _boundary_plane_ids.has("all"):
+		known_ids = []
+		for e: Dictionary in sim.files.known(sim):
+			known_ids.append(int(e["id"]))
+		known_ids.sort()
+		_boundary_plane_ids["all"] = known_ids
+	var has_roller := ParkRecovery.has_roller(p)
+	var sec_end := p.service_end if resume == Passenger.Stage.TO_SECURITY else 0
+	var personal: bool = (
+		p.seat_object != 0
+		or sim.files.holds(p.id)
+		or sim.gates.seats.has(p.id)
+		or sim.standing.spot_of(p.id) != StandingSpots.NO_SPOT
+		or sim.standing.reserved_of(p.id) != StandingSpots.NO_SPOT
+		or PassengerStations.is_seeking(sim, p, false)
+		or _has_sorted_id(_boundary_wait_ids, p.id)
+		or _has_sorted_id(_boundary_sec_ids, p.id)
+		or _has_sorted_id(known_ids, p.id)
+		or sim._by_id.get(p.id) != p
+	)
+	if personal:
+		return [
+			"id",
+			p.id,
+			p.flight_id,
+			p.boarding_tick,
+			sec_end,
+			cell,
+			resume,
+			p.cleared,
+			p.carry_on,
+			has_roller,
+			p.variant,
+			p.liquids,
+			p.alarm,
+			p.body_resolved,
+			p.bag_resolved,
+		]
+	var sec_rank := Vector2i.ZERO
+	if not p.cleared and resume == Passenger.Stage.TO_SECURITY:
+		sec_rank = Vector2i(_boundary_wait_ids.bsearch(p.id), _boundary_sec_ids.bsearch(p.id))
+	return [
+		p.flight_id,
+		p.boarding_tick,
+		sec_end,
+		cell,
+		resume,
+		p.cleared,
+		p.carry_on,
+		has_roller,
+		p.variant,
+		p.liquids,
+		p.alarm,
+		p.body_resolved,
+		p.bag_resolved,
+		sec_rank,
+		known_ids.bsearch(p.id),
+	]
 
 
 ## The last tick `p` can start to set off at `cell` and arrive MARGIN_TICKS

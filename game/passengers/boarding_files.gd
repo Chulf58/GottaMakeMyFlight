@@ -65,9 +65,17 @@ var _aprons: Dictionary = {}
 var _aprons_site: SiteDefinition
 ## Derived: the forecast's known walkers (own_times() entries) on _known_tick.
 var _known: Array = []
+var _known_sim_id := 0
 var _known_tick := -1
 var _known_rev := -1
 var _known_env_rev := -1
+var _known_route_ver := -1
+var _known_sig := 0
+var _known_gate_sig := 0
+var _known_has_dynamic := false
+var _known_next_boarding_tick := JourneyForecast.NEVER
+var _seated_own := {}
+var _seated_own_key := {}
 var _plane_schedules := {}
 
 
@@ -110,9 +118,17 @@ static func step_ticks_for(ahead: Passenger) -> int:
 func clear_derived() -> void:
 	_aprons.clear()
 	_known.clear()
+	_known_sim_id = 0
 	_known_tick = -1
 	_known_rev = -1
 	_known_env_rev = -1
+	_known_route_ver = -1
+	_known_sig = 0
+	_known_gate_sig = 0
+	_known_has_dynamic = false
+	_known_next_boarding_tick = JourneyForecast.NEVER
+	_seated_own.clear()
+	_seated_own_key.clear()
 	_plane_schedules.clear()
 
 
@@ -703,30 +719,64 @@ static func _next_corridor_rem(
 ## known from its security forecast, one replay per station for all it holds
 ## (_cleared_at()).
 func known(sim: PassengerSim) -> Array:
+	var sim_id := sim.get_instance_id()
+	var route_ver := sim.grid.route_version() if sim.grid != null else -1
+	var gate_sig := _gate_open_sig(sim)
 	if (
-		_known_tick == sim.tick
+		_known_sim_id == sim_id
+		and _known_tick == sim.tick
 		and _known_rev == sim.revision
 		and _known_env_rev == sim.env_revision
+		and _known_route_ver == route_ver
+		and _known_gate_sig == gate_sig
 	):
 		return _known
+	var same_env := (
+		_known_sim_id == sim_id
+		and _known_env_rev == sim.env_revision
+		and _known_route_ver == route_ver
+	)
+	if not same_env:
+		_seated_own.clear()
+		_seated_own_key.clear()
+	var scan := _scan_known_state(sim, gate_sig)
+	var sig := int(scan[0])
+	var has_dynamic := bool(scan[1])
+	var next_boarding := int(scan[2])
+	if (
+		same_env
+		and _known_tick >= 0
+		and not has_dynamic
+		and not _known_has_dynamic
+		and sig == _known_sig
+		and sim.tick < _known_next_boarding_tick
+	):
+		_known_tick = sim.tick
+		_known_rev = sim.revision
+		_known_gate_sig = gate_sig
+		return _known
+	_known_sim_id = sim_id
 	_known_tick = sim.tick
 	_known_rev = sim.revision
 	_known_env_rev = sim.env_revision
+	_known_route_ver = route_ver
+	_known_sig = sig
+	_known_gate_sig = gate_sig
+	_known_has_dynamic = has_dynamic
+	_known_next_boarding_tick = next_boarding
 	_known = []
 	_plane_schedules.clear()
 	var screened := {}
-	for id in sim.passenger_ids():
-		var q := sim.get_passenger(id)
+	for q in sim._passengers:
 		var sec := StageKinds.leg(q.stage) == StageKinds.Leg.SECURITY and q.station != 0
 		if sec and (q.stage == Passenger.Stage.SECURITY or sim.tick >= q.boarding_tick):
 			var ids: Array = screened.get(q.station, [])
-			ids.append(id)
+			ids.append(q.id)
 			screened[q.station] = ids
 	var cleared := {}
 	for station: int in screened:
 		cleared.merge(_cleared_at(sim, station, screened[station]))
-	for id in sim.passenger_ids():
-		var q := sim.get_passenger(id)
+	for q in sim._passengers:
 		var leg := StageKinds.leg(q.stage)
 		var out := leg == StageKinds.Leg.AIRSIDE or leg == StageKinds.Leg.APRON
 		var sec := (
@@ -736,12 +786,96 @@ func known(sim: PassengerSim) -> Array:
 		)
 		if q.is_done() or q.is_arriving() or not (out or sec):
 			continue
-		var routed := leg != StageKinds.Leg.SECURITY
-		var own := JourneyForecast.own_times(sim, q, sim.tick, routed, cleared.get(id, -1))
+		var own: Dictionary
+		var can_cache_seated := (
+			(q.stage == Passenger.Stage.SITTING_DOWN or q.stage == Passenger.Stage.SEATED)
+			and sim.tick < q.boarding_tick
+		)
+		if can_cache_seated:
+			var f_gate := sim.flights.flight_gate(q.flight_id) if sim.flights != null else ""
+			var f_stand := sim.flights.flight_stand_id(q.flight_id) if sim.flights != null else ""
+			var skey := [
+				int(q.stage),
+				q.seat_front,
+				q.boarding_tick,
+				q.flight_id,
+				q.carry_on,
+				f_gate,
+				f_stand,
+				PassengerGates.gate_open(sim, q),
+				JourneyForecast.bus_cycle_margin(sim, q.flight_id),
+			]
+			if _seated_own.has(q.id) and _seated_own_key.get(q.id) == skey:
+				own = (_seated_own[q.id] as Dictionary).duplicate()
+			else:
+				own = JourneyForecast.own_times(sim, q, sim.tick, true, -1)
+				if not own.is_empty():
+					own["id"] = q.id
+					_seated_own[q.id] = own.duplicate()
+					_seated_own_key[q.id] = skey
+		else:
+			own = JourneyForecast.own_times(
+				sim, q, sim.tick, leg != StageKinds.Leg.SECURITY, cleared.get(q.id, -1)
+			)
 		if not own.is_empty():
-			own["id"] = id
+			own["id"] = q.id
 			_known.append(own)
 	return _known
+
+
+func _gate_open_sig(sim: PassengerSim) -> int:
+	var sig := 17
+	if sim.layout != null and sim.layout.by_gate:
+		for gate: String in sim.layout.gate_desk_ids:
+			var desk := int(sim.layout.gate_desk_ids[gate])
+			sig = sig * 31 + gate.hash()
+			sig = sig * 31 + desk
+			sig = sig * 31 + int(sim._is_open(desk))
+	return sig
+
+
+func _scan_known_state(sim: PassengerSim, gate_sig: int) -> Array:
+	var sig := gate_sig
+	var has_dynamic := false
+	var next_boarding := JourneyForecast.NEVER
+	for q in sim._passengers:
+		if q.is_done() or q.is_arriving():
+			continue
+		var leg := StageKinds.leg(q.stage)
+		if leg == StageKinds.Leg.SECURITY:
+			if q.station != 0:
+				if q.stage == Passenger.Stage.SECURITY or sim.tick >= q.boarding_tick:
+					has_dynamic = true
+				elif q.boarding_tick < next_boarding:
+					next_boarding = q.boarding_tick
+			continue
+		if leg != StageKinds.Leg.AIRSIDE and leg != StageKinds.Leg.APRON:
+			continue
+		var settled_wait := (
+			q.stage == Passenger.Stage.SITTING_DOWN
+			or q.stage == Passenger.Stage.SEATED
+			or q.stage == Passenger.Stage.STANDING
+		)
+		if settled_wait and sim.tick < q.boarding_tick:
+			if q.boarding_tick < next_boarding:
+				next_boarding = q.boarding_tick
+		else:
+			has_dynamic = true
+		var f_gate := sim.flights.flight_gate(q.flight_id) if sim.flights != null else ""
+		var f_stand := sim.flights.flight_stand_id(q.flight_id) if sim.flights != null else ""
+		sig = sig * 31 + q.id
+		sig = sig * 31 + int(q.stage)
+		sig = sig * 31 + q.at.x * 131 + q.at.y
+		sig = sig * 31 + q.seat_front.x * 131 + q.seat_front.y
+		sig = sig * 31 + q.boarding_tick
+		sig = sig * 31 + q.carry_on
+		sig = sig * 31 + q.exit_object
+		sig = sig * 31 + q.flight_id.hash()
+		sig = sig * 31 + f_gate.hash()
+		sig = sig * 31 + f_stand.hash()
+		sig = sig * 31 + int(PassengerGates.gate_open(sim, q))
+		sig = sig * 31 + JourneyForecast.bus_cycle_margin(sim, q.flight_id)
+	return [sig, has_dynamic, next_boarding]
 
 
 ## SecurityForecast.eta() of each of `ids`, all admitted to `station`

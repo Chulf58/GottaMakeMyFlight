@@ -40,12 +40,35 @@ func walk_mm(from: Vector2i, to: Vector2i) -> int:
 	if _mm.has(key):
 		return _mm[key]
 	if _mm.size() >= MAX_ENTRIES:
-		_mm.clear()
+		var keys := _mm.keys()
+		for i in keys.size() >> 1:
+			_mm.erase(keys[i])
 	searches += 1
 	var path := _grid.find_path(from, to)
 	var mm := JourneyForecast.NEVER_MM if path.is_empty() else Passenger.path_mm(path)
 	_mm[key] = mm
 	return mm
+
+
+## Shortest walk length from `p` (mid-step aware, matching VisitRoute.plan())
+## to `target`, or JourneyForecast.NEVER_MM when unreachable.
+func visit_mm(p: Passenger, target: Vector2i) -> int:
+	var here_mm := walk_mm(p.at, target)
+	if not p.is_moving() or p.seg_mm == 0:
+		return here_mm
+	var next := p.path[p.path_index + 1]
+	if not _grid.can_passenger_route(p.at, next):
+		return here_mm
+	var step_mm := Passenger.segment_mm(p.at, next)
+	var best_mm := JourneyForecast.NEVER_MM
+	if here_mm < JourneyForecast.NEVER_MM:
+		best_mm = p.seg_mm + here_mm
+	var ahead_mm := walk_mm(next, target)
+	if ahead_mm < JourneyForecast.NEVER_MM:
+		var on_mm := step_mm - p.seg_mm + ahead_mm
+		if on_mm < best_mm:
+			best_mm = on_mm
+	return best_mm
 
 
 func size() -> int:

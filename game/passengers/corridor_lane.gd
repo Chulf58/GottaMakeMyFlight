@@ -51,6 +51,7 @@ static var _pass_cache_env_rev := -1
 static var _pass_cache_count := -1
 static var _pass_buckets := {}
 static var _pass_by_id := {}
+static var _pass_meta := {}
 
 
 static func clear_cache() -> void:
@@ -61,6 +62,7 @@ static func clear_cache() -> void:
 	_pass_cache_count = -1
 	_pass_buckets = {}
 	_pass_by_id = {}
+	_pass_meta = {}
 	LocalAvoidance.clear_cache()
 
 
@@ -200,28 +202,20 @@ static func _signed_tapered_clamp(
 static func _ensure_pass_cache(sim: PassengerSim, p: Passenger = null) -> Dictionary:
 	var sim_id := sim.get_instance_id()
 	var count := sim._passengers.size()
-	var hit := (
-		_pass_cache_sim_id == sim_id
-		and _pass_cache_tick == sim.tick
-		and _pass_cache_rev == sim.revision
-		and _pass_cache_env_rev == sim.env_revision
-		and _pass_cache_count == count
-	)
+	var same_env := _pass_cache_sim_id == sim_id and _pass_cache_env_rev == sim.env_revision
+	var hit := same_env and _pass_cache_tick == sim.tick and _pass_cache_count == count
+	if hit and _pass_cache_rev != sim.revision:
+		hit = _pass_cache_matches(sim)
+		if hit:
+			_pass_cache_rev = sim.revision
 	if hit and p != null:
 		var cur: LocalAvoidance.Entry = _pass_by_id.get(p.id)
-		if (
-			cur != null
-			and (
-				not is_same(cur.pax, p)
-				or cur.seg_mm != p.seg_mm
-				or cur.path_index != p.path_index
-				or cur.stage != int(p.stage)
-				or cur.apron_mm != p.apron_mm
-			)
-		):
+		if cur != null and not _entry_matches(sim, cur, _pass_meta.get(p.id), p):
 			hit = false
 	if hit:
 		return _pass_buckets
+	var prev_by_id := _pass_by_id if same_env else {}
+	var prev_meta := _pass_meta if same_env else {}
 	_pass_cache_sim_id = sim_id
 	_pass_cache_tick = sim.tick
 	_pass_cache_rev = sim.revision
@@ -229,14 +223,22 @@ static func _ensure_pass_cache(sim: PassengerSim, p: Passenger = null) -> Dictio
 	_pass_cache_count = count
 	_pass_buckets = {}
 	_pass_by_id = {}
+	_pass_meta = {}
 	var grid := sim.grid
-	var obs_cache := _grid_obs_cache(grid) if grid != null else {}
-	var doors := _door_list(grid) if grid != null else []
+	var obs_cache: Dictionary
+	var doors: Array
+	var grid_ready := false
 	var origin2 := Vector2(grid.origin.x, grid.origin.z) if grid != null else Vector2.ZERO
 	for q in sim._passengers:
 		if _skip_cache(q):
 			continue
-		var entry := _build_cache_entry(sim, q, origin2, obs_cache, doors)
+		var entry: LocalAvoidance.Entry = _reuse_entry(prev_by_id, prev_meta, sim, q)
+		if entry == null:
+			if not grid_ready:
+				obs_cache = _grid_obs_cache(grid) if grid != null else {}
+				doors = _door_list(grid) if grid != null else []
+				grid_ready = true
+			entry = _build_cache_entry(sim, q, origin2, obs_cache, doors)
 		if entry == null:
 			continue
 		entry.seg_mm = q.seg_mm
@@ -249,7 +251,99 @@ static func _ensure_pass_cache(sim: PassengerSim, p: Passenger = null) -> Dictio
 		else:
 			(list as Array).append(entry)
 		_pass_by_id[q.id] = entry
+		_pass_meta[q.id] = _meta_of(sim, q)
 	return _pass_buckets
+
+
+static func _pass_cache_matches(sim: PassengerSim) -> bool:
+	var active := 0
+	for q in sim._passengers:
+		if _skip_cache(q):
+			continue
+		active += 1
+		var cur: LocalAvoidance.Entry = _pass_by_id.get(q.id)
+		if cur == null or not _entry_matches(sim, cur, _pass_meta.get(q.id), q):
+			return false
+	return active == _pass_by_id.size()
+
+
+static func _reuse_entry(
+	prev_by_id: Dictionary, prev_meta: Dictionary, sim: PassengerSim, q: Passenger
+) -> LocalAvoidance.Entry:
+	if prev_by_id.is_empty() or q.collect_tick != 0 or q.shop_cooldown != 0:
+		return null
+	var cur: LocalAvoidance.Entry = prev_by_id.get(q.id)
+	if cur == null or not cur.indoor:
+		return null
+	if not _entry_matches(sim, cur, prev_meta.get(q.id), q):
+		return null
+	return cur
+
+
+static func _meta_of(sim: PassengerSim, q: Passenger) -> Array:
+	return [
+		q.path.size(),
+		q.path,
+		q.apron.size(),
+		q.apron,
+		int(q.stuck),
+		q.collect_tick,
+		q.shop_cooldown,
+		sim.files.waiters.has(q.id),
+		sim.entrance.waiting(q.id),
+	]
+
+
+static func _entry_matches(
+	sim: PassengerSim, cur: LocalAvoidance.Entry, meta: Variant, q: Passenger
+) -> bool:
+	if (
+		not is_same(cur.pax, q)
+		or cur.stage != int(q.stage)
+		or cur.seg_mm != q.seg_mm
+		or cur.path_index != q.path_index
+		or cur.apron_mm != q.apron_mm
+		or cur.stage_tick != q.stage_tick
+		or cur.halt_tick != q.halt_tick
+		or cur.pace != q.pace_mm()
+	):
+		return false
+	if not (meta is Array):
+		return false
+	var m := meta as Array
+	if (
+		int(m[0]) != q.path.size()
+		or not is_same(m[1], q.path)
+		or int(m[2]) != q.apron.size()
+		or not is_same(m[3], q.apron)
+		or int(m[4]) != int(q.stuck)
+		or int(m[5]) != q.collect_tick
+		or int(m[6]) != q.shop_cooldown
+		or bool(m[7]) != sim.files.waiters.has(q.id)
+		or bool(m[8]) != sim.entrance.waiting(q.id)
+	):
+		return false
+	var is_outside := (
+		(q.stage == Passenger.Stage.SPAWNED or q.walking_outside() or q.missed_walking_outside())
+		and not q.apron.is_empty()
+	)
+	if cur.indoor != (not is_outside):
+		return false
+	if is_outside:
+		var pos3 := q.apron_position()
+		if cur.pos_local != Vector2(pos3.x, pos3.z):
+			return false
+		var out_moving := (
+			q.apron.size() >= 2
+			and q.apron_mm < q.apron_total_mm()
+			and q.stuck != Passenger.Stuck.NO_ROUTE
+			and q.stage != Passenger.Stage.WAIT_CURB_PICKUP
+			and q.stage != Passenger.Stage.WAIT_BUS_PICKUP
+		)
+		return cur.moving == out_moving
+	return (
+		cur.pos_local == q.grid_position() and cur.moving == (q.is_moving() and q.path.size() >= 2)
+	)
 
 
 static func _skip_cache(q: Passenger) -> bool:

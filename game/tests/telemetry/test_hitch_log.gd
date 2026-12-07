@@ -108,6 +108,7 @@ func test_spans_events_and_ring_buffer_prev_ms_on_spike() -> void:
 	HitchLog.add_span(HitchLog.Span.SIM_TOTAL, 20000)
 	HitchLog.add_span(HitchLog.Span.PAX_SIM, 12340)
 	HitchLog.add_span(HitchLog.Span.PAX_SIM, 1160)
+	HitchLog.add_span(HitchLog.Span.STAFF_SIM, 3200)
 	HitchLog.add_span(HitchLog.Span.HUD, 5500)
 	HitchLog.mark_event(HitchLog.Event.NEW_DAY)
 	HitchLog.mark_event(HitchLog.Event.OFFER_DRAW)
@@ -123,6 +124,7 @@ func test_spans_events_and_ring_buffer_prev_ms_on_spike() -> void:
 	var spike: Dictionary = _records(session.path)[1]
 	assert_dict(spike["spans_ms"]).contains_key_value("sim_total", 20.0)
 	assert_dict(spike["spans_ms"]).contains_key_value("pax_sim", 13.5)
+	assert_dict(spike["spans_ms"]).contains_key_value("staff_sim", 3.2)
 	assert_dict(spike["spans_ms"]).contains_key_value("hud", 5.5)
 	assert_bool(spike["spans_ms"].has("flight_sim")).is_false()
 	assert_array(spike["events"]).is_equal(["new_day", "offer_draw", "quiet_night_ff"])

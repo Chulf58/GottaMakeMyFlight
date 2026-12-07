@@ -322,6 +322,7 @@ func plan_visit(p: Passenger, browsing := false) -> Dictionary:
 		if browsing:
 			arrival += BROWSE_SPARE_TICKS
 		if CafeForecast.admits(_sim, p, arrival):
+			plan["route"] = _route(p, plan["target"])
 			return plan
 	return {}
 
@@ -792,10 +793,10 @@ func _plans(p: Passenger, reach_mm := 0, browsing := false) -> Array[Dictionary]
 		var seat := {} if walk_on else _free_seat(cafe, lane[0])
 		if seat.is_empty() and not walk_on:
 			continue
-		var route := _route(p, lane[queue_of(counter["id"]).size()])
-		if route.is_empty():
+		var target: Vector2i = lane[queue_of(counter["id"]).size()]
+		var mm := _sim.routes.visit_mm(p, target)
+		if mm >= JourneyForecast.NEVER_MM:
 			continue
-		var mm: int = route["mm"]
 		if reach_mm > 0 and mm > reach_mm:
 			continue
 		var plan := {
@@ -805,7 +806,7 @@ func _plans(p: Passenger, reach_mm := 0, browsing := false) -> Array[Dictionary]
 			"rank": _browse_venue_rank(venue_def) if prefer_sit_down else 0,
 			"counter": counter,
 			"seat": seat,
-			"route": route,
+			"target": target,
 		}
 		plan["legs"] = {
 			"pre_ticks": ParkRecovery.stand_up_ticks(p) if p.stage == Passenger.Stage.SEATED else 0,
@@ -901,11 +902,11 @@ func _free_seat(cafe: Dictionary, from: Vector2i) -> Dictionary:
 	free.sort()
 	for i in mini(free.size(), SEAT_TRIES):
 		var seat: Dictionary = free[i][3]
-		var path := _sim.grid.find_path(from, seat["approach"])
-		if path.is_empty():
+		var mm := _sim.routes.walk_mm(from, seat["approach"])
+		if mm >= JourneyForecast.NEVER_MM:
 			continue
 		var out := seat.duplicate()
-		out["mm"] = Passenger.path_mm(path)
+		out["mm"] = mm
 		return out
 	return {}
 

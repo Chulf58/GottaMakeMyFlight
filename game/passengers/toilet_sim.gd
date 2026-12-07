@@ -359,13 +359,34 @@ func rederive() -> void:
 ## walk: {"stall", "route"} (FacilitySlots.nearest()). Empty when no free
 ## stall can be reached.
 func _plan(p: Passenger) -> Dictionary:
-	var slots: Array = []
+	var free: Array = []
 	for stall in layout.stalls:
-		slots.append({"key": stall["id"], "order": [stall["id"]], "entry": stall})
-	var best := _core.nearest(p, slots, 0, true)
-	if best.is_empty():
+		if not _core.is_free(stall["id"]):
+			continue
+		var octile := Passenger.octile_mm(p.at, stall["approach"])
+		free.append([octile, stall["id"], stall])
+	free.sort()
+	var best_stall: Dictionary = {}
+	var best_mm := 0
+	var best_id := 0
+	for item: Array in free:
+		if not best_stall.is_empty() and int(item[0]) - Passenger.DIAGONAL_MM > best_mm:
+			break
+		var stall: Dictionary = item[2]
+		var mm := _sim.routes.visit_mm(p, stall["approach"])
+		if mm >= JourneyForecast.NEVER_MM:
+			continue
+		var stall_id := int(item[1])
+		if best_stall.is_empty() or mm < best_mm or (mm == best_mm and stall_id < best_id):
+			best_stall = stall
+			best_mm = mm
+			best_id = stall_id
+	if best_stall.is_empty():
 		return {}
-	return {"stall": best["entry"], "route": best["route"]}
+	var route := VisitRoute.plan(_sim.grid, p, best_stall["approach"])
+	if route.is_empty():
+		return {}
+	return {"stall": best_stall, "route": route}
 
 
 ## Ticks from now until a visit walking `walk_mm` starts to stand up.
