@@ -117,6 +117,8 @@ var _in_tick := false
 ## True while inside advance()'s step loop so views can coalesce multi-tick
 ## scene updates until frame_flushed.
 var _stepping_frame := false
+var _steps_in_frame := 0
+var _frame_max_steps := 0
 
 
 func _init() -> void:
@@ -139,15 +141,14 @@ func advance(real_delta: float) -> void:
 	if fast:
 		HitchLog.mark_event(HitchLog.Event.QUIET_NIGHT_FF)
 	_accumulator += real_delta * (FAST_FORWARD_SPEED if fast else speed_multiplier())
-	var steps := 0
+	_steps_in_frame = 0
+	_frame_max_steps = FAST_FORWARD_MAX_STEPS if fast else MAX_STEPS_PER_FRAME
 	var total_steps := 0
 	_stepping_frame = true
-	while (
-		_accumulator >= STEP and steps < (FAST_FORWARD_MAX_STEPS if fast else MAX_STEPS_PER_FRAME)
-	):
+	while _accumulator >= STEP and _steps_in_frame < _frame_max_steps:
 		_accumulator -= STEP
 		tick += 1
-		steps += 1
+		_steps_in_frame += 1
 		total_steps += 1
 		_in_tick = true
 		ticked.emit(tick)
@@ -155,7 +156,8 @@ func advance(real_delta: float) -> void:
 		if fast and (paused or tick >= fast_forward_until):
 			# The stop: what is left of the frame is player-speed time.
 			fast = false
-			steps = 0
+			_steps_in_frame = 0
+			_frame_max_steps = MAX_STEPS_PER_FRAME
 			_accumulator *= speed_multiplier() / FAST_FORWARD_SPEED
 		# A listener paused (UnlockGuide at midnight): no tick runs under it.
 		if paused:
@@ -163,6 +165,8 @@ func advance(real_delta: float) -> void:
 	if _accumulator >= STEP:
 		_accumulator = fposmod(_accumulator, STEP)
 	_stepping_frame = false
+	_steps_in_frame = 0
+	_frame_max_steps = 0
 	if total_steps > 0:
 		frame_flushed.emit(tick)
 	HitchLog.set_steps(total_steps)
@@ -191,6 +195,18 @@ func is_in_tick() -> bool:
 ## True while advance() is stepping through ticks, before frame_flushed emits.
 func is_stepping_frame() -> bool:
 	return _stepping_frame
+
+
+## True during ticked.emit() when advance() will run at least one more step in
+## this frame; false on the final step (including the MAX_STEPS_PER_FRAME cap)
+## and once paused, without touching _accumulator mid-loop.
+func will_step_again_this_frame() -> bool:
+	return (
+		_stepping_frame
+		and not paused
+		and _accumulator >= STEP
+		and _steps_in_frame < _frame_max_steps
+	)
 
 
 ## True while a quiet-night fast-forward runs: running, with its stop ahead.

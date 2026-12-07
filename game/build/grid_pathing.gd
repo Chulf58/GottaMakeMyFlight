@@ -156,14 +156,223 @@ func rebuild(grid: BuildGrid) -> void:
 		grid.ensure_divider_doors()
 		grid.sync_divider_doors()
 	_astar.clear()
-	_width = grid.size.x
-	_astar.reserve_space(grid.size.x * grid.size.y)
-	for y in grid.size.y:
-		for x in grid.size.x:
-			_astar.add_point(_id(Vector2i(x, y)), Vector2(x, y))
-	for y in grid.size.y:
-		for x in grid.size.x:
-			_relink(grid, Vector2i(x, y))
+	var w := grid.size.x
+	var h := grid.size.y
+	_width = w
+	_astar.reserve_space(w * h)
+	var walk := PackedByteArray()
+	walk.resize(w * h)
+	walk.fill(0)
+	var floor_arr := grid._floor
+	var occ_arr := grid._occupant
+	var outside_arr := grid._outside
+	if staff:
+		for y in h:
+			var row := y * w
+			for x in w:
+				var id := row + x
+				_astar.add_point(id, Vector2(x, y))
+				var occ := occ_arr[id]
+				if occ == 0:
+					if floor_arr[id] != BuildGrid.FLOOR_NONE:
+						walk[id] = 1
+				else:
+					var cell := Vector2i(x, y)
+					if grid.is_belt_cell(cell):
+						walk[id] = 2
+						_astar.set_point_weight_scale(id, BELT_COST_SCALE)
+					elif grid.is_staff_walkable(cell):
+						walk[id] = 2
+		_rebuild_staff_links(grid, walk, w, h)
+	else:
+		for y in h:
+			var row := y * w
+			for x in w:
+				var id := row + x
+				_astar.add_point(id, Vector2(x, y))
+				if floor_arr[id] == BuildGrid.FLOOR_NONE or outside_arr[id] != 0:
+					_astar.set_point_disabled(id, true)
+				if floor_arr[id] != BuildGrid.FLOOR_NONE:
+					var occ := occ_arr[id]
+					if occ == 0:
+						walk[id] = 1
+					elif grid.is_walkable(Vector2i(x, y)):
+						walk[id] = 2
+		_rebuild_passenger_links(grid, walk, w, h)
+
+
+func _rebuild_staff_links(grid: BuildGrid, walk: PackedByteArray, w: int, h: int) -> void:
+	var h_walls := grid._h_walls
+	var v_walls := grid._v_walls
+	for y in h:
+		var row := y * w
+		var vw_row := y * (w + 1)
+		for x in w:
+			var id := row + x
+			var w0 := walk[id]
+			if w0 == 0:
+				continue
+			var cell := Vector2i(x, y)
+			if x + 1 < w:
+				var eid := id + 1
+				var we := walk[eid]
+				if we != 0:
+					if w0 == 1 and we == 1:
+						var vw := v_walls[vw_row + x + 1]
+						if vw == 0 or vw == 3:
+							_astar.connect_points(id, eid)
+					elif grid.can_staff_route(cell, Vector2i(x + 1, y)):
+						_astar.connect_points(id, eid)
+			if y + 1 < h:
+				var sid := id + w
+				var ws := walk[sid]
+				var hw_south := h_walls[row + w + x]
+				if ws != 0:
+					if w0 == 1 and ws == 1:
+						if hw_south == 0 or hw_south == 3:
+							_astar.connect_points(id, sid)
+					elif grid.can_staff_route(cell, Vector2i(x, y + 1)):
+						_astar.connect_points(id, sid)
+				if x + 1 < w:
+					var seid := sid + 1
+					var wse := walk[seid]
+					if wse != 0:
+						var we := walk[id + 1]
+						if w0 == 1 and we == 1 and ws == 1 and wse == 1:
+							var vw0 := v_walls[vw_row + x + 1]
+							var vw1 := v_walls[vw_row + w + 2 + x]
+							var hw1 := h_walls[row + w + x + 1]
+							if (
+								(vw0 == 0 or vw0 == 3)
+								and (hw_south == 0 or hw_south == 3)
+								and (vw1 == 0 or vw1 == 3)
+								and (hw1 == 0 or hw1 == 3)
+							):
+								_astar.connect_points(id, seid)
+						elif grid.can_staff_route(cell, Vector2i(x + 1, y + 1)):
+							_astar.connect_points(id, seid)
+				if x > 0:
+					var swid := sid - 1
+					var wsw := walk[swid]
+					if wsw != 0:
+						var ww := walk[id - 1]
+						if w0 == 1 and ww == 1 and ws == 1 and wsw == 1:
+							var vw0 := v_walls[vw_row + x]
+							var vw1 := v_walls[vw_row + w + 1 + x]
+							var hw1 := h_walls[row + w + x - 1]
+							if (
+								(vw0 == 0 or vw0 == 3)
+								and (hw_south == 0 or hw_south == 3)
+								and (vw1 == 0 or vw1 == 3)
+								and (hw1 == 0 or hw1 == 3)
+							):
+								_astar.connect_points(id, swid)
+						elif grid.can_staff_route(cell, Vector2i(x - 1, y + 1)):
+							_astar.connect_points(id, swid)
+
+
+func _rebuild_passenger_links(grid: BuildGrid, walk: PackedByteArray, w: int, h: int) -> void:
+	var h_walls := grid._h_walls
+	var v_walls := grid._v_walls
+	var check_air := not grid._airside_exit_edges.is_empty()
+	var check_div := not grid._divider_doors.is_empty()
+	for y in h:
+		var row := y * w
+		var vw_row := y * (w + 1)
+		for x in w:
+			var id := row + x
+			var w0 := walk[id]
+			if w0 == 0:
+				continue
+			var cell := Vector2i(x, y)
+			if x + 1 < w:
+				var eid := id + 1
+				var we := walk[eid]
+				if we != 0:
+					var east := Vector2i(x + 1, y)
+					if w0 == 1 and we == 1:
+						var vw := v_walls[vw_row + x + 1]
+						if (
+							(vw == 0 or vw == 3)
+							and (not check_air or not grid.crosses_airside_exit(cell, east))
+							and (
+								not check_div
+								or vw != 3
+								or not grid.crosses_divider_door(cell, east)
+							)
+						):
+							_astar.connect_points(id, eid)
+					elif grid.can_route(cell, east) and not grid.crosses_divider_door(cell, east):
+						_astar.connect_points(id, eid)
+			if y + 1 < h:
+				var sid := id + w
+				var ws := walk[sid]
+				var hw_south := h_walls[row + w + x]
+				if ws != 0:
+					var south := Vector2i(x, y + 1)
+					if w0 == 1 and ws == 1:
+						if (
+							(hw_south == 0 or hw_south == 3)
+							and (not check_air or not grid.crosses_airside_exit(cell, south))
+							and (
+								not check_div
+								or hw_south != 3
+								or not grid.crosses_divider_door(cell, south)
+							)
+						):
+							_astar.connect_points(id, sid)
+					elif grid.can_route(cell, south) and not grid.crosses_divider_door(cell, south):
+						_astar.connect_points(id, sid)
+				if x + 1 < w:
+					var seid := sid + 1
+					var wse := walk[seid]
+					if wse != 0:
+						var se := Vector2i(x + 1, y + 1)
+						var we := walk[id + 1]
+						if w0 == 1 and we == 1 and ws == 1 and wse == 1:
+							var vw0 := v_walls[vw_row + x + 1]
+							var vw1 := v_walls[vw_row + w + 2 + x]
+							var hw1 := h_walls[row + w + x + 1]
+							if (
+								(vw0 == 0 or vw0 == 3)
+								and (hw_south == 0 or hw_south == 3)
+								and (vw1 == 0 or vw1 == 3)
+								and (hw1 == 0 or hw1 == 3)
+								and (not check_air or not grid.crosses_airside_exit(cell, se))
+								and (
+									not check_div
+									or (vw0 != 3 and hw_south != 3 and vw1 != 3 and hw1 != 3)
+									or not grid.crosses_divider_door(cell, se)
+								)
+							):
+								_astar.connect_points(id, seid)
+						elif grid.can_route(cell, se) and not grid.crosses_divider_door(cell, se):
+							_astar.connect_points(id, seid)
+				if x > 0:
+					var swid := sid - 1
+					var wsw := walk[swid]
+					if wsw != 0:
+						var sw := Vector2i(x - 1, y + 1)
+						var ww := walk[id - 1]
+						if w0 == 1 and ww == 1 and ws == 1 and wsw == 1:
+							var vw0 := v_walls[vw_row + x]
+							var vw1 := v_walls[vw_row + w + 1 + x]
+							var hw1 := h_walls[row + w + x - 1]
+							if (
+								(vw0 == 0 or vw0 == 3)
+								and (hw_south == 0 or hw_south == 3)
+								and (vw1 == 0 or vw1 == 3)
+								and (hw1 == 0 or hw1 == 3)
+								and (not check_air or not grid.crosses_airside_exit(cell, sw))
+								and (
+									not check_div
+									or (vw0 != 3 and hw_south != 3 and vw1 != 3 and hw1 != 3)
+									or not grid.crosses_divider_door(cell, sw)
+								)
+							):
+								_astar.connect_points(id, swid)
+						elif grid.can_route(cell, sw) and not grid.crosses_divider_door(cell, sw):
+							_astar.connect_points(id, swid)
 
 
 ## Every in-bounds cell within one step of a dirty cell, each once. A

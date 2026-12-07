@@ -1804,12 +1804,21 @@ func _idle_ramp_patrol_pose(
 		var step := _step_return_path(from_pos, path, idx, step_m, grid)
 		if not step.is_empty():
 			if BaggageShuttle.segment_hits_wall(grid, from_pos, step["pose"]["pos"], false):
+				var fail_cell := grid.world_to_cell(from_pos) if grid != null else Vector2i.ZERO
+				var fail_target := (
+					grid.world_to_cell(patrol["pos"]) if grid != null else Vector2i.ZERO
+				)
+				var fail_rv := grid.route_version() if grid != null else -1
 				_ramp_state[id] = {
 					"was_busy": false,
 					"returning": true,
 					"path": [],
 					"idx": 1,
-					"tick": int(tick_now)
+					"tick": int(tick_now),
+					"fail_rv": fail_rv,
+					"fail_cell": fail_cell,
+					"fail_target": fail_target,
+					"fail_loop": _ramp_loop_key,
 				}
 				return _idle_hold_pose(id, from_pos, patrol["yaw"])
 			_ramp_state[id] = {
@@ -1857,12 +1866,12 @@ func _plan_ramp_return(
 	var dist_m := BaggageShuttle.route_length(pts)
 	var step_m := RampPatrol.PATROL_WALK_MPS / float(SimClock.TICK_RATE)
 	var est_ticks := roundi(dist_m / step_m)
-	if est_ticks <= 1:
-		return {"ok": true, "points": pts}
-	var arr_pose := RampPatrol.sample(ramp_loop, tick_now + float(est_ticks), slot_idx, grid)
-	var plan_arr := RampPatrol.plan_return_path(apron_start, arr_pose["pos"], fl, grid)
-	if bool(plan_arr["ok"]):
-		return {"ok": true, "points": _combine_paths(prefix, plan_arr["points"])}
+	if est_ticks > 1:
+		var arr_pose := RampPatrol.sample(ramp_loop, tick_now + float(est_ticks), slot_idx, grid)
+		if grid == null or grid.world_to_cell(arr_pose["pos"]) != grid.world_to_cell(patrol_pos):
+			var plan_arr := RampPatrol.plan_return_path(apron_start, arr_pose["pos"], fl, grid)
+			if bool(plan_arr["ok"]):
+				pts = _combine_paths(prefix, plan_arr["points"])
 	return {"ok": true, "points": pts}
 
 
@@ -2146,11 +2155,13 @@ func _advance_shuttle_approach(
 	var cur_tick := bag_sim.tick if bag_sim != null else int(_tick())
 	var app: Dictionary = _ramp_approach.get(id, {})
 	var prev_path: Array = app.get("path", [])
-	var target_moved := (
-		not target_indoor
-		and not prev_path.is_empty()
-		and (prev_path[prev_path.size() - 1] as Vector3).distance_to(target_pos) > 1.0
+	var drift := (
+		(prev_path[prev_path.size() - 1] as Vector3).distance_to(target_pos)
+		if not prev_path.is_empty()
+		else 0.0
 	)
+	var dist_thresh := 1.0 if cur_pos.distance_to(target_pos) <= 4.0 else 3.0
+	var target_moved := not target_indoor and not prev_path.is_empty() and drift > dist_thresh
 	var need_replan := (
 		not bool(app.get("active", false))
 		or int(app.get("shuttle_id", 0)) != shuttle.id
@@ -2158,6 +2169,7 @@ func _advance_shuttle_approach(
 		or prev_path.is_empty()
 		or target_moved
 	)
+	var replanned := false
 	if need_replan:
 		if (
 			cur_indoor == target_indoor
@@ -2181,6 +2193,7 @@ func _advance_shuttle_approach(
 		var path: Array[Vector3] = []
 		if app.get("fail_key", []) != fail_key:
 			path = _build_shuttle_approach(cur_pos, shuttle, target_pos, grid)
+			replanned = true
 		if path.size() < 2:
 			return _hold_or_target(
 				id,
@@ -2235,7 +2248,11 @@ func _advance_shuttle_approach(
 						2.5
 					),
 				}
-		var next_path := _build_shuttle_approach(cur_pos, shuttle, target_pos, grid)
+		var next_path: Array[Vector3] = (
+			[] as Array[Vector3]
+			if replanned
+			else _build_shuttle_approach(cur_pos, shuttle, target_pos, grid)
+		)
 		if entry_due > cur_tick and next_path.size() >= 2:
 			var next_rem := _remaining_path_length(cur_pos, next_path, 1)
 			var next_ticks := maxi(1, entry_due - cur_tick)
