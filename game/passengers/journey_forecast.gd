@@ -27,6 +27,12 @@ const NEVER := 1000000
 ## A walk that never ends, in millimetres.
 const NEVER_MM := NEVER * PassengerSim.WALK_MM
 
+static var _scanner_bseq := -1
+static var _scanner_sim_sig: Array = []
+static var _scanner_walk_cache: Dictionary = {}
+static var _scanner_eta_cache: Dictionary = {}
+static var _scanner_tl_cache: Dictionary = {}
+
 
 static func next_late(was_late: bool, slack: int) -> bool:
 	if was_late:
@@ -237,16 +243,39 @@ static func _to_gate(sim: PassengerSim, p: Passenger, routed: bool, cleared := -
 static func _soonest_scanner(
 	sim: PassengerSim, from: Vector2i, p: Passenger, routed: bool
 ) -> Vector2i:
+	var use_cache: bool = (
+		SecurityForecast._boundary_sim == sim
+		and not SecurityForecast.every_tick
+		and p != null
+		and sim._by_id.get(p.id) == p
+		and p.stage != Passenger.Stage.TO_SECURITY
+		and not PassengerStations.is_seeking(sim, p, false)
+	)
+	if use_cache:
+		_sync_scanner_cache(sim)
 	var best := Vector2i.ZERO
 	var best_ft := false
 	var want_ft := SecurityLanes.is_priority(p)
 	for id in sim.layout.scanners:
 		if not sim.layout.is_usable(id):
 			continue
-		var walk_mm := _walk_mm(sim, from, sim.layout.passages[id][0], routed)
+		var walk_mm := 0
+		if use_cache:
+			var wkey := [from, id, routed]
+			if _scanner_walk_cache.has(wkey):
+				walk_mm = int(_scanner_walk_cache[wkey])
+			else:
+				walk_mm = _walk_mm(sim, from, sim.layout.passages[id][0], routed)
+				_scanner_walk_cache[wkey] = walk_mm
+		else:
+			walk_mm = _walk_mm(sim, from, sim.layout.passages[id][0], routed)
 		if walk_mm >= NEVER_MM:
 			continue
-		var eta := sim.station_eta(id, walk_mm, p)
+		var eta := (
+			_cached_scanner_eta(sim, id, walk_mm, p)
+			if use_cache
+			else sim.station_eta(id, walk_mm, p)
+		)
 		var cand_ft := sim.layout.security_lanes.is_fast_track(id)
 		var take := false
 		if best.y == 0:
@@ -261,6 +290,77 @@ static func _soonest_scanner(
 			best = Vector2i(eta, id)
 			best_ft = cand_ft
 	return best
+
+
+static func _sync_scanner_cache(sim: PassengerSim) -> void:
+	var sig := [
+		sim.get_instance_id(),
+		sim.tick,
+		sim.revision,
+		sim.env_revision,
+		sim._staff_duty_rev,
+	]
+	if SecurityForecast._boundary_seq != _scanner_bseq or sig != _scanner_sim_sig:
+		_scanner_bseq = SecurityForecast._boundary_seq
+		_scanner_sim_sig = sig
+		_scanner_walk_cache.clear()
+		_scanner_eta_cache.clear()
+		_scanner_tl_cache.clear()
+
+
+static func _cached_scanner_eta(sim: PassengerSim, station: int, walk_mm: int, p: Passenger) -> int:
+	if not sim._is_open(station):
+		return NEVER
+	var join := sim.tick + p.pace_ticks(walk_mm) + 1
+	var roller := QueueRipple.pulls_roller(p)
+	var self_counted: bool = p.station != 0 and sim.queue_of(p.station).has(p.id)
+	var tkey := [station, roller, self_counted, sim.tick >= p.boarding_tick]
+	var tl_info: Array
+	if _scanner_tl_cache.has(tkey):
+		tl_info = _scanner_tl_cache[tkey]
+	else:
+		var scarce_v := SecurityForecast._boundary_scarce_for(sim, station, p)
+		var tl_v := SecurityForecast._get_boundary_timeline(sim, station, scarce_v)
+		tl_info = [scarce_v, tl_v]
+		_scanner_tl_cache[tkey] = tl_info
+	var scarce: bool = tl_info[0]
+	var tl: Dictionary = tl_info[1]
+	if tl["mode"] == "closed":
+		return NEVER
+	var base0: SecurityForecast = tl["base0"]
+	var active_rank := base0._active.bsearch(p.id)
+	var wait_rank := 0
+	var wait_id_rank := 0
+	if tl["mode"] == "waiting_timeline":
+		var wk := PassengerStations.wait_key(p, false)
+		for wid: int in base0._waiting:
+			if (base0._keys[wid] as Vector2i) < wk:
+				wait_rank += 1
+			if wid < p.id:
+				wait_id_rank += 1
+	var ekey := [
+		station,
+		join,
+		scarce,
+		active_rank,
+		wait_rank,
+		wait_id_rank,
+		p.carry_on,
+		p.liquids,
+		p.alarm,
+		p.body_resolved,
+		p.bag_resolved,
+		p.late,
+		p.vip,
+		roller,
+		p.boarding_tick if scarce else 0,
+		p.flight_id if scarce else "",
+	]
+	if _scanner_eta_cache.has(ekey):
+		return int(_scanner_eta_cache[ekey])
+	var eta := sim.station_eta(station, walk_mm, p)
+	_scanner_eta_cache[ekey] = eta
+	return eta
 
 
 ## The open exit a passenger at `from` heads for, chosen as

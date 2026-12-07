@@ -124,21 +124,19 @@ var _gate_desks_dirty := true
 var _last_unclaimed_sig := 0
 var _bound_grid: BuildGrid
 var _break_rooms_dirty := true
-var _break_rooms_env_rev := -1
 var _ready_break_rooms: Array[int] = []
 var _ready_break_room_set: Dictionary = {}
 var _break_recovery_bonus: Dictionary = {}
 var _break_room_seats: Dictionary = {}
 var _break_room_spots: Dictionary = {}
 var _post_cache_dirty := true
-var _post_cache_env_rev := -1
-var _post_cache_route_ver := -1
-var _break_rooms_route_ver := -1
+var _post_cache_sig: Array = []
+var _break_rooms_sig: Array = []
+var _grid_cache_rev := 0
+var _reconcile_sig: Array = []
 var _workable_cache: Dictionary = {}
 var _spot_cache: Dictionary = {}
-var _station_role_set: Dictionary = {}
-var _path_cache_route_ver := -1
-var _path_cache_env_rev := -1
+var _path_cache_sig: Array = []
 var _staff_path_cache: Dictionary = {}
 var _pool_path_cache: Dictionary = {}
 var _patrol_bins_dirty := true
@@ -800,6 +798,9 @@ func _reroute_bag(m: StaffMember, prefer_exit := false) -> bool:
 ## job went (its bin was removed) goes idle where it stands; one at work off
 ## its job's spot, which an edit moved, walks to it and starts over.
 func _reconcile() -> void:
+	var sig := StaffPosts.reconcile_sig(self)
+	if not sig.is_empty() and sig == _reconcile_sig:
+		return
 	for i in range(_members.size() - 1, -1, -1):
 		var m := _members[i]
 		if m.role == StaffMember.Role.RAMP:
@@ -863,6 +864,7 @@ func _reconcile() -> void:
 		if m.leaving and not (m.state == StaffMember.State.ON_DUTY and _in_service(m.station)):
 			if not _send_out(m):
 				staff_changed.emit()
+	_reconcile_sig = StaffPosts.reconcile_sig(self)
 
 
 ## A member on duty whose post's spot moved under it (an edit moved a
@@ -1355,23 +1357,15 @@ func pool_path_in(to: Vector2i) -> Array[Vector2i]:
 func seed_grid_caches_from(other: StaffSim) -> void:
 	if other == null or not other._can_hold_grid_cache() or not _can_hold_grid_cache():
 		return
-	var route_ver := sim.grid.route_version()
-	var env_rev := sim.env_revision
-	if other._path_cache_route_ver == route_ver and other._path_cache_env_rev == env_rev:
+	var sig := StaffPosts.grid_cache_sig(sim)
+	if other._path_cache_sig == sig:
 		_staff_path_cache = other._staff_path_cache.duplicate()
 		_pool_path_cache = other._pool_path_cache.duplicate()
-		_path_cache_route_ver = route_ver
-		_path_cache_env_rev = env_rev
-	if (
-		not other._post_cache_dirty
-		and other._post_cache_route_ver == route_ver
-		and other._post_cache_env_rev == env_rev
-	):
+		_path_cache_sig = sig
+	if not other._post_cache_dirty and other._post_cache_sig == sig:
 		_workable_cache = other._workable_cache.duplicate()
 		_spot_cache = other._spot_cache.duplicate()
-		_station_role_set = other._station_role_set.duplicate()
-		_post_cache_route_ver = route_ver
-		_post_cache_env_rev = env_rev
+		_post_cache_sig = sig
 		_post_cache_dirty = false
 
 
@@ -1396,18 +1390,12 @@ func patrol_bin_spots() -> Array[Vector2i]:
 
 
 func _ensure_path_cache() -> void:
-	var route_ver := sim.grid.route_version() if sim != null and sim.grid != null else -1
-	var env_rev := sim.env_revision if sim != null else -1
-	if (
-		_can_hold_grid_cache()
-		and route_ver == _path_cache_route_ver
-		and env_rev == _path_cache_env_rev
-	):
+	var sig := StaffPosts.grid_cache_sig(sim)
+	if _can_hold_grid_cache() and sig == _path_cache_sig:
 		return
 	_staff_path_cache.clear()
 	_pool_path_cache.clear()
-	_path_cache_route_ver = route_ver
-	_path_cache_env_rev = env_rev
+	_path_cache_sig = sig
 
 
 func _set_state(m: StaffMember, state: StaffMember.State) -> void:
@@ -1419,6 +1407,8 @@ func _set_state(m: StaffMember, state: StaffMember.State) -> void:
 
 
 func _invalidate_grid_caches() -> void:
+	_grid_cache_rev += 1
+	_reconcile_sig = []
 	_counters_dirty = true
 	_gate_desks_dirty = true
 	_break_rooms_dirty = true
@@ -1434,14 +1424,8 @@ func _can_hold_grid_cache() -> bool:
 
 
 func _ensure_break_rooms_cache() -> void:
-	var env_rev := sim.env_revision if sim != null else -1
-	var route_ver := sim.grid.route_version() if sim != null and sim.grid != null else -1
-	if (
-		not _break_rooms_dirty
-		and env_rev == _break_rooms_env_rev
-		and route_ver == _break_rooms_route_ver
-		and _can_hold_grid_cache()
-	):
+	var sig := StaffPosts.grid_cache_sig(sim)
+	if not _break_rooms_dirty and sig == _break_rooms_sig and _can_hold_grid_cache():
 		return
 	_ready_break_rooms.clear()
 	_ready_break_room_set.clear()
@@ -1450,16 +1434,14 @@ func _ensure_break_rooms_cache() -> void:
 	_break_room_spots.clear()
 	if sim == null or sim.grid == null:
 		_break_rooms_dirty = false
-		_break_rooms_env_rev = env_rev
-		_break_rooms_route_ver = route_ver
+		_break_rooms_sig = sig
 		return
 	for room_id in sim.grid.room_ids():
 		if sim.grid.get_room(room_id).get("type", &"") == StaffBreakRooms.ROOM_TYPE:
 			if StaffBreakRooms.is_ready(sim.grid, room_id):
 				_ready_break_rooms.append(room_id)
 				_ready_break_room_set[room_id] = true
-	_break_rooms_env_rev = env_rev
-	_break_rooms_route_ver = route_ver
+	_break_rooms_sig = sig
 	_break_rooms_dirty = not _can_hold_grid_cache()
 
 
@@ -1503,34 +1485,29 @@ func break_room_spots(room_id: int) -> Array[Vector2i]:
 
 
 func _ensure_post_cache() -> void:
-	var env_rev := sim.env_revision if sim != null else -1
-	var route_ver := sim.grid.route_version() if sim != null and sim.grid != null else -1
-	if (
-		not _post_cache_dirty
-		and env_rev == _post_cache_env_rev
-		and route_ver == _post_cache_route_ver
-		and _can_hold_grid_cache()
-	):
+	var sig := StaffPosts.grid_cache_sig(sim)
+	if not _post_cache_dirty and sig == _post_cache_sig and _can_hold_grid_cache():
 		return
 	_workable_cache.clear()
 	_spot_cache.clear()
-	_station_role_set.clear()
-	if env_rev != _post_cache_env_rev or route_ver != _post_cache_route_ver:
+	if sig != _post_cache_sig:
 		_counters_dirty = true
 		_gate_desks_dirty = true
-	_post_cache_env_rev = env_rev
-	_post_cache_route_ver = route_ver
+	_post_cache_sig = sig
 	_post_cache_dirty = not _can_hold_grid_cache()
 
 
 func _is_station_of_role(role: StaffMember.Role, station: int) -> bool:
-	_ensure_post_cache()
-	if not _station_role_set.has(role):
-		var role_set := {}
-		for id in stations_of(role):
-			role_set[id] = true
-		_station_role_set[role] = role_set
-	return (_station_role_set[role] as Dictionary).has(station)
+	match role:
+		StaffMember.Role.SHOP:
+			return ShopCounters.is_counter(sim.grid, station)
+		StaffMember.Role.GATE:
+			return GateDesks.is_desk(sim.grid, station)
+		StaffMember.Role.CHECKIN:
+			return sim.layout.desks.has(station)
+		StaffMember.Role.SECURITY:
+			return sim.layout.scanners.has(station)
+	return false
 
 
 func is_post_workable(station: int, slot: StaffMember.Slot) -> bool:

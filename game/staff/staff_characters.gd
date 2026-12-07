@@ -90,6 +90,7 @@ const SCANNER_SIDESTEP_OUT_MPS := 1.4
 const SCANNER_SIDESTEP_IN_MPS := 1.0
 const SCANNER_TURN_DEG_PER_TICK := 24.0
 const SCANNER_PASS_CLEAR_M := 0.95
+const RAMP_LOOP_CACHE_MAX := 24
 
 ## Cached tinted meshes/materials by StaffMember.Role without altering .glb rigs.
 static var _uniform_meshes: Dictionary = {}
@@ -133,6 +134,9 @@ var _ramp_loop: Dictionary = {}
 var _ramp_loop_key := ""
 var _ramp_loop_fast_key: Array = []
 var _ramp_loop_frame := -1
+var _ramp_loop_cache: Dictionary = {}
+var _ramp_loop_cache_order: Array = []
+var _ramp_loop_cache_grid_sig: Array = []
 var _break_views: Dictionary = {}
 var _chat_state: Dictionary = {}
 var _cheer_until: Dictionary = {}
@@ -671,8 +675,6 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 		_ramp_idle_slots.clear()
 		_ramp_state.clear()
 		_ramp_approach.clear()
-		_ramp_loop.clear()
-		_ramp_loop_key = ""
 		_ramp_loop_fast_key = []
 		_ramp_loop_frame = -1
 	if snap:
@@ -1353,6 +1355,9 @@ func _on_graph_changed(_cells: Array[Vector2i]) -> void:
 	_ramp_loop_key = ""
 	_ramp_loop_fast_key = []
 	_ramp_loop_frame = -1
+	_ramp_loop_cache.clear()
+	_ramp_loop_cache_order.clear()
+	_ramp_loop_cache_grid_sig = []
 	_cs_dirty = true
 	for rid: int in _ramp_state.keys():
 		if _ramp_state[rid] is Dictionary:
@@ -1925,10 +1930,21 @@ func _cached_ramp_loop() -> Dictionary:
 	var fl := _flights()
 	var grid := _grid()
 	var frame := Engine.get_process_frames()
+	var rv := grid.route_version() if grid != null else -1
+	var grid_sig := [
+		grid.get_instance_id() if grid != null else 0,
+		rv,
+		grid.enclosure_version() if grid != null else -1,
+		staff.sim.layout.exits.duplicate() if staff != null and staff.sim != null else [],
+	]
+	if grid_sig != _ramp_loop_cache_grid_sig:
+		_ramp_loop_cache.clear()
+		_ramp_loop_cache_order.clear()
+		_ramp_loop_cache_grid_sig = grid_sig
 	var fast_key := [
 		fl.get_instance_id() if fl != null else 0,
 		int(fl._revision) if fl != null else 0,
-		grid.route_version() if grid != null else -1,
+		rv,
 		staff.sim.env_revision if staff != null and staff.sim != null else -1,
 	]
 	if not _ramp_loop.is_empty() and frame == _ramp_loop_frame and fast_key == _ramp_loop_fast_key:
@@ -1947,7 +1963,18 @@ func _cached_ramp_loop() -> Dictionary:
 				key = str(fl.flight_stand(fids[0]))
 	if _ramp_loop.is_empty() or key != _ramp_loop_key:
 		_ramp_loop_key = key
-		_ramp_loop = RampPatrol.build_loop(use_fl, grid, staff)
+		if _ramp_loop_cache.has(key) and not (_ramp_loop_cache[key] as Dictionary).is_empty():
+			_ramp_loop_cache_order.erase(key)
+			_ramp_loop_cache_order.append(key)
+			_ramp_loop = (_ramp_loop_cache[key] as Dictionary).duplicate()
+		else:
+			var built := RampPatrol.build_loop(use_fl, grid, staff)
+			if _ramp_loop_cache_order.size() >= RAMP_LOOP_CACHE_MAX:
+				var oldest: Variant = _ramp_loop_cache_order.pop_front()
+				_ramp_loop_cache.erase(oldest)
+			_ramp_loop_cache[key] = built
+			_ramp_loop_cache_order.append(key)
+			_ramp_loop = built.duplicate()
 	_ramp_loop_fast_key = fast_key
 	_ramp_loop_frame = frame
 	return _ramp_loop

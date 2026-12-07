@@ -47,11 +47,24 @@ static func text_for(count: int) -> String:
 ## Tightest active running-late passenger across all flights, or {} when none:
 ## {"id", "flight", "total"}.
 static func tightest_overall(sim: PassengerSim) -> Dictionary:
+	return _tightest_overall_impl(sim, false)
+
+
+## Beat-coherent cached variant for PassengerSim._refresh_late_cache_in_boundary():
+## reuses each passenger's transient slack stored within BEAT_TICKS while env/staff/
+## flight revisions and stage/station/flight/late/traits match.
+static func tightest_overall_cached(sim: PassengerSim) -> Dictionary:
+	if SecurityForecast.every_tick:
+		return _tightest_overall_impl(sim, false)
+	return _tightest_overall_impl(sim, true)
+
+
+static func _tightest_overall_impl(sim: PassengerSim, use_beat_cache: bool) -> Dictionary:
 	if sim == null:
 		return {}
 	var boundary_active := SecurityForecast._boundary_sim == sim
 	var bkey := []
-	if boundary_active:
+	if boundary_active and not use_beat_cache:
 		bkey = [
 			SecurityForecast._boundary_seq,
 			sim.get_instance_id(),
@@ -69,13 +82,22 @@ static func tightest_overall(sim: PassengerSim) -> Dictionary:
 	var best_id := 0
 	var best_flight := ""
 	var best_slack := 0
+	var flights_rev := int(sim.flights._revision) if sim.flights != null else 0
 	for id in sim.passenger_ids():
 		var p := sim.get_passenger(id)
 		if p == null or p.is_done() or p.is_arriving() or not p.late:
 			continue
 		total += 1
-		var doors_close := sim.flights.doors_close_tick(p.flight_id) if sim.flights != null else -1
-		var slack := _slack_of(sim, p, doors_close)
+		var slack := 0
+		if use_beat_cache and _has_fresh_slack(sim, p, flights_rev):
+			slack = p._late_slack_val
+		else:
+			var doors_close := (
+				sim.flights.doors_close_tick(p.flight_id) if sim.flights != null else -1
+			)
+			slack = _slack_of(sim, p, doors_close)
+			if use_beat_cache:
+				store_slack(sim, p, slack)
 		if best_id == 0 or slack < best_slack or (slack == best_slack and p.id < best_id):
 			best_id = p.id
 			best_flight = p.flight_id
@@ -83,10 +105,46 @@ static func tightest_overall(sim: PassengerSim) -> Dictionary:
 	if own_boundary:
 		SecurityForecast.end_boundary()
 	var out := {} if total == 0 else {"id": best_id, "flight": best_flight, "total": total}
-	if boundary_active:
+	if boundary_active and not use_beat_cache:
 		_tightest_key = bkey
 		_tightest_val = out
 	return out
+
+
+static func _traits_sig(p: Passenger) -> int:
+	return (p.carry_on << 3) | (int(p.liquids) << 2) | (int(p.alarm) << 1) | int(p.vip)
+
+
+static func _has_fresh_slack(sim: PassengerSim, p: Passenger, flights_rev: int) -> bool:
+	if p._late_slack_tick < 0 or sim.tick < p._late_slack_tick:
+		return false
+	if sim.tick - p._late_slack_tick >= PassengerSim.BEAT_TICKS:
+		return false
+	return (
+		p._late_slack_env_rev == sim.env_revision
+		and p._late_slack_duty_rev == sim._staff_duty_rev
+		and p._late_slack_flights_rev == flights_rev
+		and p._late_slack_stage == p.stage
+		and p._late_slack_station == p.station
+		and p._late_slack_flight == p.flight_id
+		and p._late_slack_late == p.late
+		and p._late_slack_traits == _traits_sig(p)
+		and p._late_slack_boarding == (sim.tick >= p.boarding_tick)
+	)
+
+
+static func store_slack(sim: PassengerSim, p: Passenger, slack: int) -> void:
+	p._late_slack_tick = sim.tick
+	p._late_slack_val = slack
+	p._late_slack_env_rev = sim.env_revision
+	p._late_slack_duty_rev = sim._staff_duty_rev
+	p._late_slack_flights_rev = int(sim.flights._revision) if sim.flights != null else 0
+	p._late_slack_stage = p.stage
+	p._late_slack_station = p.station
+	p._late_slack_flight = p.flight_id
+	p._late_slack_late = p.late
+	p._late_slack_traits = _traits_sig(p)
+	p._late_slack_boarding = sim.tick >= p.boarding_tick
 
 
 ## Self-clearing AlertBoard cause for running-late passengers when the

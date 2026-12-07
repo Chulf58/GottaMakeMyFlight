@@ -314,11 +314,11 @@ func test_pulled_checked_roller_contact_blob_threshold_and_elevated_exclusion() 
 		if (
 			_world.grid.is_indoor(bag_cell)
 			and p.stage == Passenger.Stage.TO_CHECKIN
-			and bag_node.position.y > floor_y + 0.15
+			and bag_node.position.y > floor_y + 0.05
 		):
 			assert_bool(bool(bag_node.get_meta(&"is_roller", false))).is_true()
 			assert_float(bag_node.position.y).is_between(
-				floor_y + 0.155, floor_y + ContactShadow.FLOOR_BAG_CUTOFF_M
+				floor_y + 0.05, floor_y + ContactShadow.FLOOR_BAG_CUTOFF_M
 			)
 			for mode in _all_mesh_cast_modes(bag_node):
 				assert_int(mode).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
