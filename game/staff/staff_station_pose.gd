@@ -1453,30 +1453,32 @@ func _pose_cleaner(skeleton: Skeleton3D, p_sub_mode: SubMode, w: float) -> void:
 	var freq := 3.6 if is_mop else 4.6
 	var sweep := sin(t * freq)
 	var push := cos(t * freq)
-	_rotate_char(skeleton, "Spine_01", Vector3.RIGHT, (26.0 if is_mop else 24.0) * w)
-	_rotate_char(skeleton, "Spine_02", Vector3.UP, 10.0 * sweep * w)
-	_rotate_char(skeleton, "Spine_02", Vector3.RIGHT, (6.0 + 2.0 * push) * w)
-	_rotate_char(skeleton, "Arm.R", Vector3.RIGHT, (-52.0 + 6.0 * push) * w)
-	_rotate_char(skeleton, "Arm.R", Vector3.UP, (24.0 + 18.0 * sweep) * w)
-	_rotate_char(skeleton, "Arm.R", Vector3.BACK, (20.0 + 4.0 * sweep) * w)
-	_rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (96.0 + 6.0 * push) * w)
-	_rotate_char(skeleton, "Arm.L", Vector3.RIGHT, (-52.0 - 4.0 * push) * w)
-	_rotate_char(skeleton, "Arm.L", Vector3.UP, (-18.0 + 14.0 * sweep) * w)
-	_rotate_char(skeleton, "Arm.L", Vector3.BACK, (-10.0 + 4.0 * sweep) * w)
-	_rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, (-18.0 + 5.0 * push) * w)
-	_rotate_char(skeleton, "Forearm.L", Vector3.UP, -10.0 * w)
+	var pose_w := lerpf(w, 1.0, smoothstep(StaffHandProps.WEIGHT_MIN, 0.50, w))
+	_rotate_char(skeleton, "Spine_01", Vector3.RIGHT, (22.0 if is_mop else 20.0) * w)
+	_rotate_char(skeleton, "Spine_02", Vector3.UP, 12.0 * sweep * w)
+	_rotate_char(skeleton, "Spine_02", Vector3.RIGHT, (4.0 + 2.0 * push) * w)
+	_rotate_char(skeleton, "Arm.R", Vector3.RIGHT, (-12.0 + 3.0 * push) * pose_w)
+	_rotate_char(skeleton, "Arm.R", Vector3.UP, (34.0 + 4.0 * sweep) * pose_w)
+	_rotate_char(skeleton, "Arm.R", Vector3.BACK, 16.0 * pose_w)
+	_rotate_char(skeleton, "Forearm.R", Vector3.RIGHT, (-12.0 + 3.0 * push) * pose_w)
+	_rotate_char(skeleton, "Arm.L", Vector3.RIGHT, (-30.0 + 3.0 * push) * pose_w)
+	_rotate_char(skeleton, "Arm.L", Vector3.UP, (-34.0 + 4.0 * sweep) * pose_w)
+	_rotate_char(skeleton, "Arm.L", Vector3.BACK, -14.0 * pose_w)
+	_rotate_char(skeleton, "Forearm.L", Vector3.RIGHT, (-16.0 + 3.0 * push) * pose_w)
+	_rotate_char(skeleton, "Forearm.L", Vector3.UP, -8.0 * pose_w)
 	var hr_idx := skeleton.find_bone("Hand.R")
 	var hl_idx := skeleton.find_bone("Hand.L")
 	if hr_idx >= 0 and hl_idx >= 0:
 		var hr_pose := skeleton.get_bone_global_pose(hr_idx)
 		var hl_pose := skeleton.get_bone_global_pose(hl_idx)
-		var to_top := hl_pose.origin - hr_pose.origin
-		if to_top.length() > 0.05:
-			var align := Quaternion(hr_pose.basis.z.normalized(), to_top.normalized())
-			hr_pose.basis = Basis(Quaternion.IDENTITY.slerp(align, w)) * hr_pose.basis
+		var target_dir := Vector3(0.18 * sweep, 0.91, -0.38 + 0.04 * push).normalized()
+		var align_w := smoothstep(StaffHandProps.WEIGHT_MIN, 0.50, w)
+		if align_w > 0.0:
+			var align := Quaternion(hr_pose.basis.z.normalized(), target_dir)
+			hr_pose.basis = Basis(Quaternion.IDENTITY.slerp(align, align_w)) * hr_pose.basis
 			skeleton.set_bone_global_pose(hr_idx, hr_pose)
-			var align_l := Quaternion(hl_pose.basis.z.normalized(), to_top.normalized())
-			hl_pose.basis = Basis(Quaternion.IDENTITY.slerp(align_l, w)) * hl_pose.basis
+			var align_l := Quaternion(hl_pose.basis.z.normalized(), target_dir)
+			hl_pose.basis = Basis(Quaternion.IDENTITY.slerp(align_l, align_w)) * hl_pose.basis
 			skeleton.set_bone_global_pose(hl_idx, hl_pose)
 	if StaffReactionPoses.prop_gripped(skeleton):
 		StaffReactionPoses.curl_hand(skeleton, 0, w, 76.0, 82.0, -55.0, -44.0)
