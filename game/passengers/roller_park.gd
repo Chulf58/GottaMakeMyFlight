@@ -1084,7 +1084,7 @@ static func plan(
 	var keeps := [0.0, 0.0]
 	targets[lead] = xf * (at[3] as Vector3)
 	weights[lead] = at[4]
-	keeps[lead] = 1.0
+	keeps[lead] = 0.0 if queued(bag) else 1.0
 	return {
 		"holder": lead if at[0] else -1,
 		"xf": xf,
