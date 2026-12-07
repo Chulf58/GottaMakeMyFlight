@@ -701,6 +701,20 @@ static func _driving_pose(
 	var target_dist := (1.0 - frac) * total if reversed else frac * total
 	var pos := route[route.size() - 1] if not reversed else route[0]
 	var yaw := float(end_pose.get("yaw", 0.0))
+	var start_yaw := float(start_pose.get("yaw", yaw))
+	var end_yaw := float(end_pose.get("yaw", yaw))
+	var last_delta := Vector2(
+		route[route.size() - 1].x - route[route.size() - 2].x,
+		route[route.size() - 1].z - route[route.size() - 2].z
+	)
+	var last_seg := last_delta.length()
+	var curb_yaw := start_yaw if reversed else end_yaw
+	var has_curb_approach := (
+		route.size() >= 3
+		and last_seg > 1.0
+		and absf(angle_difference(atan2(last_delta.x, last_delta.y), curb_yaw)) < 0.1
+	)
+	var seg_idx := route.size() - 2
 	var acc := 0.0
 	for i in range(1, route.size()):
 		var a := route[i - 1]
@@ -709,23 +723,44 @@ static func _driving_pose(
 		if acc + seg >= target_dist or i == route.size() - 1:
 			var local_t := clampf((target_dist - acc) / maxf(seg, 1e-4), 0.0, 1.0)
 			pos = a.lerp(b, local_t)
-			var dir := a - b if reversed else b - a
-			if Vector2(dir.x, dir.z).length() > 1e-3:
-				yaw = atan2(dir.x, dir.z)
+			seg_idx = i - 1
+			if reversed and has_curb_approach and i == route.size() - 1:
+				yaw = start_yaw
+			else:
+				var dir := a - b if reversed else b - a
+				if Vector2(dir.x, dir.z).length() > 1e-3:
+					yaw = atan2(dir.x, dir.z)
 			break
 		acc += seg
 	pos.y = PlaneView.ground_height_at(pos)
 	var ease_ticks := minf(YAW_EASE_TICKS, maxf(span * 0.25, 1.0))
-	var start_yaw := float(start_pose.get("yaw", yaw))
-	var end_yaw := float(end_pose.get("yaw", yaw))
 	var elapsed := time - t0
 	var left := t1 - time
-	if elapsed < ease_ticks:
-		var k := smoothstep(0.0, 1.0, clampf(elapsed / ease_ticks, 0.0, 1.0))
-		yaw = lerp_angle(start_yaw, yaw, k)
-	elif left < ease_ticks:
-		var k := smoothstep(0.0, 1.0, clampf(left / ease_ticks, 0.0, 1.0))
-		yaw = lerp_angle(end_yaw, yaw, k)
+	if reversed and has_curb_approach:
+		var dist_from_stop := total - target_dist
+		if seg_idx < route.size() - 2:
+			var post_app_ticks := maxf(0.0, dist_from_stop - last_seg) / maxf(total, 1e-4) * span
+			if post_app_ticks < ease_ticks:
+				var k := smoothstep(0.0, 1.0, clampf(post_app_ticks / ease_ticks, 0.0, 1.0))
+				yaw = lerp_angle(start_yaw, yaw, k)
+		if left < ease_ticks:
+			var k := smoothstep(0.0, 1.0, clampf(left / ease_ticks, 0.0, 1.0))
+			yaw = lerp_angle(end_yaw, yaw, k)
+	else:
+		if has_curb_approach and seg_idx < route.size() - 2:
+			var dist_to_app := maxf(0.0, (total - last_seg) - target_dist)
+			var pre_app_ticks := dist_to_app / maxf(total, 1e-4) * span
+			if pre_app_ticks < ease_ticks:
+				var k_app := smoothstep(
+					0.0, 1.0, clampf(1.0 - pre_app_ticks / ease_ticks, 0.0, 1.0)
+				)
+				yaw = lerp_angle(yaw, end_yaw, k_app)
+		if elapsed < ease_ticks:
+			var k := smoothstep(0.0, 1.0, clampf(elapsed / ease_ticks, 0.0, 1.0))
+			yaw = lerp_angle(start_yaw, yaw, k)
+		elif left < ease_ticks:
+			var k := smoothstep(0.0, 1.0, clampf(left / ease_ticks, 0.0, 1.0))
+			yaw = lerp_angle(end_yaw, yaw, k)
 	return {"visible": true, "origin": pos, "yaw": yaw}
 
 
