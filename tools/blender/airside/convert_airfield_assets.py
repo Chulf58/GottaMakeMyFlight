@@ -14,6 +14,7 @@ import sys
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.dont_write_bytecode = True
@@ -254,6 +255,107 @@ def write_scene_import(glb_path):
         f.write(text)
 
 
+def fix_bus_ac_pod(stem, objs):
+    """Seat the roof AC pod lower skirt cleanly into the bus roof shell (1.5 cm embed)
+    so no 0..6 mm razor gap or grazing coplanar/T-junction edge remains along the base."""
+    if stem != "tp_bus_01a":
+        return
+    body = next((o for o in objs if o.type == "MESH" and base_name(o.name) == "TP_Bus_01A_Body"), None)
+    if body is None:
+        die("tp_bus_01a: missing TP_Bus_01A_Body")
+    mw = body.matrix_world
+    inv = mw.inverted()
+    nm = mw.to_3x3().inverted().transposed()
+
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    bm.normal_update()
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+
+    # Select the 10 AC pod lower-skirt faces by geometry in world space.
+    skirt_faces = set()
+    for f in bm.faces:
+        ws = [mw @ v.co for v in f.verts]
+        wn = (nm @ f.normal).normalized()
+        if (all(-0.58 <= w.y <= 1.12 and 3.00 <= w.z <= 3.135 for w in ws)
+                and abs(wn.z) < 0.75):
+            skirt_faces.add(f)
+    if len(skirt_faces) != 10:
+        bm.free()
+        die("tp_bus_01a: expected 10 AC pod lower skirt faces, found %d" % len(skirt_faces))
+
+    # Build BVH of adjacent roof faces before editing so we can assert full seating after.
+    roof_faces = [
+        f for f in bm.faces
+        if f not in skirt_faces
+        and any(2.90 <= (mw @ v.co).z <= 3.05 for v in f.verts)
+        and (nm @ f.normal).normalized().z > 0.5
+    ]
+    roof_bm = bmesh.new()
+    vmap = {}
+    for f in roof_faces:
+        nvs = []
+        for v in f.verts:
+            if v.index not in vmap:
+                vmap[v.index] = roof_bm.verts.new(mw @ v.co)
+            nvs.append(vmap[v.index])
+        roof_bm.faces.new(nvs)
+    bmesh.ops.triangulate(roof_bm, faces=roof_bm.faces)
+    roof_bvh = BVHTree.FromBMesh(roof_bm)
+
+    # Detach any shared boundary edges at the roof seam so lowering skirt verts never pulls roof verts.
+    seam_edges = [
+        e for e in bm.edges
+        if any(f in skirt_faces for f in e.link_faces)
+        and any(f not in skirt_faces for f in e.link_faces)
+    ]
+    if seam_edges:
+        bmesh.ops.split_edges(bm, edges=seam_edges)
+        bm.verts.ensure_lookup_table()
+        bm.faces.ensure_lookup_table()
+
+    # Re-identify skirt faces after split_edges and lower bottom vertices (z < 3.06) by 1.5 cm into roof.
+    skirt_verts = set()
+    skirt_bottom_verts = set()
+    for f in bm.faces:
+        ws = [mw @ v.co for v in f.verts]
+        wn = (nm @ f.normal).normalized()
+        if (all(-0.58 <= w.y <= 1.12 and 3.00 <= w.z <= 3.135 for w in ws)
+                and abs(wn.z) < 0.75):
+            for v in f.verts:
+                skirt_verts.add(v)
+                if (mw @ v.co).z < 3.06:
+                    skirt_bottom_verts.add(v)
+
+    for v in skirt_bottom_verts:
+        w = mw @ v.co
+        w.z -= 0.015
+        v.co = inv @ w
+
+    # Verify every lowered bottom vertex is firmly seated inside the roof shell (dz <= -0.008 m).
+    max_dz = -1e9
+    for v in skirt_bottom_verts:
+        w = mw @ v.co
+        hit, _n, _idx, _d = roof_bvh.ray_cast(Vector((w.x, w.y, 4.0)), Vector((0.0, 0.0, -1.0)))
+        if hit is None:
+            roof_bm.free()
+            bm.free()
+            die("tp_bus_01a: AC skirt vertex (%.3f, %.3f, %.3f) missed roof BVH" % (w.x, w.y, w.z))
+        max_dz = max(max_dz, w.z - hit.z)
+    roof_bm.free()
+
+    bm.normal_update()
+    bm.to_mesh(body.data)
+    bm.free()
+    body.data.update()
+    bpy.context.view_layer.update()
+    log("BUS_AC_FIX %s skirt_faces=10 lowered_verts=%d max_dz_vs_roof=%.5f"
+        % (stem, len(skirt_bottom_verts), max_dz))
+    if max_dz > -0.007:
+        die("tp_bus_01a: AC skirt not seated below roof surface (max_dz=%.5f)" % max_dz)
+
+
 def convert(stem, spec):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.fbx(filepath=os.path.join(TP_MODELS, spec["fbx"]))
@@ -276,6 +378,7 @@ def convert(stem, spec):
 
     drop_loose(stem, objs)
     rebind_materials(stem, objs)
+    fix_bus_ac_pod(stem, objs)
     apply_ground_lift(stem, objs, spec.get("ground_lift", 0.0))
 
     reflected = [o.name for o in objs if o.matrix_world.determinant() <= 0.0]
