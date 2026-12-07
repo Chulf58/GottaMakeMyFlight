@@ -249,7 +249,11 @@ static func plan_room_route(grid: BuildGrid, origin: Vector3, target: Vector3) -
 		return fail
 	var bounds := _search_bounds(grid, origin, target)
 	var target_cell := _clamp_to_rect(grid.world_to_cell(target), bounds)
-	var field := _apron_field(grid, bounds, target_cell)
+	var stop_cells: Array[Vector2i] = []
+	for door: Dictionary in doors:
+		for ap: Vector2i in door["apron_cells"]:
+			stop_cells.append(ap)
+	var field := _apron_field(grid, bounds, target_cell, stop_cells)
 	var dist_from_target: Dictionary = field["dist"]
 	var apron_parent: Dictionary = field["parent"]
 	var room_bfs := _room_bfs(grid, origin_cell, room_rect)
@@ -301,7 +305,7 @@ static func plan_route(grid: BuildGrid, origin: Vector3, target: Vector3) -> Arr
 	var bounds := _search_bounds(grid, origin, target)
 	var clamped_origin := _clamp_to_rect(origin_cell, bounds)
 	var clamped_target := _clamp_to_rect(target_cell, bounds)
-	var field := _apron_field(grid, bounds, clamped_target)
+	var field := _apron_field(grid, bounds, clamped_target, [clamped_origin])
 	var dist_from_target: Dictionary = field["dist"]
 	if not dist_from_target.has(clamped_origin):
 		return [] as Array[Vector3]
@@ -701,35 +705,201 @@ static func _clamp_to_rect(cell: Vector2i, rect: Rect2i) -> Vector2i:
 	)
 
 
-static func _apron_field(grid: BuildGrid, bounds: Rect2i, target_cell: Vector2i) -> Dictionary:
+static func _apron_field(
+	grid: BuildGrid, bounds: Rect2i, target_cell: Vector2i, stop_cells: Array[Vector2i] = []
+) -> Dictionary:
+	var bw := bounds.size.x
+	var bh := bounds.size.y
+	if bw <= 0 or bh <= 0 or not bounds.has_point(target_cell):
+		return {"dist": {}, "parent": {}}
+	var bx := bounds.position.x
+	var by := bounds.position.y
+	var bn := bw * bh
+	var inf := 1 << 29
 	var filter_indoor := not grid.is_indoor(target_cell)
-	var dist := {target_cell: 0}
+
+	var dist_arr := PackedInt32Array()
+	dist_arr.resize(bn)
+	dist_arr.fill(inf)
+	var parent_arr := PackedInt32Array()
+	parent_arr.resize(bn)
+	parent_arr.fill(-1)
+	var closed_arr := PackedByteArray()
+	closed_arr.resize(bn)
+	var cell_state := PackedByteArray()
+	cell_state.resize(bn)
+	var goal_mask := PackedByteArray()
+	goal_mask.resize(bn)
+
+	var goals: Array[Vector2i] = []
+	var remaining_count := 0
+	for sc in stop_cells:
+		if bounds.has_point(sc) and (not filter_indoor or not grid.is_indoor(sc)):
+			var sci := (sc.y - by) * bw + (sc.x - bx)
+			if goal_mask[sci] == 0:
+				goal_mask[sci] = 1
+				remaining_count += 1
+				goals.append(sc)
+
+	var target_idx := (target_cell.y - by) * bw + (target_cell.x - bx)
+	dist_arr[target_idx] = 0
+	cell_state[target_idx] = (
+		2
+		if (
+			grid.has_wall(target_cell, 0)
+			or grid.has_wall(target_cell, 1)
+			or grid.has_wall(target_cell, 2)
+			or grid.has_wall(target_cell, 3)
+		)
+		else 1
+	)
+	var h0 := _apron_heuristic(target_cell, goals)
+	var heap_cost: Array[int] = [((h0 * 5) << 12) + mini(h0, 4095)]
+	var heap_idx: Array[int] = [target_idx]
+	var settled: Array[int] = []
+	var dx_steps: Array[int] = [0, 1, 0, -1]
+	var dy_steps: Array[int] = [-1, 0, 1, 0]
+	var none_wall := BuildGrid.WallKind.NONE
+	var goal_count := goals.size()
+	var g0x := goals[0].x if goal_count > 0 else 0
+	var g0y := goals[0].y if goal_count > 0 else 0
+	var g1x := goals[1].x if goal_count > 1 else g0x
+	var g1y := goals[1].y if goal_count > 1 else g0y
+	var bx_end := bx + bw
+	var by_end := by + bh
+
+	while not heap_cost.is_empty():
+		var cur_i := heap_idx[0]
+		var last_idx := heap_cost.size() - 1
+		if last_idx > 0:
+			var scost := heap_cost[last_idx]
+			var scell := heap_idx[last_idx]
+			heap_cost.resize(last_idx)
+			heap_idx.resize(last_idx)
+			var si := 0
+			while true:
+				var left := (si << 1) + 1
+				if left >= last_idx:
+					break
+				var smallest := left
+				var right := left + 1
+				if right < last_idx and heap_cost[right] < heap_cost[left]:
+					smallest = right
+				if heap_cost[smallest] >= scost:
+					break
+				heap_cost[si] = heap_cost[smallest]
+				heap_idx[si] = heap_idx[smallest]
+				si = smallest
+			heap_cost[si] = scost
+			heap_idx[si] = scell
+		else:
+			heap_cost.clear()
+			heap_idx.clear()
+		if closed_arr[cur_i] != 0:
+			continue
+		closed_arr[cur_i] = 1
+		if goal_count == 0:
+			settled.append(cur_i)
+		elif goal_mask[cur_i] != 0:
+			goal_mask[cur_i] = 0
+			remaining_count -= 1
+			if remaining_count == 0:
+				break
+		var cx := bx + (cur_i % bw)
+		var cy := by + int(cur_i / bw)
+		var cur_st := cell_state[cur_i]
+		var d := dist_arr[cur_i]
+		for side in 4:
+			var nx := cx + dx_steps[side]
+			var ny := cy + dy_steps[side]
+			if nx < bx or nx >= bx_end or ny < by or ny >= by_end:
+				continue
+			var nxt_i := (ny - by) * bw + (nx - bx)
+			if closed_arr[nxt_i] != 0:
+				continue
+			var st := cell_state[nxt_i]
+			if st == 3:
+				continue
+			if st == 0:
+				var nxt_init := Vector2i(nx, ny)
+				if filter_indoor and grid.is_indoor(nxt_init):
+					cell_state[nxt_i] = 3
+					continue
+				st = (
+					2
+					if (
+						grid.has_wall(nxt_init, 0)
+						or grid.has_wall(nxt_init, 1)
+						or grid.has_wall(nxt_init, 2)
+						or grid.has_wall(nxt_init, 3)
+					)
+					else 1
+				)
+				cell_state[nxt_i] = st
+			if cur_st == 2 and grid.wall_kind(Vector2i(cx, cy), side) != none_wall:
+				continue
+			if st == 2 and grid.wall_kind(Vector2i(nx, ny), (side + 2) & 3) != none_wall:
+				continue
+			var cand := d + (4 if st == 2 else 1)
+			if cand < dist_arr[nxt_i]:
+				dist_arr[nxt_i] = cand
+				parent_arr[nxt_i] = cur_i
+				var h := 0
+				if goal_count == 1:
+					h = absi(nx - g0x) + absi(ny - g0y)
+				elif goal_count == 2:
+					h = mini(absi(nx - g0x) + absi(ny - g0y), absi(nx - g1x) + absi(ny - g1y))
+				elif goal_count > 2:
+					h = _apron_heuristic(Vector2i(nx, ny), goals)
+				var pcost := (((cand << 2) + h * 5) << 12) + mini(h, 4095)
+				var pidx := heap_cost.size()
+				heap_cost.append(pcost)
+				heap_idx.append(nxt_i)
+				while pidx > 0:
+					var pp := (pidx - 1) >> 1
+					if heap_cost[pp] <= pcost:
+						break
+					heap_cost[pidx] = heap_cost[pp]
+					heap_idx[pidx] = heap_idx[pp]
+					pidx = pp
+				heap_cost[pidx] = pcost
+				heap_idx[pidx] = nxt_i
+
+	var dist := {}
 	var parent := {}
-	var frontier: Array[Vector2i] = [target_cell]
-	while not frontier.is_empty():
-		var best_idx := 0
-		var best_cost: int = dist[frontier[0]]
-		for i in range(1, frontier.size()):
-			var c: int = dist[frontier[i]]
-			if c < best_cost:
-				best_cost = c
-				best_idx = i
-		var cur: Vector2i = frontier[best_idx]
-		frontier.remove_at(best_idx)
-		var d: int = dist[cur]
-		for step in BuildGrid.SIDE_STEP:
-			var nxt: Vector2i = cur + step
-			if not bounds.has_point(nxt):
+	if goal_count > 0:
+		for g in goals:
+			var gi := (g.y - by) * bw + (g.x - bx)
+			if closed_arr[gi] == 0:
 				continue
-			if (filter_indoor and grid.is_indoor(nxt)) or _edge_walled(grid, cur, step, false):
-				continue
-			var step_cost := 4 if _touches_any_wall(grid, nxt) else 1
-			var cand := d + step_cost
-			if cand < int(dist.get(nxt, 1 << 29)):
-				dist[nxt] = cand
-				parent[nxt] = cur
-				frontier.append(nxt)
+			dist[g] = dist_arr[gi]
+			var walk := gi
+			while parent_arr[walk] >= 0:
+				var wc := Vector2i(bx + (walk % bw), by + int(walk / bw))
+				if parent.has(wc):
+					break
+				var pi := parent_arr[walk]
+				parent[wc] = Vector2i(bx + (pi % bw), by + int(pi / bw))
+				walk = pi
+	else:
+		for si in settled:
+			var cell := Vector2i(bx + (si % bw), by + int(si / bw))
+			dist[cell] = dist_arr[si]
+			var pi := parent_arr[si]
+			if pi >= 0:
+				parent[cell] = Vector2i(bx + (pi % bw), by + int(pi / bw))
 	return {"dist": dist, "parent": parent}
+
+
+static func _apron_heuristic(cell: Vector2i, goals: Array[Vector2i]) -> int:
+	if goals.is_empty():
+		return 0
+	var best := 1 << 29
+	for g in goals:
+		var h := absi(cell.x - g.x) + absi(cell.y - g.y)
+		if h < best:
+			best = h
+	return best
 
 
 static func _touches_any_wall(grid: BuildGrid, cell: Vector2i) -> bool:
@@ -812,7 +982,7 @@ static func _build_apron_points(
 
 
 static func _apron_segment_clear(grid: BuildGrid, a: Vector3, b: Vector3) -> bool:
-	if segment_hits_wall(grid, a, b, false) or _segment_hits_indoor(grid, a, b):
+	if _apron_ray_blocked(grid, a, b):
 		return false
 	var flat := Vector2(b.x - a.x, b.z - a.z)
 	if flat.length_squared() <= 0.01:
@@ -820,11 +990,28 @@ static func _apron_segment_clear(grid: BuildGrid, a: Vector3, b: Vector3) -> boo
 	var perp := Vector2(-flat.y, flat.x).normalized() * APRON_CLEAR_HALF_WIDTH_M
 	var offset := Vector3(perp.x, 0.0, perp.y)
 	return (
-		not segment_hits_wall(grid, a + offset, b + offset, false)
-		and not segment_hits_wall(grid, a - offset, b - offset, false)
-		and not _segment_hits_indoor(grid, a + offset, b + offset)
-		and not _segment_hits_indoor(grid, a - offset, b - offset)
+		not _apron_ray_blocked(grid, a + offset, b + offset)
+		and not _apron_ray_blocked(grid, a - offset, b - offset)
 	)
+
+
+static func _apron_ray_blocked(grid: BuildGrid, a: Vector3, b: Vector3) -> bool:
+	if grid == null:
+		return false
+	var dist := Vector2(b.x - a.x, b.z - a.z).length()
+	var steps := maxi(2, int(ceilf(dist / 0.25)))
+	var prev := grid.world_to_cell(a)
+	if grid.is_indoor(prev):
+		return true
+	for i in range(1, steps + 1):
+		var p := a.lerp(b, float(i) / float(steps))
+		var cell := grid.world_to_cell(p)
+		if cell == prev:
+			continue
+		if grid.is_indoor(cell) or _step_walled(grid, prev, cell, false):
+			return true
+		prev = cell
+	return false
 
 
 static func _segment_all_indoor(grid: BuildGrid, a: Vector3, b: Vector3) -> bool:

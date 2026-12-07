@@ -96,6 +96,9 @@ var _wallet: Wallet
 var _bound_grid: BuildGrid
 var _ready_bag_room := false
 var _ready_bag_room_dirty := true
+var _shuttle_plan_cache := {}
+var _shuttle_plan_cache_grid: BuildGrid
+var _shuttle_plan_computations := 0
 var _bags: Array[Bag] = []
 var _by_id := {}
 var _next_id := 1
@@ -124,6 +127,8 @@ func bind(
 	grid = with_grid
 	_bound_grid = with_grid
 	_ready_bag_room_dirty = true
+	_shuttle_plan_cache.clear()
+	_shuttle_plan_cache_grid = with_grid
 	passengers = with_passengers
 	_wallet = (
 		with_wallet
@@ -381,16 +386,25 @@ func _collect_waiting_carts(by_flight: Dictionary, early_stage: bool, out: Array
 		for cart_id: int in cart_ids:
 			if out.has(cart_id) or _cart_busy(cart_id):
 				continue
+			if early_stage and not _early_stage_allowed(cart_id, doors_close):
+				continue
+			if (
+				doors_close >= 0
+				and (
+					tick + BaggageShuttle.MIN_TRAVEL_TICKS + BaggageShuttle.UNLOAD_TICKS
+					>= doors_close
+				)
+			):
+				continue
+			if shuttle_can_dispatch.call(cart_id, flight_id):
+				continue
 			var plan := _shuttle_plan(cart_id, flight_id, stand)
 			if not bool(plan.get("ok", false)):
-				continue
-			if early_stage and not _early_stage_allowed(cart_id, doors_close):
 				continue
 			var finish_tick := tick + int(plan["travel"]) + BaggageShuttle.UNLOAD_TICKS
 			if doors_close >= 0 and finish_tick >= doors_close:
 				continue
-			if not shuttle_can_dispatch.call(cart_id, flight_id):
-				out.append(cart_id)
+			out.append(cart_id)
 
 
 func waiting_for_ramp_reason(staff: StaffSim = null) -> String:
@@ -500,6 +514,8 @@ func from_snapshot(data: Dictionary) -> bool:
 	routes = built
 	routes_stale = false
 	_ready_bag_room_dirty = true
+	_shuttle_plan_cache.clear()
+	_shuttle_plan_cache_grid = grid
 	return true
 
 
@@ -519,6 +535,7 @@ func _on_flight_state_changed(flight_id: String, new_state: int) -> void:
 func _on_edit_applied(_edit: BuildEdit, _result: BuildResult) -> void:
 	routes_stale = true
 	_ready_bag_room_dirty = true
+	_shuttle_plan_cache.clear()
 
 
 ## A grid load relinks everything without an edit; the next tick (or a
@@ -526,6 +543,7 @@ func _on_edit_applied(_edit: BuildEdit, _result: BuildResult) -> void:
 func _on_graph_changed(_cells: Array[Vector2i]) -> void:
 	routes_stale = true
 	_ready_bag_room_dirty = true
+	_shuttle_plan_cache.clear()
 
 
 func _reconcile() -> void:
@@ -1299,13 +1317,14 @@ func _preempt_for_inbound() -> void:
 			continue
 		if agent_blocked and shuttle.driver_staff_id == 0:
 			continue
+		if best_shuttle != null and not _is_later_closing(shuttle, best_shuttle):
+			continue
 		var in_cart: int = idle_cart if agent_blocked else shuttle.cart_id
 		var in_plan := _shuttle_plan(in_cart, earliest_in, flights.flight_stand(earliest_in))
 		if not bool(in_plan.get("ok", false)):
 			continue
-		if best_shuttle == null or _is_later_closing(shuttle, best_shuttle):
-			best_shuttle = shuttle
-			best_plan = in_plan
+		best_shuttle = shuttle
+		best_plan = in_plan
 	if best_shuttle == null:
 		return
 	var in_travel := int(best_plan["travel"])
@@ -1329,10 +1348,26 @@ func _preempt_for_inbound() -> void:
 		and (earliest_pushback < 0 or tick + out_rt + in_rt < earliest_pushback)
 		and (out_doors < 0 or tick + out_travel + BaggageShuttle.UNLOAD_TICKS < out_doors)
 	)
+	var preserve_urgent_outbound := (
+		best_shuttle.flight != earliest_in
+		and out_doors >= 0
+		and (earliest_pushback < 0 or out_doors <= earliest_pushback)
+		and tick + in_rt + out_rt >= out_doors
+	)
 	if fits_both:
+		if (
+			(
+				not best_shuttle.carried_bag_ids.is_empty()
+				or not best_shuttle.pending_bag_ids.is_empty()
+			)
+			and best_shuttle.flight != earliest_in
+			and out_doors >= 0
+			and tick >= out_doors - LOAD_LEAD_TICKS - 260
+		):
+			return
 		_release_carried_and_pending_to_room(best_shuttle)
 		_finish_transfer_out_now(best_shuttle)
-	else:
+	elif not preserve_urgent_outbound:
 		_return_bags_to_room_and_cancel(best_shuttle)
 
 
@@ -1567,6 +1602,35 @@ func _dispatch_or_load(flight_id: String, room_bags: Array[Bag], early_stage := 
 				for bag in group:
 					_settle(bag, false, Bag.Cause.LATE, tick)
 			continue
+		if early_stage:
+			if _cart_busy(cart_id):
+				continue
+			if not _early_stage_allowed(cart_id, doors_close):
+				continue
+			if (
+				doors_close >= 0
+				and (
+					tick + BaggageShuttle.MIN_TRAVEL_TICKS + BaggageShuttle.UNLOAD_TICKS
+					>= doors_close
+				)
+			):
+				continue
+			if (
+				shuttle_can_dispatch.is_valid()
+				and not shuttle_can_dispatch.call(cart_id, flight_id)
+			):
+				continue
+		elif (
+			doors_close < 0
+			or tick + BaggageShuttle.MAX_TRAVEL_TICKS + BaggageShuttle.UNLOAD_TICKS < doors_close
+		):
+			if _cart_busy(cart_id):
+				continue
+			if (
+				shuttle_can_dispatch.is_valid()
+				and not shuttle_can_dispatch.call(cart_id, flight_id)
+			):
+				continue
 		var plan := _shuttle_plan(cart_id, flight_id, stand)
 		if not bool(plan.get("ok", false)):
 			if not early_stage and doors_close >= 0 and tick >= doors_close:
@@ -1601,7 +1665,7 @@ func _dispatch_or_load(flight_id: String, room_bags: Array[Bag], early_stage := 
 
 
 func _early_stage_allowed(cart_id: int, doors_close: int) -> bool:
-	if BaggageInbound.reserves_cart_for_inbound(self, cart_id):
+	if BaggageInbound.reserves_cart_for_inbound(self, cart_id, doors_close):
 		return false
 	return doors_close < 0 or tick < doors_close
 
@@ -1646,37 +1710,54 @@ func _cart_for_bag(bag: Bag) -> int:
 
 
 func _shuttle_plan(cart_id: int, flight_id: String, stand: Dictionary) -> Dictionary:
-	var record := grid.get_object(cart_id)
-	var def := BuildCatalog.get_def(CART_DEF)
-	var origin := BuildView.object_transform(
-		grid, def.footprint(record["anchor"], record["facing"]), record["facing"]
-	)
-	origin.origin.y = BaggageShuttle.ground_y(grid, origin.origin)
+	if grid == null:
+		return {"ok": false, "travel": BaggageShuttle.MIN_TRAVEL_TICKS}
+	if _shuttle_plan_cache_grid != grid:
+		_shuttle_plan_cache.clear()
+		_shuttle_plan_cache_grid = grid
 	var model := PlaneClasses.flight_model(flights, flight_id)
 	var target := BaggageShuttle.cargo_point(stand, model)
 	target.y = BaggageShuttle.ground_y(grid, target)
-	var room_route := BaggageShuttle.plan_room_route(grid, origin.origin, target)
-	if not bool(room_route.get("ok", false)):
-		return {"ok": false, "travel": BaggageShuttle.MIN_TRAVEL_TICKS}
-	var route: Array[Vector3] = room_route["waypoints"]
-	var dist_m := BaggageShuttle.route_length(route)
-	var travel := clampi(
-		roundi(dist_m * BaggageShuttle.TRAVEL_TICKS_PER_M),
-		BaggageShuttle.MIN_TRAVEL_TICKS,
-		BaggageShuttle.MAX_TRAVEL_TICKS
-	)
-	return {
-		"ok": true,
-		"origin": origin.origin,
-		"origin_yaw": -int(record["facing"]) * PI / 2.0,
-		"target": target,
-		"route": route,
-		"travel": travel,
-		"bay_door_id": int(room_route["bay_door_id"]),
-		"bay_inside": room_route["bay_inside"],
-		"bay_door": room_route["bay_door"],
-		"bay_outside": room_route["bay_outside"],
-	}
+	var by_target: Dictionary = _shuttle_plan_cache.get(cart_id, {})
+	if by_target.has(target):
+		return by_target[target]
+	_shuttle_plan_computations += 1
+	var record := grid.get_object(cart_id)
+	var plan: Dictionary
+	if record.is_empty():
+		plan = {"ok": false, "travel": BaggageShuttle.MIN_TRAVEL_TICKS}
+	else:
+		var def := BuildCatalog.get_def(CART_DEF)
+		var origin := BuildView.object_transform(
+			grid, def.footprint(record["anchor"], record["facing"]), record["facing"]
+		)
+		origin.origin.y = BaggageShuttle.ground_y(grid, origin.origin)
+		var room_route := BaggageShuttle.plan_room_route(grid, origin.origin, target)
+		if not bool(room_route.get("ok", false)):
+			plan = {"ok": false, "travel": BaggageShuttle.MIN_TRAVEL_TICKS}
+		else:
+			var route: Array[Vector3] = room_route["waypoints"]
+			var dist_m := BaggageShuttle.route_length(route)
+			var travel := clampi(
+				roundi(dist_m * BaggageShuttle.TRAVEL_TICKS_PER_M),
+				BaggageShuttle.MIN_TRAVEL_TICKS,
+				BaggageShuttle.MAX_TRAVEL_TICKS
+			)
+			plan = {
+				"ok": true,
+				"origin": origin.origin,
+				"origin_yaw": -int(record["facing"]) * PI / 2.0,
+				"target": target,
+				"route": route,
+				"travel": travel,
+				"bay_door_id": int(room_route["bay_door_id"]),
+				"bay_inside": room_route["bay_inside"],
+				"bay_door": room_route["bay_door"],
+				"bay_outside": room_route["bay_outside"],
+			}
+	by_target[target] = plan
+	_shuttle_plan_cache[cart_id] = by_target
+	return plan
 
 
 func _trip_count_for_group(group: Array[Bag]) -> int:
@@ -1791,7 +1872,7 @@ func _start_shuttle(
 	shuttle.bay_inside_world = plan["bay_inside"]
 	shuttle.bay_door_world = plan["bay_door"]
 	shuttle.bay_outside_world = plan["bay_outside"]
-	shuttle.waypoints = plan["route"]
+	shuttle.waypoints = (plan["route"] as Array[Vector3]).duplicate()
 	for bag: Bag in sorted:
 		shuttle.pending_bag_ids.append(bag.id)
 	if entry_ticks > 0:
