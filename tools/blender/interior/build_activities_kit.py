@@ -250,17 +250,19 @@ def build_lounge_armchair(root, c):
 
 def build_work_desk(root, c):
     # Desk in the back row: Godot z -0.92..-0.20 (Blender y 0.20..0.92), top 0.78.
+    # Legs and modesty panel tuck 1.5 cm into Desk_Top (0.755) and 5 mm into legs (+-0.865)
+    # so no dark coplanar triangles appear under the desktop.
     tbox("Desk_Top", (-0.92, 0.20, 0.74), (0.92, 0.92, 0.78), "wood", root, c, bevel=0.01)
     for side, x0, x1 in (("L", -0.90, -0.86), ("R", 0.86, 0.90)):
-        tbox("Desk_Leg_" + side, (x0, 0.26, 0.0), (x1, 0.86, 0.74), "dark", root, c)
-    tbox("Desk_Modesty", (-0.86, 0.82, 0.36), (0.86, 0.85, 0.74), "dark", root, c)
-    # The charging spine on the back edge: a socket plate and a green lamp per seat.
-    tbox("Charge_Spine", (-0.80, 0.78, 0.78), (0.80, 0.90, 0.98), "white", root, c, bevel=0.012)
+        tbox("Desk_Leg_" + side, (x0, 0.26, 0.0), (x1, 0.86, 0.755), "dark", root, c)
+    tbox("Desk_Modesty", (-0.865, 0.82, 0.36), (0.865, 0.85, 0.750), "dark", root, c)
+    # The charging spine on the back edge: tucked into Desk_Top/Spine/Sign so zero coplanar seams exist.
+    tbox("Charge_Spine", (-0.80, 0.78, 0.766), (0.80, 0.90, 0.98), "white", root, c, bevel=0.012)
     for i, x in enumerate((-0.5, 0.5)):
-        tbox("Charge_Socket_%d" % i, (x - 0.08, 0.772, 0.82), (x + 0.08, 0.78, 0.92), "dark", root, c)
-        tbox("Charge_Lamp_%d" % i, (x - 0.02, 0.766, 0.935), (x + 0.02, 0.772, 0.955), "lamp_green", root, c)
-    tbox("Charge_Sign", (-0.14, 0.82, 0.98), (0.14, 0.86, 1.20), "yellow", root, c, bevel=0.01)
-    tbox("Charge_Sign_Bolt", (-0.03, 0.812, 1.02), (0.03, 0.82, 1.16), "dark", root, c, axis="Y", deg=-20.0)
+        tbox("Charge_Socket_%d" % i, (x - 0.08, 0.772, 0.82), (x + 0.08, 0.792, 0.92), "dark", root, c)
+        tbox("Charge_Lamp_%d" % i, (x - 0.02, 0.766, 0.935), (x + 0.02, 0.790, 0.955), "lamp_green", root, c)
+    tbox("Charge_Sign", (-0.14, 0.82, 0.968), (0.14, 0.86, 1.20), "yellow", root, c, bevel=0.01)
+    tbox("Charge_Sign_Bolt", (-0.03, 0.812, 1.02), (0.03, 0.832, 1.16), "dark", root, c, axis="Y", deg=-20.0)
     # A chair per seat in the front row, placed from the seated root: a 0.14 m cushion
     # with a 0.06 m chamfered nose on a rigid pan, 0.20-0.68 m behind the root (toward
     # Godot +Z, Blender -y), and the back at 0.64-0.68 m tilted 10 degrees. With the cafe
@@ -275,15 +277,15 @@ def build_work_desk(root, c):
     for side, x in (("L", -0.5), ("R", 0.5)):
         y0, y1 = ry - b1, ry - 0.20
         tbox("Chair_Pan_" + side, (x - 0.21, y0, pan_top - 0.03), (x + 0.21, ry - 0.30, pan_top), "dark", root, c)
-        tbox("Chair_Seat_" + side, (x - 0.20, y0 + 0.01, pan_top), (x + 0.20, y1, SEAT_TOP), "teal", root, c,
+        tbox("Chair_Seat_" + side, (x - 0.20, y0 + 0.01, pan_top - 0.002), (x + 0.20, y1, SEAT_TOP), "teal", root, c,
              bevel=0.06)
         for k, (lx, ly) in enumerate(((-0.17, 0.33), (0.17, 0.33), (-0.17, b0), (0.17, b0))):
             tbox("Chair_Leg_%s%d" % (side, k), (x + lx - 0.015, ry - ly - 0.015, 0.0),
-                 (x + lx + 0.015, ry - ly + 0.015, pan_top - 0.03), "dark", root, c)
+                 (x + lx + 0.015, ry - ly + 0.015, pan_top - 0.025), "dark", root, c)
         pivot = (x, ry - (b0 + b1) / 2, SEAT_TOP)
         for k, lx in enumerate((-0.17, 0.17)):
-            tbox("Chair_BackPost_%s%d" % (side, k), (x + lx - 0.015, ry - b1, pan_top),
-                 (x + lx + 0.015, ry - b0, 0.90), "dark", root, c, axis="X", deg=tilt, pivot=pivot)
+            tbox("Chair_BackPost_%s%d" % (side, k), (x + lx - 0.015, ry - b1 + 0.005, pan_top - 0.005),
+                 (x + lx + 0.015, ry - b0 - 0.005, 0.735), "dark", root, c, axis="X", deg=tilt, pivot=pivot)
         tbox("Chair_Back_" + side, (x - 0.20, ry - b1, 0.72), (x + 0.20, ry - b0, 0.92), "teal", root, c,
              axis="X", deg=tilt, pivot=pivot, bevel=0.01)
     add_mounts("work_desk", root, c)

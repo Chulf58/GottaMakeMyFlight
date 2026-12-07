@@ -254,35 +254,37 @@ def chair(side, x, rz, s, seat, back, root, c):
     cushion with a 0.06 m chamfered nose on a rigid pan that stops 0.30 m behind the
     root, legs, and a back at 0.64-0.68 m tilted 10 degrees. The cushion nose starts
     0.22 m behind the root, not work_desk's 0.20: at 0.20 the female dress hem crossed
-    the nose 0.0288 m deep (limit 0.03); at 0.22, as on the sofa and stool, 0.0207."""
+    the nose 0.0288 m deep (limit 0.03); at 0.22, as on the sofa and stool, 0.0207.
+    Cushion/legs/posts tuck 2-5 mm into the pan/back so zero coplanar seams exist."""
     b0, b1, tilt = 0.64, 0.68, 10.0
     pan_top = SEAT_TOP - 0.14
     sbox("Chair_Pan_" + side, x - 0.21, x + 0.21, rz, s, 0.30, b1, pan_top - 0.03, pan_top, "dark", root, c)
-    sbox("Chair_Seat_" + side, x - 0.20, x + 0.20, rz, s, 0.22, b1 - 0.01, pan_top, SEAT_TOP, seat, root, c,
+    sbox("Chair_Seat_" + side, x - 0.20, x + 0.20, rz, s, 0.22, b1 - 0.01, pan_top - 0.002, SEAT_TOP, seat, root, c,
          bevel=0.06)
     for k, (lx, lb) in enumerate(((-0.17, 0.33), (0.17, 0.33), (-0.17, b0), (0.17, b0))):
         sbox("Chair_Leg_%s%d" % (side, k), x + lx - 0.015, x + lx + 0.015, rz, s, lb - 0.015, lb + 0.015,
-             0.0, pan_top - 0.03, "dark", root, c)
+             0.0, pan_top - 0.025, "dark", root, c)
     pb = (b0 + b1) / 2.0
     for k, lx in enumerate((-0.17, 0.17)):
-        sbox("Chair_BackPost_%s%d" % (side, k), x + lx - 0.015, x + lx + 0.015, rz, s, b0, b1, pan_top, 0.90,
-             "dark", root, c, lean=tilt, pivot_b=pb, pivot_z=SEAT_TOP)
+        sbox("Chair_BackPost_%s%d" % (side, k), x + lx - 0.015, x + lx + 0.015, rz, s, b0 + 0.005, b1 - 0.005,
+             pan_top - 0.005, 0.735, "dark", root, c, lean=tilt, pivot_b=pb, pivot_z=SEAT_TOP)
     sbox("Chair_Back_" + side, x - 0.20, x + 0.20, rz, s, b0, b1, 0.72, 0.92, back, root, c, bevel=0.01,
          lean=tilt, pivot_b=pb, pivot_z=SEAT_TOP)
 
 
 def bench(row, rz, s, root, c):
     """A booth bench across x -0.92..0.92 in seat terms: lounge_sofa's section (base set
-    back to 0.27 m behind the roots and tucked inside Booth_Back at 0.78 m so no outer
-    back coplanar seam exists, cushions 0.22-0.65 m behind, back cushions kept at
-    b0=0.63 m front clearance and extended backward to 0.78 m to meet Booth_Back)."""
-    sbox("Booth_Plinth_" + row, -0.84, 0.84, rz, s, 0.29, 0.85, 0.0, 0.10, "dark", root, c)
-    sbox("Booth_Base_" + row, -0.86, 0.86, rz, s, 0.27, 0.78, 0.10, 0.38, "wood", root, c, bevel=0.02)
+    back to 0.27 m behind the roots, tucked inside Booth_End_L/R at |x|=0.865 and resting
+    over Booth_Plinth with 1.5 cm vertical tuck; seat extends to b=0.80 to meet Booth_Back
+    without overlap; back cushions tucked 5 mm into seat top and leaning 8 deg from
+    b=0.73 to 0.802, staying clear of Booth_Back at b=0.805..0.87)."""
+    sbox("Booth_Plinth_" + row, -0.835, 0.835, rz, s, 0.295, 0.845, 0.0, 0.115, "dark", root, c)
+    sbox("Booth_Base_" + row, -0.865, 0.865, rz, s, 0.27, 0.80, 0.10, 0.38, "wood", root, c, bevel=0.02)
     for i, (x0, x1) in enumerate(((-0.85, -0.01), (0.01, 0.85))):
-        sbox("Booth_Seat_%s%d" % (row, i), x0, x1, rz, s, 0.22, 0.65, 0.38, SEAT_TOP, "teal", root, c, bevel=0.06)
-        sbox("Booth_BackCushion_%s%d" % (row, i), x0 + 0.02, x1 - 0.02, rz, s, 0.63, 0.78, SEAT_TOP, 1.05, "teal",
-             root, c, bevel=0.035, lean=8.0, pivot_b=0.705, pivot_z=SEAT_TOP)
-    sbox("Booth_Back_" + row, -0.86, 0.86, rz, s, 0.76, 0.87, 0.10, 1.15, "wood", root, c, bevel=0.02)
+        sbox("Booth_Seat_%s%d" % (row, i), x0, x1, rz, s, 0.22, 0.80, 0.375, SEAT_TOP, "teal", root, c, bevel=0.06)
+        sbox("Booth_BackCushion_%s%d" % (row, i), x0 + 0.02, x1 - 0.02, rz, s, 0.63, 0.73, SEAT_TOP - 0.005, 1.05,
+             "teal", root, c, bevel=0.035, lean=8.0, pivot_b=0.68, pivot_z=SEAT_TOP)
+    sbox("Booth_Back_" + row, -0.865, 0.865, rz, s, 0.805, 0.87, 0.10, 1.15, "wood", root, c, bevel=0.02)
     outline = [(seat_y(rz, s, b), z) for b, z in ((0.15, 0.10), (0.87, 0.10), (0.87, 1.15), (0.50, 1.15),
                                                    (0.15, 0.66))]
     for side, x0, x1 in (("L", -0.92, -0.86), ("R", 0.86, 0.92)):
@@ -293,16 +295,16 @@ def table_2x3(prefix, top_pal, root, c):
     """The restaurant table in the middle row: top 0.74-0.78 m, edges 0.22 m in front of
     the roots, one central pedestal well clear of the feet (toes reach 0.35 m forward)."""
     tbox(prefix + "_Top", (-0.84, -0.33, 0.74), (0.84, 0.33, 0.78), top_pal, root, c, bevel=0.01)
-    tbox(prefix + "_Pedestal", (-0.06, -0.06, 0.03), (0.06, 0.06, 0.74), "dark", root, c)
+    tbox(prefix + "_Pedestal", (-0.06, -0.06, 0.025), (0.06, 0.06, 0.745), "dark", root, c)
     tbox(prefix + "_Foot", (-0.35, -0.12, 0.0), (0.35, 0.12, 0.03), "dark", root, c)
     # Place settings: plates 0.37 m and glasses 0.32 m in front of the roots (the body
-    # reaches 0.20 m forward at table height).
+    # reaches 0.20 m forward at table height), tucked 2 mm into the top so no coplanar seam exists.
     for i, (x, s) in enumerate(((-0.5, 1), (0.5, 1), (-0.5, -1), (0.5, -1))):
-        cyl("%s_Plate_%d" % (prefix, i), x, s * 0.18, 0.78, 0.795, 0.09, "white", root, c, segs=12)
-        cyl("%s_Glass_%d" % (prefix, i), x + 0.17, s * 0.20, 0.78, 0.89, 0.03, "glass", root, c)
-    cyl(prefix + "_Vase", 0.0, 0.0, 0.78, 0.92, 0.04, "kid_blue", root, c)
+        cyl("%s_Plate_%d" % (prefix, i), x, s * 0.18, 0.778, 0.795, 0.09, "white", root, c, segs=12)
+        cyl("%s_Glass_%d" % (prefix, i), x + 0.17, s * 0.20, 0.778, 0.89, 0.03, "glass", root, c)
+    cyl(prefix + "_Vase", 0.0, 0.0, 0.778, 0.92, 0.04, "kid_blue", root, c)
     cafe.ball(prefix + "_Flower", 0.0, 0.0, 0.96, 0.05, "pink", root, c)
-    cyl(prefix + "_Candle", 0.18, 0.0, 0.78, 0.86, 0.022, "cream", root, c)
+    cyl(prefix + "_Candle", 0.18, 0.0, 0.778, 0.86, 0.022, "cream", root, c)
 
 
 # ---------------------------------------------------------------- pieces

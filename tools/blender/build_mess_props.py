@@ -176,7 +176,7 @@ def cup_lying(name, x, y, yaw, length, r_base, r_mouth, flat, pal, band, parent,
         kit._finish_mesh(n, bm, p, parent, c)
 
 
-def wrapper(name, rng, x, y, length, width, pal, parent, c, z0=Z0, label=True, label_pal="white"):
+def wrapper(name, rng, x, y, length, width, pal, parent, c, z0=Z0, label=True, label_pal="white", label_z0=None):
     """A flat crinkled wrapper: a jagged rectangle 4 mm thick with a white label stripe."""
     hl, hw = length / 2.0, width / 2.0
     pts = [(-hl, -hw), (0.0, -hw * 1.1), (hl, -hw), (hl * 1.08, 0.0), (hl, hw), (0.0, hw * 0.95),
@@ -185,8 +185,10 @@ def wrapper(name, rng, x, y, length, width, pal, parent, c, z0=Z0, label=True, l
     yaw = rng.uniform(0.0, math.pi)
     prism(name, place2d(pts, x, y, yaw), z0, z0 + 0.004, pal, parent, c)
     if label:
+        lz0 = z0 if label_z0 is None else label_z0
+        lz1 = z0 + 0.0065 if label_z0 is None else label_z0 + 0.0025
         stripe = [(-hl * 0.55, -hw * 0.35), (hl * 0.55, -hw * 0.35), (hl * 0.55, hw * 0.35), (-hl * 0.55, hw * 0.35)]
-        prism(name + "_Label", place2d(stripe, x, y, yaw), z0, z0 + 0.0065, label_pal, parent, c)
+        prism(name + "_Label", place2d(stripe, x, y, yaw), lz0, lz1, label_pal, parent, c)
 
 
 def footprint(name, x, y, yaw, pal, parent, c):
@@ -349,14 +351,16 @@ def check_band(piece, lo, hi):
 
 
 # ---------------------------------------------------------------- the full bin
-# The empty bin, scaled 0.65x from vendor in convert_toon_batch.py (VF7): vendor body
-# 0.918..1.265..1.392 m -> 0.65x gives brim 0.597..0.718, top 0.822, full height <= 1.15 m.
-BIN_SCALE = 0.65
-BIN_BRIM_Z = (0.918 * BIN_SCALE, 1.104 * BIN_SCALE)
-BIN_TOP_Z = 1.265 * BIN_SCALE
-BIN_TOP_R = 0.322 * BIN_SCALE
-BIN_BRIM_R = 0.514 * BIN_SCALE
-BIN_MAX_H = 1.70 * BIN_SCALE
+# The empty bin, scaled (0.55, 0.55, 0.645) from vendor in convert_toon_batch.py:
+# vendor body 0.918..1.265..1.392 m -> 0.55x XY (0.585 m wide), 0.645x Z (0.898 m tall),
+# brim 0.592..0.712, top 0.816, full height <= 1.10 m.
+BIN_XY_SCALE = 0.55
+BIN_Z_SCALE = 0.645
+BIN_BRIM_Z = (0.918 * BIN_Z_SCALE, 1.104 * BIN_Z_SCALE)
+BIN_TOP_Z = 1.265 * BIN_Z_SCALE
+BIN_TOP_R = 0.322 * BIN_XY_SCALE
+BIN_BRIM_R = 0.514 * BIN_XY_SCALE
+BIN_MAX_H = 1.70 * BIN_Z_SCALE
 
 
 def lid_surface(r):
@@ -434,39 +438,40 @@ def poke(deg, r, z, pitch_deg):
 
 def build_bin_rubbish(root, c):
     rng = random.Random(41)
-    s = BIN_SCALE
+    sxy = BIN_XY_SCALE
+    sz = BIN_Z_SCALE
     colours = ["red", "sun", "kid_blue", "white", "kid_green"]
     for i, (deg, rc, rb, h, tilt, pal) in enumerate(BAGS):
         t = math.radians(deg)
         tangent = Vector((-math.sin(t), math.cos(t), 0.0))
         xf = Matrix.Rotation(math.radians(tilt), 3, tangent)
-        bag = lump("Rubbish_Bag_%d" % i, rng, rc * s * math.cos(t), rc * s * math.sin(t),
-                   lid_surface((rc + 0.7 * rb) * s), rb * s, h * s, pal, root, c, subdiv=2, jitter=0.10,
-                   sink=0.03 * s, xf=xf)
+        bag = lump("Rubbish_Bag_%d" % i, rng, rc * sxy * math.cos(t), rc * sxy * math.sin(t),
+                   lid_surface((rc + 0.7 * rb) * sxy), rb * sxy, h * sz, pal, root, c, subdiv=2, jitter=0.10,
+                   sink=0.03 * sz, xf=xf)
         top = max((bag.matrix_world @ v.co for v in bag.data.vertices), key=lambda p: p.z)
-        kit.cyl("Rubbish_Bag_%d_Tie" % i, top.x, top.y, top.z - 0.03 * s, top.z + 0.06 * s, 0.035 * s, pal, root, c)
+        kit.cyl("Rubbish_Bag_%d_Tie" % i, top.x, top.y, top.z - 0.03 * sz, top.z + 0.06 * sz, 0.035 * sxy, pal, root, c)
     # Crumpled papers wedged between the bags and on the brim.
     for i, (deg, r, pal) in enumerate(((95.0, 0.36, "white"), (215.0, 0.38, "white"), (330.0, 0.40, "sun"),
                                        (0.0, 0.10, "white"), (250.0, 0.42, "coffee"))):
         t = math.radians(deg)
-        lump("Rubbish_Paper_%d" % i, rng, r * s * math.cos(t), r * s * math.sin(t),
-             lid_surface(r * s) + (0.18 * s if r < 0.2 else 0.0), rng.uniform(0.09, 0.11) * s, 0.10 * s,
-             pal, root, c, sink=0.02 * s)
+        lump("Rubbish_Paper_%d" % i, rng, r * sxy * math.cos(t), r * sxy * math.sin(t),
+             lid_surface(r * sxy) + (0.18 * sz if r < 0.2 else 0.0), rng.uniform(0.09, 0.11) * sxy, 0.10 * sz,
+             pal, root, c, sink=0.02 * sz)
     # A paper cup and a fries carton poking out of the pile at angles.
-    m = poke(100.0, 0.16 * s, 1.32 * s, 50.0)
-    posed_cone("Rubbish_Cup", 0.0, 0.20 * s, 0.040 * s, 0.055 * s, m, "white", root, c)
-    posed_cone("Rubbish_Cup_Band", 0.12 * s, 0.17 * s, 0.051 * s, 0.056 * s, m, "red", root, c)
-    m = poke(220.0, 0.20 * s, 1.30 * s, 38.0)
-    posed_box("Rubbish_Carton", (-0.07 * s, -0.045 * s, 0.0), (0.07 * s, 0.045 * s, 0.20 * s), m, "red", root, c)
+    m = poke(100.0, 0.16 * sxy, 1.32 * sz, 50.0)
+    posed_cone("Rubbish_Cup", 0.0, 0.20 * sz, 0.040 * sxy, 0.055 * sxy, m, "white", root, c)
+    posed_cone("Rubbish_Cup_Band", 0.12 * sz, 0.17 * sz, 0.051 * sxy, 0.056 * sxy, m, "red", root, c)
+    m = poke(220.0, 0.20 * sxy, 1.30 * sz, 38.0)
+    posed_box("Rubbish_Carton", (-0.07 * sxy, -0.045 * sxy, 0.0), (0.07 * sxy, 0.045 * sxy, 0.20 * sz), m, "red", root, c)
     for k, (fx, fy, lean) in enumerate(((-0.035, 0.0, -10.0), (0.0, 0.012, 6.0), (0.035, -0.01, 14.0))):
-        fm = m @ Matrix.Translation((fx * s, fy * s, 0.16 * s)) @ Matrix.Rotation(math.radians(lean), 4, "Y")
-        posed_box("Rubbish_Fry_%d" % k, (-0.012 * s, -0.012 * s, 0.0), (0.012 * s, 0.012 * s, 0.12 * s),
+        fm = m @ Matrix.Translation((fx * sxy, fy * sxy, 0.16 * sz)) @ Matrix.Rotation(math.radians(lean), 4, "Y")
+        posed_box("Rubbish_Fry_%d" % k, (-0.012 * sxy, -0.012 * sxy, 0.0), (0.012 * sxy, 0.012 * sxy, 0.12 * sz),
                   fm, "sun", root, c)
     # Wrappers caught under the lid brim, hanging out and down.
     for i, deg in enumerate((25.0, 140.0, 215.0, 305.0)):
         t = math.radians(deg)
         bm = bmesh.new()
-        hl, hw = 0.10 * s, 0.065 * s
+        hl, hw = 0.10 * sxy, 0.065 * sxy
         pts = [(-hl, -hw), (hl, -hw * 1.1), (hl * 1.05, hw), (-hl, hw * 0.9)]
         bot = [bm.verts.new((px, py, -0.002)) for px, py in pts]
         top = [bm.verts.new((px, py, 0.002)) for px, py in pts]
@@ -477,16 +482,16 @@ def build_bin_rubbish(root, c):
             bm.faces.new((bot[k], bot[j], top[j], top[k]))
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         # Long axis radial, tipped 60 degrees down, the inner end tucked under the brim.
-        m = (Matrix.Translation((0.0, 0.0, BIN_BRIM_Z[0] - 0.02 * s)) @ Matrix.Rotation(t, 4, "Z")
-             @ Matrix.Translation((BIN_BRIM_R + 0.02 * s, 0.0, 0.0)) @ Matrix.Rotation(math.radians(60.0), 4, "Y"))
+        m = (Matrix.Translation((0.0, 0.0, BIN_BRIM_Z[0] - 0.02 * sz)) @ Matrix.Rotation(t, 4, "Z")
+             @ Matrix.Translation((BIN_BRIM_R + 0.02 * sxy, 0.0, 0.0)) @ Matrix.Rotation(math.radians(60.0), 4, "Y"))
         bmesh.ops.transform(bm, matrix=m, verts=bm.verts)
         kit._finish_mesh("Rubbish_Hang_%d" % i, bm, colours[(i + 1) % len(colours)], root, c)
     # A tied sack at the front-right corner (Godot +x, +z), leaning on the bin.
-    lump("Rubbish_Sack", rng, 0.36 * s, -0.36 * s, Z0, 0.17 * s, 0.34 * s, "sack", root, c, subdiv=2, jitter=0.10)
-    kit.cyl("Rubbish_Sack_Tie", 0.36 * s, -0.36 * s, 0.30 * s, 0.38 * s, 0.03 * s, "sack", root, c)
+    lump("Rubbish_Sack", rng, 0.36 * sxy, -0.36 * sxy, Z0, 0.17 * sxy, 0.34 * sz, "sack", root, c, subdiv=2, jitter=0.10)
+    kit.cyl("Rubbish_Sack_Tie", 0.36 * sxy, -0.36 * sxy, 0.30 * sz, 0.38 * sz, 0.03 * sxy, "sack", root, c)
     # Loose litter at the front-left corner.
-    lump("Rubbish_Floor_Ball", rng, -0.36 * s, -0.40 * s, Z0, 0.06 * s, 0.038 * s, "red", root, c)
-    wrapper("Rubbish_Floor_Wrap", rng, -0.42 * s, -0.25 * s, 0.17 * s, 0.11 * s, "sun", root, c)
+    lump("Rubbish_Floor_Ball", rng, -0.36 * sxy, -0.40 * sxy, Z0, 0.06 * sxy, 0.038 * sz, "red", root, c)
+    wrapper("Rubbish_Floor_Wrap", rng, -0.42 * sxy, -0.25 * sxy, 0.17 * sxy, 0.11 * sxy, "sun", root, c, label_z0=Z0 + 0.003)
 
 
 def build_full_bin():
@@ -769,5 +774,14 @@ if __name__ == "__main__":
     if argv == ["plates"]:
         register()
         plates_main()
+    elif argv == ["full_bin"]:
+        register()
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        kit.report_palette()
+        bin_out, src, built = build_full_bin()
+        verify_full_bin(bin_out, src, built)
+        kit.log("KIT done full_bin fails=%d" % len(kit.FAILS))
+        if kit.FAILS:
+            sys.exit(1)
     else:
         build_main()

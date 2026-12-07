@@ -50,6 +50,7 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy
 from mathutils import Quaternion, Vector
 
@@ -121,16 +122,30 @@ def add_mounts(piece, root, c):
 
 
 def tray(prefix, x, y, z, parent, c, pal="tray_grey", depth=TRAY[1]):
-    """A tray (TRAY) with its bottom centre at Blender (x, y, z): a base and four walls."""
+    """A watertight manifold hollow tray (TRAY) with its bottom centre at Blender (x, y, z),
+    built as a single continuous mesh so base and walls share zero coplanar seams."""
     w, d, h = TRAY[0], depth, TRAY[2]
     hx, hy = w / 2.0, d / 2.0
-    t = TRAY_WALL
-    tbox(prefix + "_Base", (x - hx, y - hy, z), (x + hx, y + hy, z + TRAY_BASE), pal, parent, c)
-    z_wall = z + TRAY_BASE
-    tbox(prefix + "_Wall_F", (x - hx, y - hy, z_wall), (x + hx, y - hy + t, z + h), pal, parent, c)
-    tbox(prefix + "_Wall_B", (x - hx, y + hy - t, z_wall), (x + hx, y + hy, z + h), pal, parent, c)
-    tbox(prefix + "_Wall_L", (x - hx, y - hy + t, z_wall), (x - hx + t, y + hy - t, z + h), pal, parent, c)
-    tbox(prefix + "_Wall_R", (x + hx - t, y - hy + t, z_wall), (x + hx, y + hy - t, z + h), pal, parent, c)
+    ix, iy = hx - TRAY_WALL, hy - TRAY_WALL
+    zb = z + TRAY_BASE
+    zt = z + h
+
+    bm = bmesh.new()
+    # Bottom outer ring (z), top outer ring (zt), top inner ring (zt), bottom inner ring (zb).
+    bo = [bm.verts.new((x + sx * hx, y + sy * hy, z)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    to = [bm.verts.new((x + sx * hx, y + sy * hy, zt)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    ti = [bm.verts.new((x + sx * ix, y + sy * iy, zt)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    bi = [bm.verts.new((x + sx * ix, y + sy * iy, zb)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+
+    bm.faces.new(list(reversed(bo)))
+    bm.faces.new(bi)
+    for k in range(4):
+        n = (k + 1) % 4
+        bm.faces.new((bo[k], bo[n], to[n], to[k]))
+        bm.faces.new((to[k], to[n], ti[n], ti[k]))
+        bm.faces.new((ti[k], ti[n], bi[n], bi[k]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return kit._finish_mesh(prefix, bm, pal, parent, c)
 
 
 # ---------------------------------------------------------------- pieces
@@ -199,58 +214,59 @@ def build_xray_belt(root, c):
 
 
 def build_tray_table(root, c):
-    tbox("Tray_ToeKick", (-0.33, -0.40, 0), (0.33, 0.40, 0.06), "dark", root, c)
+    tbox("Tray_ToeKick", (-0.33, -0.40, 0), (0.33, 0.40, 0.075), "dark", root, c)
     # Cabinet with a recess in its front face (Blender -y) holding the tray stack.
     for side, s in (("L", -1.0), ("R", 1.0)):
         x0, x1 = sorted((s * 0.30, s * 0.355))
         tbox("Tray_Side_" + side, (x0, -0.415, 0.06), (x1, 0.415, 0.70), "white", root, c)
-    tbox("Tray_Block", (-0.30, -0.10, 0.06), (0.30, 0.415, 0.70), "white", root, c)
-    tbox("Tray_Sill", (-0.30, -0.415, 0.06), (0.30, -0.10, 0.10), "white", root, c)
-    tbox("Tray_Header", (-0.30, -0.415, 0.56), (0.30, -0.10, 0.70), "white", root, c)
-    tbox("Tray_Recess", (-0.30, -0.105, 0.10), (0.30, -0.10, 0.56), "dark", root, c)
+    tbox("Tray_Block", (-0.31, -0.096, 0.064), (0.31, 0.412, 0.696), "white", root, c)
+    tbox("Tray_Sill", (-0.31, -0.412, 0.064), (0.31, -0.100, 0.10), "white", root, c)
+    tbox("Tray_Header", (-0.31, -0.412, 0.56), (0.31, -0.100, 0.696), "white", root, c)
+    tbox("Tray_Recess", (-0.308, -0.105, 0.095), (0.308, -0.095, 0.565), "dark", root, c)
     tbox("Tray_Band", (-0.36, -0.42, 0.60), (0.36, 0.42, 0.66), "blue", root, c)
     # Dispenser slots seen through the opening: the front of each tray (the part in
-    # front of the recess back), resting on two runners.
+    # front of the recess back), resting 1 mm above two runners.
     for i in range(4):
         z0 = 0.11 + i * 0.105
         tray("Stack_%d" % i, 0.0, -0.385 + STACK_DEPTH / 2.0, z0, root, c, depth=STACK_DEPTH)
         for side, s in (("L", -1.0), ("R", 1.0)):
-            r0, r1 = sorted((s * 0.20, s * 0.30))
+            r0, r1 = sorted((s * 0.20, s * 0.305))
             tbox(
                 "Runner_%d%s" % (i, side),
-                (r0, -0.385, max(0.10, z0 - 0.012)),
-                (r1, -0.105, z0),
+                (r0, -0.385, max(0.101, z0 - 0.011)),
+                (r1, -0.102, z0 - 0.001),
                 "metal",
                 root,
                 c,
             )
-    # Steel top at belt height; it and a transfer lip reach the back edge (+y).
-    tbox("Tray_Top", (-0.38, -0.42, 0.70), (0.38, 0.42, BELT_TOP), "metal", root, c, bevel=0.008)
-    tbox("Tray_Lip", (-0.30, 0.42, 0.70), (0.30, EDGE, BELT_TOP), "metal", root, c)
+    # Steel top at belt height; Tray_Lip starts inside the bevelled edge (y=0.416) at z=0.698
+    # so top faces at z=0.74 and side/bottom faces share zero coplanar planes.
+    tbox("Tray_Top", (-0.38, -0.42, 0.692), (0.38, 0.42, BELT_TOP), "metal", root, c, bevel=0.008)
+    tbox("Tray_Lip", (-0.30, 0.416, 0.698), (0.30, EDGE, BELT_TOP), "metal", root, c)
     add_mounts("tray_table", root, c)
 
 
 def build_pickup_table(root, c):
     for i, (x, y) in enumerate(((-0.32, -0.38), (0.32, -0.38), (-0.32, 0.38), (0.32, 0.38))):
-        tbox("Pickup_Leg_%d" % i, (x - 0.02, y - 0.02, 0.02), (x + 0.02, y + 0.02, 0.62), "frame", root, c)
+        tbox("Pickup_Leg_%d" % i, (x - 0.018, y - 0.018, 0.015), (x + 0.018, y + 0.018, 0.625), "frame", root, c)
         tbox("Pickup_Foot_%d" % i, (x - 0.03, y - 0.03, 0), (x + 0.03, y + 0.03, 0.02), "dark", root, c)
-    tbox("Pickup_Shelf", (-0.30, -0.38, 0.14), (0.30, 0.38, 0.17), "metal", root, c)
-    # Returned trays stacked on the shelf, each on the rims of the one below.
+    tbox("Pickup_Shelf", (-0.31, -0.375, 0.14), (0.31, 0.375, 0.17), "metal", root, c)
+    # Returned trays stacked on the shelf with 2 mm vertical clearance so rims/bottoms do not z-fight.
     for i in range(3):
-        tray("Shelf_Tray_%d" % i, 0.0, 0.0, 0.17 + i * TRAY[2], root, c)
-    # Roller bed: side rails from the front edge (-y) to the stop, seven rollers, a
-    # transfer plate on the front edge at belt height.
+        tray("Shelf_Tray_%d" % i, 0.0, 0.0, 0.172 + i * (TRAY[2] + 0.002), root, c)
+    # Roller bed: side rails from the front edge (-y) tucked into the stop, seven rollers,
+    # a transfer plate on the front edge at belt height.
     for side, s in (("L", -1.0), ("R", 1.0)):
         x0, x1 = sorted((s * 0.30, s * 0.34))
-        tbox("Pickup_Rail_" + side, (x0, -EDGE, 0.62), (x1, 0.36, 0.76), "frame", root, c)
-    tbox("Pickup_Brace_F", (-0.30, -0.40, 0.62), (0.30, -0.36, 0.66), "frame", root, c)
-    tbox("Pickup_Brace_B", (-0.30, 0.30, 0.62), (0.30, 0.34, 0.66), "frame", root, c)
+        tbox("Pickup_Rail_" + side, (x0, -0.495, 0.62), (x1, 0.375, 0.76), "frame", root, c)
+    tbox("Pickup_Brace_F", (-0.31, -0.395, 0.622), (0.31, -0.365, 0.66), "frame", root, c)
+    tbox("Pickup_Brace_B", (-0.31, 0.30, 0.622), (0.31, 0.34, 0.66), "frame", root, c)
     r = 0.025
     for i in range(7):
         y = -0.43 + i * 0.12
-        bag.cyl_x("Roller_%d" % i, -0.30, 0.30, y, BELT_TOP - r, r, "metal", root, c)
-    tbox("Pickup_Plate", (-0.30, -EDGE, BELT_TOP - 0.02), (0.30, -0.46, BELT_TOP), "metal", root, c)
-    tbox("Pickup_Stop", (-0.36, 0.36, 0.62), (0.36, 0.42, 0.86), "yellow", root, c, bevel=0.01)
+        bag.cyl_x("Roller_%d" % i, -0.31, 0.31, y, BELT_TOP - r, r, "metal", root, c)
+    tbox("Pickup_Plate", (-0.31, -EDGE, BELT_TOP - 0.02), (0.31, -0.46, BELT_TOP), "metal", root, c)
+    tbox("Pickup_Stop", (-0.36, 0.36, 0.61), (0.36, 0.42, 0.86), "yellow", root, c, bevel=0.01)
     add_mounts("pickup_table", root, c)
 
 

@@ -122,10 +122,150 @@ class _TruckHeadlightsEdit:
         _clean_loading_truck_headlights(objs)
 
 
+def _clean_plant_pot_2a_flowers(objs):
+    """Lift flower/petal vertices in Plant_Pot_2A so no petals clip through the soil dome
+    while preserving the planter's height (0.6789 m at 0.65x)."""
+    import bmesh
+    from mathutils.bvhtree import BVHTree
+
+    meshes = [o for o in objs if o.type == "MESH"]
+    if len(meshes) != 1:
+        die("tc_plant_pot_2a: expected 1 mesh, found %d" % len(meshes))
+    ob = meshes[0]
+    mw = ob.matrix_world
+    inv = mw.inverted()
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bm.verts.ensure_lookup_table()
+
+    seen = set()
+    comps = []
+    for v in bm.verts:
+        if v.index in seen:
+            continue
+        st = [v]
+        seen.add(v.index)
+        comp = []
+        while st:
+            x = st.pop()
+            comp.append(x)
+            for e in x.link_edges:
+                y = e.other_vert(x)
+                if y.index not in seen:
+                    seen.add(y.index)
+                    st.append(y)
+        comps.append(comp)
+
+    uvl = bm.loops.layers.uv.active
+    soil_comps = []
+    flower_comps = []
+    for comp in comps:
+        ws = [mw @ v.co for v in comp]
+        sx = max(w.x for w in ws) - min(w.x for w in ws)
+        sy = max(w.y for w in ws) - min(w.y for w in ws)
+        z0, z1 = min(w.z for w in ws), max(w.z for w in ws)
+        faces = list({f for v in comp for f in v.link_faces})
+        avg_u = sum(l[uvl].uv.x for f in faces for l in f.loops) / max(1, sum(len(f.loops) for f in faces))
+        if sx > 1.5 and sy > 1.5 and avg_u > 0.85:
+            soil_comps.append(comp)
+        elif sx < 0.45 and sy < 0.45 and z0 > 0.70:
+            ctr = sum(ws, Vector()) / len(ws)
+            flower_comps.append((comp, ctr, z1))
+
+    if len(soil_comps) != 1 or len(flower_comps) != 21:
+        bm.free()
+        die("tc_plant_pot_2a: expected 1 soil and 21 flower islands, found %d soil, %d flower"
+            % (len(soil_comps), len(flower_comps)))
+
+    soil_bm = bmesh.new()
+    vmap = {}
+    for f in {f for v in soil_comps[0] for f in v.link_faces}:
+        nvs = []
+        for v in f.verts:
+            if v.index not in vmap:
+                vmap[v.index] = soil_bm.verts.new(mw @ v.co)
+            nvs.append(vmap[v.index])
+        soil_bm.faces.new(nvs)
+    bmesh.ops.triangulate(soil_bm, faces=soil_bm.faces)
+    soil_bvh = BVHTree.FromBMesh(soil_bm)
+
+    # Cluster the 21 islands into the 3 flowers (6 petals + 1 center each).
+    clusters = []
+    used = set()
+    for i in range(len(flower_comps)):
+        if i in used:
+            continue
+        cl = [i]
+        used.add(i)
+        changed = True
+        while changed:
+            changed = False
+            for j in range(len(flower_comps)):
+                if j in used:
+                    continue
+                if any((flower_comps[j][1].xy - flower_comps[k][1].xy).length < 0.35 for k in cl):
+                    cl.append(j)
+                    used.add(j)
+                    changed = True
+        clusters.append(cl)
+    if len(clusters) != 3:
+        soil_bm.free()
+        bm.free()
+        die("tc_plant_pot_2a: expected 3 flower clusters, found %d" % len(clusters))
+
+    max_vendor_z = max(max((mw @ v.co).z for v in soil_comps[0]), max(fc[2] for fc in flower_comps))
+    clear_m = 0.008  # 8 mm at vendor scale (~5.2 mm after 0.65x indoor scaling)
+    lifted = 0
+    for cl in clusters:
+        c_verts = [v for idx in cl for v in flower_comps[idx][0]]
+        c_faces = list({f for v in c_verts for f in v.link_faces})
+        c_top = max((mw @ v.co).z for v in c_verts)
+        min_dz = 1e9
+        for f in c_faces:
+            fws = [mw @ v.co for v in f.verts]
+            fctr = sum(fws, Vector()) / len(fws)
+            for pt in fws + [fctr] + [(fws[k] + fctr) * 0.5 for k in range(len(fws))]:
+                hit, _n, _idx, _d = soil_bvh.ray_cast(Vector((pt.x, pt.y, 3.0)), Vector((0.0, 0.0, -1.0)))
+                if hit is not None:
+                    min_dz = min(min_dz, pt.z - hit.z)
+        needed = max(0.0, clear_m - min_dz)
+        if c_top + needed <= max_vendor_z + 1e-4:
+            if needed > 0.0:
+                for v in c_verts:
+                    w = mw @ v.co
+                    w.z += needed
+                    v.co = inv @ w
+                lifted += len(c_verts)
+        else:
+            # Lift only vertices near or below soil so the tallest flower tip stays at max_vendor_z.
+            for v in c_verts:
+                w = mw @ v.co
+                hit, _n, _idx, _d = soil_bvh.ray_cast(Vector((w.x, w.y, 3.0)), Vector((0.0, 0.0, -1.0)))
+                if hit is not None and w.z < hit.z + clear_m:
+                    w.z = min(max_vendor_z, hit.z + clear_m)
+                    v.co = inv @ w
+                    lifted += 1
+    soil_bm.free()
+    bm.normal_update()
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+    log("TOON EDIT tc_plant_pot_2a lifted_verts=%d" % lifted)
+
+
+class _PlantPot2AEdit:
+    Fail = RuntimeError
+
+    @staticmethod
+    def edit(objs):
+        _clean_plant_pot_2a_flowers(objs)
+
+
 VENDOR_EDITS = {
     "tc_parking_2a": parking_2a_entrance,
     "tp_parking_01a": parking_01a_apron,
     "tp_loading_truck_01a": _TruckHeadlightsEdit,
+    "tc_plant_pot_2a": _PlantPot2AEdit,
 }
 
 # Vendor PSD -> PNG under game/assets/textures/. (png name, mipmaps)
@@ -324,11 +464,12 @@ INDOOR = {
     "tc_bench_2a_indoor": {"seat": ("Bench_2A", 0.65, 0.75, 0.53), "parts": {"Bench_2A_Tree": {"top": 2.4}}},
     # Outdoor/general Toon City decor props normalized to character/grid human scale
     # (VF7): vendor Bench_1A seat is 0.75 m -> 0.53 m sit contract (0.7067x -> 1.95 m long);
-    # Trash_Can_1A and Plant_Pot_2A scale 0.65x (0.90 m bin, 1.31 m planter);
+    # Trash_Can_1A axis-scales (0.55, 0.55, 0.645) (0.59 m wide x 0.90 m tall bin)
+    # and Plant_Pot_2A scales 0.65x (1.31 m wide x 0.68 m tall planter);
     # Metal_Pole_1A scales 0.62x (1.00 m stanchion) and Metal_Pole_Chain_1A scales X/Z 0.62x
     # while keeping its Y span (-1.875..-0.118) so ends connect to posts 2.0 m apart.
     "tc_bench_1a": {"seat": ("Bench_1A", 0.65, 0.78, 0.53)},
-    "tc_trash_can_1a": {"scale": 0.65},
+    "tc_trash_can_1a": {"axis_scale": (0.55, 0.55, 0.645)},
     "tc_plant_pot_2a": {"scale": 0.65},
     "tc_metal_pole_1a": {"scale": 0.62},
     "tc_metal_pole_chain_1a": {"axis_scale": (0.62, 1.0, 0.62)},
@@ -990,6 +1131,8 @@ def make_indoor(stem, objs):
         for o in objs:
             if o.type != "MESH":
                 continue
+            if o.data.users > 1:
+                die("%s: %s shares its mesh; cannot bake its scale alone" % (stem, o.name))
             mw = o.matrix_world
             mw_inv = mw.inverted()
             for v in o.data.vertices:
@@ -1698,6 +1841,10 @@ def main():
     there are read, not rewritten, and no .import file is written."""
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     out_root = None
+    skip_textures = False
+    if "--skip-textures" in argv:
+        argv.remove("--skip-textures")
+        skip_textures = True
     if "--out" in argv:
         i = argv.index("--out")
         if i + 1 >= len(argv):
@@ -1710,13 +1857,14 @@ def main():
     unknown = [s for s in stems if s not in BATCH]
     if unknown:
         die("unknown stems %s" % unknown)
-    if out_root is None:
+    if out_root is None and not skip_textures:
         convert_textures()
-    else:
+    elif out_root is not None:
         log("OUT %s (game/ is not written)" % out_root)
     for stem in stems:
         convert(stem, BATCH[stem], out_root)
     log("DONE %d assets" % len(stems))
 
 
-main()
+if __name__ == "__main__":
+    main()
