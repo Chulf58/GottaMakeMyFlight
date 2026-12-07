@@ -1113,8 +1113,34 @@ func draw() -> void:
 			)
 		)
 		var player := node.get_node("AnimationPlayer") as AnimationPlayer
-		if String(node.get_meta(&"clip", "")) == BREAK_SIT_DOWN_CLIP and not player.is_playing():
-			_play_clip(node, BREAK_SIT_IDLE_CLIP, 1.0, now)
+		var clip_now := String(node.get_meta(&"clip", ""))
+		if clip_now == BREAK_SIT_DOWN_CLIP:
+			var break_bv: Dictionary = _break_views.get(id, {})
+			var sit_down_len := (
+				player.get_animation(BREAK_SIT_DOWN_CLIP).length
+				if player.has_animation(BREAK_SIT_DOWN_CLIP)
+				else 0.0
+			)
+			var seat_tick := float(break_bv.get("start_tick", now)) + float(BREAK_SHUFFLE_TICKS)
+			var sit_at := maxf((now - seat_tick) * SimClock.STEP, 0.0)
+			if sit_down_len <= 0.0 or sit_at >= sit_down_len or not player.is_playing():
+				_play_clip(node, BREAK_SIT_IDLE_CLIP, 1.0, now)
+				if paused and fade != null:
+					fade.stop()
+			elif paused:
+				if fade != null and fade.blending():
+					fade.stop()
+				if String(player.current_animation) != BREAK_SIT_DOWN_CLIP:
+					player.play(BREAK_SIT_DOWN_CLIP)
+					player.seek(sit_at, true)
+				elif absf(player.current_animation_position - sit_at) > 0.01:
+					player.seek(sit_at, true)
+		elif clip_now == BREAK_SIT_IDLE_CLIP and paused:
+			if fade != null and fade.blending():
+				fade.stop()
+			if String(player.current_animation) != BREAK_SIT_IDLE_CLIP:
+				player.play(BREAK_SIT_IDLE_CLIP)
+				player.seek(0.0, true)
 		var base: float = node.get_meta(&"base_speed", 1.0)
 		player.speed_scale = 0.0 if paused else base * clock.speed_multiplier()
 		_layout_chat_bubble(node, id, m, cam, unit)
@@ -1521,7 +1547,9 @@ func _play_clip(node: Node3D, clip: String, base: float, begin_at := NAN) -> voi
 			else:
 				fade.stop()
 		node.set_meta(&"clip", clip)
-		(node.get_node("AnimationPlayer") as AnimationPlayer).play(clip)
+		var player := node.get_node("AnimationPlayer") as AnimationPlayer
+		player.play(clip)
+		player.seek(0.0, true)
 
 
 func _baggage() -> BaggageSim:
@@ -2275,10 +2303,45 @@ func _play_break_clip(node: Node3D, bv: Dictionary, snap: bool) -> void:
 		return
 	if snap:
 		_play_clip(node, BREAK_SIT_IDLE_CLIP, 1.0)
+		var snap_fade := node.get_meta(&"crossfade", null) as ClipCrossfade
+		if snap_fade != null:
+			snap_fade.stop()
+		return
+	var player := node.get_node("AnimationPlayer") as AnimationPlayer
+	var sit_down_len := (
+		player.get_animation(BREAK_SIT_DOWN_CLIP).length
+		if player.has_animation(BREAK_SIT_DOWN_CLIP)
+		else 0.0
+	)
+	var seat_tick := float(bv.get("start_tick", _tick())) + float(BREAK_SHUFFLE_TICKS)
+	var sit_at := maxf((_tick() - seat_tick) * SimClock.STEP, 0.0)
+	var paused_now := clock == null or clock.paused
+	if sit_down_len <= 0.0 or sit_at >= sit_down_len:
+		var was := String(node.get_meta(&"clip", ""))
+		_play_clip(node, BREAK_SIT_IDLE_CLIP, 1.0)
+		if paused_now and (was != BREAK_SIT_DOWN_CLIP or sit_at >= sit_down_len):
+			var fade := node.get_meta(&"crossfade", null) as ClipCrossfade
+			if fade != null:
+				fade.stop()
 		return
 	var current := String(node.get_meta(&"clip", ""))
 	if current != BREAK_SIT_DOWN_CLIP and current != BREAK_SIT_IDLE_CLIP:
 		_play_clip(node, BREAK_SIT_DOWN_CLIP, 1.0)
+		if paused_now:
+			var down_fade := node.get_meta(&"crossfade", null) as ClipCrossfade
+			if down_fade != null:
+				down_fade.stop()
+	if (
+		String(node.get_meta(&"clip", "")) == BREAK_SIT_DOWN_CLIP
+		and player.current_animation == BREAK_SIT_DOWN_CLIP
+	):
+		var slack := (
+			(PassengerViews.SEEK_SLACK_TICKS + (clock.speed_multiplier() if clock != null else 1.0))
+			* SimClock.STEP
+		)
+		if paused_now or absf(player.current_animation_position - sit_at) > slack:
+			if absf(player.current_animation_position - sit_at) > 0.001:
+				player.seek(sit_at, true)
 
 
 func _layout_chat_bubble(node: Node3D, id: int, m: StaffMember, cam: Camera3D, unit: float) -> void:

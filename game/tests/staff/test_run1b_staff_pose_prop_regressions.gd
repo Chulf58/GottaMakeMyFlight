@@ -280,3 +280,201 @@ func test_break_coffee_arm_pose_never_activates_when_coffee_mug_is_hidden() -> v
 	if low_mod != null:
 		var low_sample := await _sample_arm_pose(node, low_mod, views)
 		assert_float(float(low_sample["delta"])).is_less(0.05)
+
+
+func test_active_cleaner_sweep_places_broom_bristles_near_floor_and_forward() -> void:
+	var chars := auto_free(StaffCharacters.new()) as StaffCharacters
+	add_child(chars)
+	var cleaner := chars._take(StaffMember.Role.CLEANER)
+	var sk := _skeleton_of(cleaner)
+	var player := cleaner.get_node("AnimationPlayer") as AnimationPlayer
+	player.play("idle")
+	player.seek(0.0, true)
+	player.speed_scale = 0.0
+
+	for weight_val in [0.50, 0.75, 1.0]:
+		for sub_val in [
+			StaffStationPose.SubMode.CLEANER_SWEEP,
+			StaffStationPose.SubMode.CLEANER_MOP,
+		]:
+			for sim_t in [20.0, 22.0, 24.0]:
+				(
+					StaffStationPose
+					. pose(
+						cleaner,
+						StaffStationPose.Mode.CLEANER,
+						weight_val,
+						sim_t,
+						Vector2.ZERO,
+						1,
+						sub_val,
+					)
+				)
+				(
+					StaffHandProps
+					. update(
+						cleaner,
+						StaffStationPose.Mode.CLEANER,
+						sub_val,
+						weight_val,
+						sim_t,
+						1,
+						false,
+						false,
+						StaffMember.Role.CLEANER,
+						false,
+						true,
+						false,
+					)
+				)
+				await get_tree().process_frame
+				await get_tree().process_frame
+				await sk.skeleton_updated
+				var broom := StaffHandProps.prop_node(cleaner, StaffHandProps.PropKind.BROOM)
+				assert_bool(broom != null and broom.visible).is_true()
+				var head := broom.get_node("Head") as MeshInstance3D
+				var bristles := broom.get_node("Bristles") as MeshInstance3D
+				var pole := broom.get_node("Pole") as MeshInstance3D
+				var pole_bot := pole.global_transform * Vector3(0.0, -0.72, 0.0)
+				var top_pos := pole.global_transform * Vector3(0.0, 0.72, 0.0)
+				var hips_idx := sk.find_bone("Hips")
+				var hips_pos := sk.global_transform * sk.get_bone_global_pose(hips_idx).origin
+				var hr_pos := (
+					sk.global_transform * sk.get_bone_global_pose(sk.find_bone("Hand.R")).origin
+				)
+				var hl_pos := (
+					sk.global_transform * sk.get_bone_global_pose(sk.find_bone("Hand.L")).origin
+				)
+				var hr_pole := hr_pos.distance_to(
+					Geometry3D.get_closest_point_to_segment(hr_pos, pole_bot, top_pos)
+				)
+				var hl_pole := hl_pos.distance_to(
+					Geometry3D.get_closest_point_to_segment(hl_pos, pole_bot, top_pos)
+				)
+				var head_y := head.global_position.y
+				var bris_y := bristles.global_position.y
+				(
+					assert_float(head_y)
+					. override_failure_message(
+						"w=%.2f sub=%d t=%.1f head_y=%.3f" % [weight_val, sub_val, sim_t, head_y]
+					)
+					. is_between(-0.05, 0.22)
+				)
+				(
+					assert_float(bris_y)
+					. override_failure_message(
+						"w=%.2f sub=%d t=%.1f bris_y=%.3f" % [weight_val, sub_val, sim_t, bris_y]
+					)
+					. is_between(-0.05, 0.22)
+				)
+				assert_float(top_pos.y).is_greater(1.10)
+				assert_float(bristles.global_position.z).is_greater(hips_pos.z + 0.15)
+				assert_float(hr_pole).is_less_equal(0.14)
+				assert_float(hl_pole).is_less_equal(0.14)
+
+
+func test_paused_break_seated_immediately_seeks_sit_idle_and_drops_hips_onto_sofa() -> void:
+	var grid := BuildGrid.new()
+	ReferenceTerminal.build(grid)
+	var rect := Rect2i(11, 13, 6, 4)
+	var edits: Array[BuildEdit] = []
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			if grid.floor_at(Vector2i(x, y)) == BuildGrid.FLOOR_NONE:
+				edits.append(BuildEdit.paint_floor(Vector2i(x, y), BuildGrid.FLOOR_TILE, 1))
+	edits.append(BuildEdit.place_room(rect, &"break_room"))
+	edits.append(BuildEdit.place_object(&"lounge_sofa", rect.position + Vector2i(2, 0), 0))
+	for res: BuildResult in grid.apply_batch(edits):
+		assert_bool(res.ok).override_failure_message(res.reason_text()).is_true()
+
+	var w := PassengerTestWorld.make(grid, FlightSim.schedule_starts(0))
+	_worlds.append(w)
+	w.auto_staff = false
+	assert_bool(w.flights.open_airport()).is_true()
+	w.run_to(5)
+	var mug_sid := 0
+	for _i in 6:
+		var cand := w.staff.hire(StaffMember.Role.SHOP)
+		if StaffHandProps.break_prop_for(cand) == StaffHandProps.PropKind.COFFEE_MUG:
+			mug_sid = cand
+			break
+	assert_int(mug_sid).is_greater(0)
+	var m := w.staff.get_member(mug_sid)
+	var views := _attach_staff_views(w)
+	m.energy = 5
+
+	var on_break := false
+	for _t in 700:
+		w.step()
+		views.draw()
+		if m.state == StaffMember.State.ON_BREAK:
+			on_break = true
+			break
+	assert_bool(on_break).is_true()
+
+	var node := views.node_for(mug_sid)
+	assert_object(node).is_not_null()
+	var sk := _skeleton_of(node)
+	var hips_idx := sk.find_bone("Hips")
+	var fade := node.get_meta(&"crossfade") as ClipCrossfade
+	w.clock.set_paused(true)
+	views.draw()
+	assert_str(String(node.get_meta(&"clip", ""))).is_equal("idle")
+	var hips_standing := (sk.global_transform * sk.get_bone_global_pose(hips_idx).origin).y
+	assert_float(hips_standing).is_greater(0.95)
+
+	# Stepping break shuffle + sit_down while paused lowers Hips without a frozen crossfade.
+	for _t in StaffCharacters.BREAK_SHUFFLE_TICKS + 16:
+		w.clock.tick += 1
+		w.clock.ticked.emit(w.clock.tick)
+		views.draw()
+		await get_tree().process_frame
+	assert_str(String(node.get_meta(&"clip", ""))).is_equal(StaffCharacters.BREAK_SIT_DOWN_CLIP)
+	assert_bool(fade.blending()).is_false()
+	var hips_mid_sit := (sk.global_transform * sk.get_bone_global_pose(hips_idx).origin).y
+	assert_float(hips_mid_sit).is_less(0.92)
+
+	# Completing sit_down while paused transitions to sit_idle at seated Hips.y immediately.
+	for _t in 10:
+		w.clock.tick += 1
+		w.clock.ticked.emit(w.clock.tick)
+		views.draw()
+		await get_tree().process_frame
+	assert_str(String(node.get_meta(&"clip", ""))).is_equal(StaffCharacters.BREAK_SIT_IDLE_CLIP)
+	assert_bool(fade.blending()).is_false()
+	assert_int(views.station_pose_mode(mug_sid)).is_equal(StaffStationPose.Mode.BREAK_SEATED)
+	assert_int(views.hand_prop_of(mug_sid)).is_equal(StaffHandProps.PropKind.COFFEE_MUG)
+	var mug := StaffHandProps.prop_node(node, StaffHandProps.PropKind.COFFEE_MUG)
+	assert_bool(mug != null and mug.visible).is_true()
+	var hips_paused_idle := (sk.global_transform * sk.get_bone_global_pose(hips_idx).origin).y
+	assert_float(hips_paused_idle).is_less(0.78)
+
+	# Snapped sync while paused also keeps sit_idle seated immediately on draw.
+	views.sync(true)
+	views.draw()
+	assert_str(String(node.get_meta(&"clip", ""))).is_equal(StaffCharacters.BREAK_SIT_IDLE_CLIP)
+	assert_bool(fade.blending()).is_false()
+	var hips_snapped := (sk.global_transform * sk.get_bone_global_pose(hips_idx).origin).y
+	assert_float(hips_snapped).is_less(0.78)
+	await get_tree().process_frame
+	await sk.skeleton_updated
+	assert_float((sk.global_transform * sk.get_bone_global_pose(hips_idx).origin).y).is_less(0.78)
+
+	# Unpausing and waking staff still triggers live ClipCrossfade cleanly.
+	w.clock.set_paused(false)
+	m.energy = StaffMember.BREAK_DONE_THRESHOLD + 5
+	var transitioned := false
+	for _t in 10:
+		w.step()
+		if String(node.get_meta(&"clip", "")) != StaffCharacters.BREAK_SIT_IDLE_CLIP:
+			transitioned = true
+			views.draw()
+			break
+		views.draw()
+	assert_bool(transitioned).is_true()
+	assert_bool(fade.blending()).is_true()
+	w.clock.advance(StaffCharacters.CROSSFADE_SECONDS * 0.5)
+	views.draw()
+	assert_bool(fade.blending()).is_true()
+	assert_float(fade.weight).is_greater(0.1)
+	assert_float(fade.weight).is_less(0.9)
