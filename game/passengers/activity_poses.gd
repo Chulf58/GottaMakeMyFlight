@@ -268,7 +268,10 @@ static func dress(node: Node3D, lean: float, lather: float, undressed := false) 
 		recline.name = "PodRecline"
 		var skeleton := node.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
 		skeleton.add_child(recline)
-		skeleton.move_child(recline, 0)
+		var target_idx := (
+			1 if skeleton.get_child_count() > 1 and skeleton.get_child(0) is ClipCrossfade else 0
+		)
+		skeleton.move_child(recline, target_idx)
 		node.set_meta(&"recline", recline)
 	elif lean <= 0.0 and recline != null:
 		recline.get_parent().remove_child(recline)
@@ -276,7 +279,12 @@ static func dress(node: Node3D, lean: float, lather: float, undressed := false) 
 		node.remove_meta(&"recline")
 		recline = null
 	if recline != null:
-		recline.amount = lean
+		if not is_equal_approx(recline.amount, lean):
+			recline.amount = lean
+			if node.has_meta(&"_anim_player"):
+				var ap := node.get_meta(&"_anim_player") as AnimationPlayer
+				if ap != null and ap.current_animation != "":
+					ap.seek(ap.current_animation_position, true)
 	var foam := node.get_node_or_null("ShowerFoam") as ShowerFoam
 	if lather > 0.0 and foam == null:
 		foam = ShowerFoam.new()

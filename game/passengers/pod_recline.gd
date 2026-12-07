@@ -10,10 +10,10 @@ extends SkeletonModifier3D
 
 ## The back's lean at a full recline, toward the pod's back cushion (itself
 ## tilted 8 degrees, build_services_kit.py).
-const LEAN_DEGREES := 12.0
+const LEAN_DEGREES := 18.0
 ## The head's drop to the side, and its nod forward, at a full recline.
 const HEAD_SIDE_DEGREES := 20.0
-const HEAD_NOD_DEGREES := 10.0
+const HEAD_NOD_DEGREES := 4.0
 
 ## How far (0 to 1) the character is reclined.
 var amount := 0.0

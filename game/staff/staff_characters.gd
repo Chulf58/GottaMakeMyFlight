@@ -972,34 +972,30 @@ func draw() -> void:
 		var xfade_s := StaffStationPose.xfade_sub_mode_of(pose_rec)
 		var draw_look := StaffStationPose.look_of(pose_rec, now)
 		var idle_since := StaffStationPose.idle_since_of(pose_rec, now)
-		(
-			StaffStationPose
-			. pose(
-				node,
-				draw_mode,
-				draw_w * xfade_in,
-				now,
-				draw_look,
-				id,
-				draw_sub,
-				idle_since,
-				xfade_m,
-				xfade_s,
-				xfade_out,
-				m.role if m != null else -1,
-			)
-		)
 		var tuck_w := StaffArchTuck.weight(_tucks.get(id, {}), now)
-		StaffArchTuck.pose(node, tuck_w)
-		var fade := node.get_meta(&"crossfade", null) as ClipCrossfade
-		if fade != null:
-			if fade.get_index() != 0:
-				fade.get_parent().move_child(fade, 0)
-			fade.ease_to(now, CROSSFADE_SECONDS)
-			fade.drawn = true
 		var walking := m != null and (m.is_moving() or String(node.get_meta(&"clip", "")) == "walk")
 		var is_cleaner := m != null and m.role == StaffMember.Role.CLEANER
-		var cleaner_working := is_cleaner and m.state == StaffMember.State.ON_DUTY
+		var active_sweep_sub := (
+			draw_sub == StaffStationPose.SubMode.CLEANER_SWEEP
+			or draw_sub == StaffStationPose.SubMode.CLEANER_MOP
+		)
+		var sweeping_now := (
+			is_cleaner
+			and m.state == StaffMember.State.ON_DUTY
+			and not walking
+			and not m.job_bin
+			and m.bag_carry == StaffMember.BagCarry.NONE
+			and draw_mode == StaffStationPose.Mode.CLEANER
+			and active_sweep_sub
+			and (draw_w * xfade_in) > StaffHandProps.WEIGHT_MIN
+		)
+		var bin_or_toss_working := (
+			is_cleaner
+			and m.state == StaffMember.State.ON_DUTY
+			and not walking
+			and (m.job_bin or m.bag_carry != StaffMember.BagCarry.NONE)
+		)
+		var cleaner_working := sweeping_now or bin_or_toss_working
 		var cleaner_bag := (
 			is_cleaner
 			and m.bag_carry != StaffMember.BagCarry.NONE
@@ -1015,10 +1011,88 @@ func draw() -> void:
 		)
 		var cleaner_patrolling := (
 			is_cleaner
-			and m.is_moving()
-			and (m.state == StaffMember.State.IDLE or cleaner_walking_to_mess)
+			and not cleaner_bag
+			and not m.job_bin
+			and (
+				(m.is_moving() and (m.state == StaffMember.State.IDLE or cleaner_walking_to_mess))
+				or (m.state == StaffMember.State.ON_DUTY and not cleaner_working)
+			)
 		)
 		var ramp_colors := _ramp_bag_colors(m)
+		var pose_mode := draw_mode
+		var pose_sub := draw_sub
+		var pose_w := draw_w * xfade_in
+		var pose_xf_m := xfade_m
+		var pose_xf_s := xfade_s
+		var pose_xf_w := xfade_out
+		var break_prop_sub := (
+			draw_sub == StaffStationPose.SubMode.BREAK_COFFEE
+			or draw_sub == StaffStationPose.SubMode.BREAK_PHONE
+			or draw_sub == StaffStationPose.SubMode.BREAK_MAGAZINE
+		)
+		if walking or tuck_w > 0.0:
+			if (
+				pose_mode == StaffStationPose.Mode.BREAK_SEATED
+				or pose_mode == StaffStationPose.Mode.BREAK_CHAT
+			):
+				pose_mode = StaffStationPose.Mode.NONE
+				pose_sub = StaffStationPose.SubMode.NONE
+				pose_w = 0.0
+			if (
+				pose_xf_m == StaffStationPose.Mode.BREAK_SEATED
+				or pose_xf_m == StaffStationPose.Mode.BREAK_CHAT
+			):
+				pose_xf_m = StaffStationPose.Mode.NONE
+				pose_xf_s = StaffStationPose.SubMode.NONE
+				pose_xf_w = 0.0
+		elif (
+			(
+				pose_mode == StaffStationPose.Mode.BREAK_SEATED
+				or pose_mode == StaffStationPose.Mode.BREAK_CHAT
+			)
+			and break_prop_sub
+			and pose_w <= StaffHandProps.WEIGHT_MIN
+		):
+			pose_mode = StaffStationPose.Mode.NONE
+			pose_sub = StaffStationPose.SubMode.NONE
+			pose_w = 0.0
+		if (
+			(
+				pose_xf_m == StaffStationPose.Mode.BREAK_SEATED
+				or pose_xf_m == StaffStationPose.Mode.BREAK_CHAT
+			)
+			and (
+				pose_mode != StaffStationPose.Mode.BREAK_SEATED
+				and pose_mode != StaffStationPose.Mode.BREAK_CHAT
+			)
+		):
+			pose_xf_m = StaffStationPose.Mode.NONE
+			pose_xf_s = StaffStationPose.SubMode.NONE
+			pose_xf_w = 0.0
+		(
+			StaffStationPose
+			. pose(
+				node,
+				pose_mode,
+				pose_w,
+				now,
+				draw_look,
+				id,
+				pose_sub,
+				idle_since,
+				pose_xf_m,
+				pose_xf_s,
+				pose_xf_w,
+				m.role if m != null else -1,
+			)
+		)
+		StaffArchTuck.pose(node, tuck_w)
+		var fade := node.get_meta(&"crossfade", null) as ClipCrossfade
+		if fade != null:
+			if fade.get_index() != 0:
+				fade.get_parent().move_child(fade, 0)
+			fade.ease_to(now, CROSSFADE_SECONDS)
+			fade.drawn = true
 		(
 			StaffHandProps
 			. update(
