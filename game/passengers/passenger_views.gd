@@ -386,9 +386,9 @@ func sync(flush_visuals: bool = true) -> void:
 		_chase_lane(p)
 		_prev_lanes[id] = prev_lane if _nodes.has(id) else _lanes.get(id, Vector3.ZERO)
 		var steer := (
-			Vector3.ZERO
-			if (_props._held.get(id, {}).get("bags", []) as Array).is_empty()
-			else DoorSteer.offset_of(self, p, _steer_time())
+			DoorSteer.offset_of(self, p, _steer_time())
+			if bool(_props._held.get(id, {}).get("_has_roller", false))
+			else Vector3.ZERO
 		)
 		var now := _base_position(p) + steer
 		var node: Node3D = _nodes.get(id)
@@ -418,8 +418,6 @@ func sync(flush_visuals: bool = true) -> void:
 		if not seen.has(id):
 			_release(id)
 	_props.sync()
-	if flush_visuals:
-		umbrellas.sync(sim, self, _props, weather_cycle)
 	_resteer(steers, fresh)
 	if flush_visuals:
 		_flush_visuals()
@@ -465,7 +463,7 @@ func _flush_visuals() -> void:
 func _resteer(steers: Dictionary, fresh: Dictionary) -> void:
 	for id: int in steers:
 		var had: Vector3 = steers[id]
-		if had == Vector3.ZERO and (_props._held.get(id, {}).get("bags", []) as Array).is_empty():
+		if had == Vector3.ZERO and not bool(_props._held.get(id, {}).get("_has_roller", false)):
 			continue
 		var shift: Vector3 = DoorSteer.offset_of(self, sim.get_passenger(id), _steer_time()) - had
 		if shift == Vector3.ZERO:
@@ -536,7 +534,9 @@ func snap() -> void:
 		# Every clip is played again from the loaded tick: a node kept through
 		# the load still plays the clip it had, from where it was before.
 		if _nodes.has(id):
-			(_nodes[id] as Node3D).set_meta(&"clip", "")
+			var kept_node := _nodes[id] as Node3D
+			kept_node.set_meta(&"clip", "")
+			kept_node.remove_meta(&"_vis_key")
 	_snapping = true
 	sync()
 	_snapping = false
@@ -1282,6 +1282,7 @@ func _release(id: int) -> void:
 	_flush_odometers.erase(id)
 	_pending_poses.erase(id)
 	node.remove_meta(&"_act_dressed")
+	node.remove_meta(&"_vis_key")
 	if _checked_bags != null:
 		_checked_bags.release(id)
 	need_clusters.forget(id)
@@ -1418,31 +1419,37 @@ func _pose_face(
 		dir = ActivityPoses.facing(sim, p)
 	elif works != Vector2.ZERO:
 		dir = works
-	elif sim.shops.browse_facing(p) != Vector2i.ZERO:
-		dir = Vector2(sim.shops.browse_facing(p))
-	elif not moving and sim.cafes.counter_facing(p) != Vector2i.ZERO:
-		dir = Vector2(sim.cafes.counter_facing(p))
-	elif not moving and EntranceLooks.face(sim, p) != Vector2.ZERO:
-		dir = Vector2(EntranceLooks.face(sim, p))
-	elif not moving and StageKinds.is_pickup_wait(p.stage):
-		return 0.0
-	elif not moving and p.stage == Passenger.Stage.AT_CLAIM and p.claim_carousel > 0:
-		var rec := sim.grid.get_object(p.claim_carousel)
-		if not rec.is_empty() and StringName(rec["def"]) == BeltShaper.CLAIM_CAROUSEL:
-			var fp := BuildCatalog.get_def(BeltShaper.CLAIM_CAROUSEL).footprint(
-				rec["anchor"], rec["facing"]
-			)
-			if not fp.is_empty():
-				var sum := Vector2.ZERO
-				for cell in fp:
-					sum += Vector2(cell)
-				var ahead := sum / float(fp.size()) - Vector2(p.at)
-				if ahead.length_squared() > 0.001:
-					dir = ahead
-	elif not moving and p.bin_detour_bin > 0 and p.bin_detour_end > 0:
-		var bin_rec := sim.grid.get_object(p.bin_detour_bin)
-		if not bin_rec.is_empty() and bin_rec["anchor"] != p.at:
-			dir = Vector2(bin_rec["anchor"] - p.at)
+	else:
+		var shop_face := sim.shops.browse_facing(p)
+		if shop_face != Vector2i.ZERO:
+			dir = Vector2(shop_face)
+		else:
+			var cafe_face := sim.cafes.counter_facing(p) if not moving else Vector2i.ZERO
+			if cafe_face != Vector2i.ZERO:
+				dir = Vector2(cafe_face)
+			else:
+				var ent_face := EntranceLooks.face(sim, p) if not moving else Vector2.ZERO
+				if ent_face != Vector2.ZERO:
+					dir = Vector2(ent_face)
+				elif not moving and StageKinds.is_pickup_wait(p.stage):
+					return 0.0
+				elif not moving and p.stage == Passenger.Stage.AT_CLAIM and p.claim_carousel > 0:
+					var rec := sim.grid.get_object(p.claim_carousel)
+					if not rec.is_empty() and StringName(rec["def"]) == BeltShaper.CLAIM_CAROUSEL:
+						var fp := BuildCatalog.get_def(BeltShaper.CLAIM_CAROUSEL).footprint(
+							rec["anchor"], rec["facing"]
+						)
+						if not fp.is_empty():
+							var sum := Vector2.ZERO
+							for cell in fp:
+								sum += Vector2(cell)
+							var ahead := sum / float(fp.size()) - Vector2(p.at)
+							if ahead.length_squared() > 0.001:
+								dir = ahead
+				elif not moving and p.bin_detour_bin > 0 and p.bin_detour_end > 0:
+					var bin_rec := sim.grid.get_object(p.bin_detour_bin)
+					if not bin_rec.is_empty() and bin_rec["anchor"] != p.at:
+						dir = Vector2(bin_rec["anchor"] - p.at)
 	if dir == Vector2.ZERO and sim.files.waiters.at_spot(p):
 		dir = walk_heading(p)
 	return atan2(dir.x, dir.y) if dir != Vector2.ZERO else NAN
@@ -1550,21 +1557,55 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 			)
 			if absf(player.current_animation_position - at) > slack:
 				player.seek(at, true)
-	var speech := sim.bubble_text(p)
-	if SecuritySearchReasons.is_bubble_text(speech):
-		_has_search_bubble = true
+	var rv := sim.grid.route_version() if sim.grid != null else -1
+	var f_rev := int(sim.flights._revision) if sim.flights != null else 0
+	var wish_state := sim.shops.visit_wish_state(p.id)
+	var wait_ent := sim.entrance.waiting(p.id) if p.stage == Passenger.Stage.SPAWNED else false
+	var vis_key := [
+		p.stage,
+		p.stuck,
+		p.late,
+		p.missed_phase,
+		p.station,
+		p.security_phase,
+		p.security_work > 0,
+		sim.tick >= p.boarding_tick,
+		p.hunger >= CafeSim.HUNGRY_AT,
+		p.toilet_need >= ToiletSim.NEED_AT,
+		BoredomSim.is_bored(p),
+		wish_state,
+		wait_ent,
+		sim.env_revision,
+		sim._staff_duty_rev,
+		rv,
+		f_rev,
+	]
+	var speech := ""
 	var late := MoodTint.is_late(p)
-	node.set_meta(&"speech", speech)
-	node.set_meta(&"late", late)
+	if node.get_meta(&"_vis_key", []) == vis_key:
+		speech = String(node.get_meta(&"speech", ""))
+		if SecuritySearchReasons.is_bubble_text(speech):
+			_has_search_bubble = true
+	else:
+		node.set_meta(&"_vis_key", vis_key)
+		speech = sim.bubble_text(p)
+		if SecuritySearchReasons.is_bubble_text(speech):
+			_has_search_bubble = true
+		node.set_meta(&"speech", speech)
+		node.set_meta(&"late", late)
+		var wish := WishIconView.read(sim.shops, p)
+		NeedIcons.show_needs(node, NeedIcons.shown(p, wish[1] != WishTable.State.NONE, built))
+		WishIconView.show_wish(node, wish)
+		if node.get_meta(&"needs", 0) > 0 or node.get_meta(&"wish", "") != "":
+			node.set_meta(&"_icons_drawn", true)
 	node.set_meta(
 		&"bubble_rank",
-		BubbleDeclutter.rank_of(sim, p) if speech != "" or late else BubbleDeclutter.NO_QUEUE
+		(
+			BubbleDeclutter.rank_of(sim, p)
+			if (speech != "" or late) and p.station != 0
+			else BubbleDeclutter.NO_QUEUE
+		)
 	)
-	var wish := WishIconView.read(sim.shops, p)
-	NeedIcons.show_needs(node, NeedIcons.shown(p, wish[1] != WishTable.State.NONE, built))
-	WishIconView.show_wish(node, wish)
-	if node.get_meta(&"needs", 0) > 0 or node.get_meta(&"wish", "") != "":
-		node.set_meta(&"_icons_drawn", true)
 
 
 ## The sim time now, in ticks, as frames draw it.

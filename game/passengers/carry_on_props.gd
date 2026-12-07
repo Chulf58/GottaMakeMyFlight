@@ -201,11 +201,38 @@ func sync() -> void:
 	for id: int in _released_at.keys():
 		if _released_at[id] < _tick():
 			_released_at.erase(id)
+	var now_tick := _tick()
+	var rv := sim.grid.route_version() if sim != null and sim.grid != null else -1
+	var er := sim.env_revision if sim != null else -1
 	for id in sim.passenger_ids():
 		var node := views.node_for(id)
 		if node == null:
 			continue
 		var p := sim.get_passenger(id)
+		var fast_held: Dictionary = _held.get(id, {})
+		if not fast_held.is_empty() and not bool(fast_held.get("_sync_busy", true)):
+			var tick_pos := views.tick_position(id, true)
+			if (
+				fast_held.get("_sync_node") == node
+				and p.collect_tick == 0
+				and p.stage == int(fast_held.get("_sync_stage", -1))
+				and p.late == bool(fast_held.get("_sync_late", false))
+				and p.carry_on == int(fast_held.get("_sync_co", -1))
+				and p.checked_bag_color == int(fast_held.get("_sync_cb", -1))
+				and p.has_claimed_bag == bool(fast_held.get("_sync_hcb", false))
+				and er == int(fast_held.get("_sync_er", -1))
+				and rv == int(fast_held.get("_sync_rv", -1))
+				and p.at == fast_held.get("_sync_at", Passenger.NO_CELL)
+				and p.seg_mm == int(fast_held.get("_sync_seg", -1))
+				and p.apron_mm == int(fast_held.get("_sync_apron", -1))
+				and p.path_index == int(fast_held.get("_sync_pidx", -1))
+				and p.security_phase == int(fast_held.get("_sync_sp", -1))
+				and p.security_work == int(fast_held.get("_sync_sw", -1))
+				and tick_pos == views.tick_position(id, false)
+				and tick_pos == fast_held.get("_sync_pos", Vector3.INF)
+			):
+				seen[id] = true
+				continue
 		var homes := SecurityLooks.bag_homes(sim, p)
 		var tray_at := (
 			SecurityLooks.tray(sim, p)
@@ -539,7 +566,6 @@ func sync() -> void:
 		# The tray goes once no bag is moving out of it (the hand takes a bag
 		# from the tray before the tray is gone).
 		var moving := false
-		var now_tick := _tick()
 		for b: Dictionary in bags:
 			if now_tick - float(b.get("changed", -INF)) < CarryLead.ticks_of(b):
 				moving = true
@@ -549,6 +575,86 @@ func sync() -> void:
 			held["tray"] = null
 			held["tray_at"] = tray_at
 			held["lane"] = SecurityLooks.lane_of(sim, p)
+		held.erase("_arms_idle")
+		var has_hand_pose := has_checked
+		var has_not_hand := false
+		var has_tray_bag := held["tray"] != null
+		var has_shoulder := false
+		var has_roller := false
+		var has_hand_roller := false
+		var roller_in_queue_wait := false
+		for i in bags.size():
+			if homes[i] == SecurityLooks.Home.HAND:
+				has_hand_pose = true
+			else:
+				has_not_hand = true
+				if (
+					homes[i] == SecurityLooks.Home.TRAY
+					or int(bags[i].get("was", -1)) / 4 == SecurityLooks.Home.TRAY
+				):
+					has_tray_bag = true
+			if kinds[i] == SecurityLooks.Kind.SHOULDER:
+				has_shoulder = true
+			if kinds[i] == SecurityLooks.Kind.ROLLER:
+				has_roller = true
+				if homes[i] == SecurityLooks.Home.HAND:
+					has_hand_roller = true
+					if p.stage in RollerPark.QUEUE_STAGES and not RollerPark.queued(bags[i]):
+						roller_in_queue_wait = true
+		held["_has_hand_pose"] = has_hand_pose
+		held["_has_not_hand"] = has_not_hand
+		held["_has_tray_bag"] = has_tray_bag
+		held["_has_shoulder"] = has_shoulder
+		held["_has_roller"] = has_roller
+		var cur_tick_pos := views.tick_position(id, true)
+		var front_done := (
+			CarryHand.front_weight(held, now_tick) == (1.0 if bool(held["front"]) else 0.0)
+		)
+		var tuck_done := not tuck_in and BoothCarry.tuck_weight(held, now_tick) == 0.0
+		var base_settled := (
+			not moving
+			and not booth_bags
+			and tuck_done
+			and front_done
+			and held["tray"] == null
+			and tray_at == SecurityLooks.Tray.NONE
+			and not has_checked
+			and p.collect_tick == 0
+			and not StallCarry.in_doorway(p)
+			and not StallCarry.in_stall(p)
+		)
+		var stationary := (
+			not p.is_moving()
+			and (p.apron.is_empty() or p.apron_mm >= p.apron_total_mm())
+			and cur_tick_pos == views.tick_position(id, false)
+		)
+		var steady := (
+			base_settled
+			and stationary
+			and not roller_in_queue_wait
+			and not (has_hand_roller and RollerPark.queue_still(sim, p))
+			and not (has_roller and not is_nan(held["sit_face"]))
+			and p.stage != Passenger.Stage.SECURITY
+			and p.stage != Passenger.Stage.TOILET_WALK
+			and ActivityPoses.kind(sim, p) == ActivityPoses.Kind.NONE
+		)
+		held["_sync_busy"] = not steady
+		if steady:
+			held["_sync_node"] = node
+			held["_sync_stage"] = p.stage
+			held["_sync_late"] = p.late
+			held["_sync_co"] = p.carry_on
+			held["_sync_cb"] = p.checked_bag_color
+			held["_sync_hcb"] = p.has_claimed_bag
+			held["_sync_er"] = er
+			held["_sync_rv"] = rv
+			held["_sync_at"] = p.at
+			held["_sync_seg"] = p.seg_mm
+			held["_sync_apron"] = p.apron_mm
+			held["_sync_pidx"] = p.path_index
+			held["_sync_sp"] = p.security_phase
+			held["_sync_sw"] = p.security_work
+			held["_sync_pos"] = cur_tick_pos
 	for id in _held.keys():
 		if not seen.has(id):
 			release(id)
@@ -868,10 +974,14 @@ func _unposed() -> void:
 			continue
 		if held.get("posed_seq", -1) != held["draw_seq"]:
 			held["posed_seq"] = held["draw_seq"]
-			CarryPlace.place_bags(
-				self, held, body, CarryPlace.tray_transform(self, held, body), now, Placing.HAND
+			var tray_xf := (
+				CarryPlace.tray_transform(self, held, body)
+				if held["tray"] != null or bool(held.get("_has_tray_bag", false))
+				else Transform3D.IDENTITY
 			)
-			_fit_worn_shoulder_bags(held, body, now)
+			CarryPlace.place_bags(self, held, body, tray_xf, now, Placing.HAND)
+			if bool(held.get("_has_shoulder", false)):
+				_fit_worn_shoulder_bags(held, body, now)
 			if int(held.get("checked_hand", -1)) >= 0 and checked_bags != null:
 				checked_bags.place_for_passenger(sim, id, body, self, held, now)
 
@@ -883,26 +993,83 @@ func _unposed() -> void:
 ## the frame is drawn (_unposed) if the skeleton did not report after it.
 func draw() -> void:
 	var now := _now()
+	var frame := Engine.get_process_frames()
 	for id in _held:
 		var held: Dictionary = _held[id]
 		var body := views.node_for(id)
 		if body == null:
 			continue
-		var tray_xf := CarryPlace.tray_transform(self, held, body)
+		var need_tray := held["tray"] != null or bool(held.get("_has_tray_bag", false))
+		var tray_xf := (
+			CarryPlace.tray_transform(self, held, body) if need_tray else Transform3D.IDENTITY
+		)
 		if held["tray"] != null:
 			(held["tray"] as Node3D).global_transform = tray_xf
 		held["weight"] = CarryHand.front_weight(held, now)
 		held["tuck_weight"] = BoothCarry.tuck_weight(held, now)
 		held["bag_weight"] = CarryHand.bag_weight(held, now)
 		_body_ids[body] = id
-		# Bags first: a new move is stamped there, and the arms follow it.
-		held["left_to_pose"] = Engine.get_process_frames()
-		held["draw_seq"] = int(held.get("draw_seq", 0)) + 1
-		CarryPlace.place_bags(self, held, body, tray_xf, now, Placing.NOT_HAND)
-		_step_hand_bags(id, held, body)
 		_sync_checked_pose(id, held, now)
-		CarryArmPose.lead_arms(self, held, body, now)
-		CarryArmPose.pose_arms(self, held, body, now)
+		var bags: Array = held["bags"]
+		var any_lead := float(held.get("checked_reach", 0.0)) > 0.0
+		var any_unstamped := false
+		var need_hand := (
+			bool(held.get("_has_hand_pose", false)) or int(held.get("checked_hand", -1)) >= 0
+		)
+		for b: Dictionary in bags:
+			if CarryPlace.leading(b, now):
+				any_lead = true
+				need_hand = true
+			if b.get("home", -1) != b.get("place", -2) or RollerPark.restamps(b):
+				any_unstamped = true
+				need_hand = true
+		# Bags first: a new move is stamped there, and the arms follow it.
+		held["draw_seq"] = int(held.get("draw_seq", 0)) + 1
+		if need_hand:
+			held["left_to_pose"] = frame
+		else:
+			held["left_to_pose"] = -1
+			held["posed_seq"] = held["draw_seq"]
+		if bool(held.get("_has_not_hand", true)) or any_lead or any_unstamped:
+			CarryPlace.place_bags(self, held, body, tray_xf, now, Placing.NOT_HAND)
+		_step_hand_bags(id, held, body)
+		var body_match: bool = held.get("arm_body") == body
+		if any_lead or any_unstamped or not body_match or not bool(held.get("_lead_off", false)):
+			CarryArmPose.lead_arms(self, held, body, now)
+			var reach_on: Array = held.get("reach_on", [false, false])
+			held["_lead_off"] = not bool(reach_on[0]) and not bool(reach_on[1])
+		var umb_arm := int(body.get_meta(&"umbrella_arm", -1))
+		var arms_idle: bool = (
+			bool(held.get("_arms_idle", false))
+			and body_match
+			and bool(held.get("_lead_off", false))
+			and umb_arm < 0
+			and float(held.get("weight", 0.0)) == 0.0
+			and float(held.get("tuck_weight", 0.0)) == 0.0
+		)
+		if not arms_idle:
+			CarryArmPose.pose_arms(self, held, body, now)
+			if (
+				not bool(held.get("_has_hand_pose", false))
+				and int(held.get("checked_hand", -1)) < 0
+				and not bool(held.get("front", false))
+				and float(held.get("weight", 0.0)) == 0.0
+				and float(held.get("tuck_weight", 0.0)) == 0.0
+				and not bool(held.get("tuck", false))
+				and int(held.get("unpack_done", -1)) < 0
+				and umb_arm < 0
+				and bool(held.get("_lead_off", false))
+				and body.has_meta(&"carry_rig")
+			):
+				var arms: Array = (body.get_meta(&"carry_rig") as Dictionary)["arms"]
+				var both_off := true
+				for arm: CarryArm in arms:
+					if arm.active or arm.rest_twist_weight != 0.0:
+						both_off = false
+						break
+				held["_arms_idle"] = both_off
+			else:
+				held["_arms_idle"] = false
 
 
 func _sync_checked_pose(id: int, held: Dictionary, now: float) -> void:
@@ -970,12 +1137,17 @@ func _on_pose(body: Node3D) -> void:
 	if held.get("left_to_pose", -1) != Engine.get_process_frames():
 		return
 	held["posed_seq"] = held["draw_seq"]
-	CarryPlace.place_bags(
-		self, held, body, CarryPlace.tray_transform(self, held, body), _now(), Placing.HAND
+	var now := _now()
+	var tray_xf := (
+		CarryPlace.tray_transform(self, held, body)
+		if held["tray"] != null or bool(held.get("_has_tray_bag", false))
+		else Transform3D.IDENTITY
 	)
-	_fit_worn_shoulder_bags(held, body, _now())
+	CarryPlace.place_bags(self, held, body, tray_xf, now, Placing.HAND)
+	if bool(held.get("_has_shoulder", false)):
+		_fit_worn_shoulder_bags(held, body, now)
 	if int(held.get("checked_hand", -1)) >= 0 and checked_bags != null:
-		checked_bags.place_for_passenger(sim, id, body, self, held, _now())
+		checked_bags.place_for_passenger(sim, id, body, self, held, now)
 
 
 ## Where hand `i` (right, then left) of a character grips a bag now.

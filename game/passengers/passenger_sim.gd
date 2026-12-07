@@ -280,6 +280,11 @@ var _missed := 0
 var _late_cache_key: Array = []
 var _late_by_flight: Dictionary = {}
 var _late_tightest: Dictionary = {}
+var _door_cache_key: Array = []
+var _door_cell_set: Dictionary = {}
+var _door_thresholds: Array = []
+var _door_has_bbox := false
+var _door_bbox := Rect2()
 
 
 func _init() -> void:
@@ -308,6 +313,7 @@ func bind(with_clock: SimClock, with_flights: FlightSim, with_grid: BuildGrid) -
 	clock = with_clock
 	flights = with_flights
 	grid = with_grid
+	_door_cache_key = []
 	tick = clock.tick
 	layout.rebuild(grid)
 	# Before the sim's own handler, so nothing reads a route an edit outdated.
@@ -539,6 +545,8 @@ func cached_late_by_flight() -> Dictionary:
 		_late_cache_key = []
 	else:
 		_late_by_flight = by_flight
+		_late_tightest = LateCount.tightest_overall(self)
+		_late_cache_key = k
 	return _late_by_flight
 
 
@@ -575,7 +583,7 @@ func _refresh_late_cache_in_boundary() -> void:
 		_late_tightest = {}
 		_late_cache_key = []
 		return
-	if clock != null and clock.is_stepping_frame() and clock._accumulator >= SimClock.STEP:
+	if clock != null and clock.will_step_again_this_frame():
 		_late_cache_key = []
 		return
 	_late_by_flight = LateCount.by_flight(self)
@@ -1081,8 +1089,6 @@ func _is_remote_flight(flight_id: String) -> bool:
 func is_exposed_outdoors(p: Passenger) -> bool:
 	if p == null or p.is_moving():
 		return false
-	if grid != null and grid.in_bounds(p.at) and grid.is_indoor(p.at) and not _at_any_door_cell(p):
-		return false
 	var outdoors := false
 	if p.stage == Passenger.Stage.MISSED:
 		outdoors = (
@@ -1101,7 +1107,11 @@ func is_exposed_outdoors(p: Passenger) -> bool:
 			)
 		elif p.walking_outside():
 			outdoors = not (p.stage == Passenger.Stage.DEPLANING and _is_docked_bridge(p))
-	return outdoors and not _apron_point_is_indoor(p) and not _near_doorway_threshold(p)
+	if not outdoors:
+		return false
+	if grid != null and grid.in_bounds(p.at) and grid.is_indoor(p.at) and not _at_any_door_cell(p):
+		return false
+	return not _apron_point_is_indoor(p) and not _near_doorway_threshold(p)
 
 
 ## Whether `p` hurries at `RAIN_HURRY_MULT` in outdoor simulated rain (excludes
@@ -1128,32 +1138,71 @@ func _apron_point_is_indoor(p: Passenger) -> bool:
 	return grid.in_bounds(cell) and grid.is_indoor(cell)
 
 
+func _ensure_door_cache() -> void:
+	var gid := grid.grid_id() if grid != null else 0
+	var rv := grid.route_version() if grid != null else -1
+	var gv := grid._grid_version if grid != null else -1
+	if (
+		_door_cache_key.size() == 4
+		and _door_cache_key[0] == gid
+		and _door_cache_key[1] == rv
+		and _door_cache_key[2] == gv
+		and _door_cache_key[3] == env_revision
+	):
+		return
+	_door_cache_key = [gid, rv, gv, env_revision]
+	_door_cell_set.clear()
+	_door_thresholds.clear()
+	_door_has_bbox = false
+	if grid == null or layout == null:
+		return
+	var min_x := INF
+	var min_z := INF
+	var max_x := -INF
+	var max_z := -INF
+	for door_list in [layout.entrances, layout.exits, layout.airside_exits]:
+		for door_id: int in door_list:
+			var door_cell := layout.door_cell(grid, door_id)
+			_door_cell_set[door_cell] = true
+			if not grid.in_bounds(door_cell):
+				continue
+			var out := layout.door_outward(grid, door_id)
+			var edge := grid.cell_to_world(door_cell) + Vector3(out.x, 0.0, out.y) * 0.5
+			_door_thresholds.append([edge.x, edge.z, float(out.x), float(out.y)])
+			min_x = minf(min_x, edge.x)
+			min_z = minf(min_z, edge.z)
+			max_x = maxf(max_x, edge.x)
+			max_z = maxf(max_z, edge.z)
+	if not _door_thresholds.is_empty():
+		_door_has_bbox = true
+		_door_bbox = Rect2(min_x - 1.35, min_z - 1.35, (max_x - min_x) + 2.7, (max_z - min_z) + 2.7)
+
+
 func _at_any_door_cell(p: Passenger) -> bool:
 	if grid == null or layout == null:
 		return false
-	for door_list in [layout.entrances, layout.exits, layout.airside_exits]:
-		for door_id: int in door_list:
-			if layout.door_cell(grid, door_id) == p.at:
-				return true
-	return false
+	_ensure_door_cache()
+	return _door_cell_set.has(p.at)
 
 
 func _near_doorway_threshold(p: Passenger) -> bool:
 	if grid == null or layout == null or p.apron.is_empty():
 		return false
+	_ensure_door_cache()
+	if not _door_has_bbox:
+		return false
 	var pos := p.apron_position()
-	for door_list in [layout.entrances, layout.exits, layout.airside_exits]:
-		for door_id: int in door_list:
-			var door_cell := layout.door_cell(grid, door_id)
-			if not grid.in_bounds(door_cell):
-				continue
-			var out := layout.door_outward(grid, door_id)
-			var edge := grid.cell_to_world(door_cell) + Vector3(out.x, 0.0, out.y) * 0.5
-			var rel := Vector2(pos.x - edge.x, pos.z - edge.z)
-			var along := rel.dot(Vector2(out.x, out.y))
-			var across := absf(rel.dot(Vector2(-out.y, out.x)))
-			if across < 0.75 and along >= -0.55 and along <= 0.55:
-				return true
+	if not _door_bbox.has_point(Vector2(pos.x, pos.z)):
+		return false
+	for entry: Array in _door_thresholds:
+		var rx := pos.x - float(entry[0])
+		var rz := pos.z - float(entry[1])
+		var ox := float(entry[2])
+		var oz := float(entry[3])
+		var along := rx * ox + rz * oz
+		var across := absf(-rx * oz + rz * ox)
+		if across < 0.75 and along >= -0.55 and along <= 0.55:
+			return true
 	return false
 
 
