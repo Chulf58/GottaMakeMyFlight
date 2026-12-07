@@ -94,6 +94,7 @@ const SCANNER_PASS_CLEAR_M := 0.95
 ## Cached tinted meshes/materials by StaffMember.Role without altering .glb rigs.
 static var _uniform_meshes: Dictionary = {}
 static var _uniform_mats: Dictionary = {}
+static var ramp_plan_calls := 0
 
 @export var clock: SimClock
 @export var staff: StaffSim
@@ -130,6 +131,8 @@ var _ramp_state: Dictionary = {}
 var _ramp_approach: Dictionary = {}
 var _ramp_loop: Dictionary = {}
 var _ramp_loop_key := ""
+var _ramp_loop_fast_key: Array = []
+var _ramp_loop_frame := -1
 var _break_views: Dictionary = {}
 var _chat_state: Dictionary = {}
 var _cheer_until: Dictionary = {}
@@ -143,7 +146,15 @@ var _suppress_next_dirty := false
 ## Something changed between ticks: the next sync snaps instead of interpolating.
 var _dirty := false
 var _pending_flush := false
+var _pending_snap := false
 var _pending_clips: Dictionary = {}
+var _pending_fresh: Dictionary = {}
+var _pending_ramp_fidget: Dictionary = {}
+var _pending_scanner_flags: Dictionary = {}
+var _cs_dirty := true
+var _cs_last_rv := -1
+var _cs_last_nodes: Dictionary = {}
+var _cs_last_messes: Array = []
 
 
 func _ready() -> void:
@@ -630,8 +641,8 @@ func bin_yaw(spot: Vector2i, bin: Vector2i) -> float:
 ## `snap` both recorded positions are set to now, so nothing glides.
 func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true) -> void:
 	_register_driver_position_source()
+	_cs_dirty = true
 	var seen := {}
-	var pose_ctx := StaffStationPose.build_context(staff, _flights(), plane_fleet, _baggage())
 	var tick_now := _tick()
 	var back_in_time := _last_sync_tick >= 0.0 and tick_now < _last_sync_tick
 	var ramp_snap := (snap and snap_ramp) or back_in_time
@@ -651,20 +662,28 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 		_last_pose_key.clear()
 		_scanner_sidestep.clear()
 		_pending_clips.clear()
+		_pending_fresh.clear()
+		_pending_ramp_fidget.clear()
+		_pending_scanner_flags.clear()
+	if snap:
+		_pending_snap = true
 	if ramp_snap:
 		_ramp_idle_slots.clear()
 		_ramp_state.clear()
 		_ramp_approach.clear()
 		_ramp_loop.clear()
 		_ramp_loop_key = ""
+		_ramp_loop_fast_key = []
+		_ramp_loop_frame = -1
 	if snap:
 		_prev_yaw.clear()
 		_cur_yaw.clear()
-	var resting_pos := _prepare_break_views(tick_now, snap)
-	_chat_state = StaffChatBubbles.pairs_for(staff, resting_pos, tick_now)
+	var ramp_loop_loaded := false
+	var ramp_loop: Dictionary = {}
 	for id in staff.member_ids():
 		var m := staff.get_member(id)
 		if m.role == StaffMember.Role.RAMP and not (m.is_on_break() and not m.in_pool()):
+			_break_views.erase(id)
 			if m.state == StaffMember.State.OFF_SHIFT:
 				continue
 			var ramp_pose := {}
@@ -672,9 +691,10 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 			if m.ramp_job == StaffMember.RampJob.NONE:
 				_ramp_approach.erase(id)
 				var slot_idx := _assign_ramp_idle_slot(id)
-				ramp_pose = _idle_ramp_patrol_pose(
-					id, slot_idx, _cached_ramp_loop(), tick_now, ramp_snap
-				)
+				if not ramp_loop_loaded:
+					ramp_loop = _cached_ramp_loop()
+					ramp_loop_loaded = true
+				ramp_pose = _idle_ramp_patrol_pose(id, slot_idx, ramp_loop, tick_now, ramp_snap)
 			else:
 				_ramp_idle_slots.erase(id)
 				var prev_rs: Dictionary = _ramp_state.get(id, {})
@@ -688,11 +708,15 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 					and int(prev_rs.get("shuttle_id", 0)) == m.ramp_shuttle_id
 				)
 				if same_tick_busy:
+					var same_clip := (
+						str(_nodes[id].get_meta(&"clip", "idle")) if _nodes.has(id) else "idle"
+					)
+					if _pending_clips.has(id):
+						same_clip = String(_pending_clips[id]["clip"])
 					ramp_pose = {
 						"pos": _cur[id],
 						"yaw": float(_cur_yaw.get(id, 0.0)),
-						"clip":
-						str(_nodes[id].get_meta(&"clip", "idle")) if _nodes.has(id) else "idle",
+						"clip": same_clip,
 						"speed": 1.0,
 					}
 				else:
@@ -735,32 +759,17 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 					"clip": String(ramp_pose["clip"]),
 					"base": float(ramp_pose["speed"]),
 				}
-			if job_started:
+			if job_started or snap:
 				_poses.erase(id)
 			if snap:
 				_tucks.erase(id)
-				_poses.erase(id)
 				StaffHandProps.hide_all(node)
-			var ramp_eval := StaffStationPose.evaluate(
-				m, staff, ramp_now, pose_ctx, node.rotation.y
-			)
-			var ramp_look := StaffStationPose.compute_look_deg(
-				ramp_now, node.rotation.y, ramp_eval[1], ramp_eval[2]
-			)
-			(
-				StaffStationPose
-				. update(
-					_poses.get_or_add(id, {}),
-					ramp_eval[0],
-					ramp_look,
-					tick_now,
-					ramp_eval[3],
-					bool(ramp_pose.get("can_fidget", false)),
-					id,
-				)
-			)
+			if fresh:
+				_pending_fresh[id] = true
+			_pending_ramp_fidget[id] = bool(ramp_pose.get("can_fidget", false))
 			continue
 		if m.in_pool():
+			_break_views.erase(id)
 			continue
 		seen[id] = true
 		var node: Node3D = _nodes.get(id)
@@ -772,7 +781,9 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 			node = _take(m.role)
 			_nodes[id] = node
 		var on_break := m.state == StaffMember.State.ON_BREAK
-		var bv: Dictionary = _break_views.get(id, {}) if on_break else {}
+		var bv: Dictionary = _step_break_view(id, m, tick_now, snap) if on_break else {}
+		if not on_break:
+			_break_views.erase(id)
 		var scanner_pose := {}
 		if not on_break and _is_basic_scanner_duty(m):
 			scanner_pose = _step_basic_scanner_post(m, snap, fresh)
@@ -835,77 +846,17 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 			_prev_yaw.erase(id)
 			_cur_yaw.erase(id)
 			_pose(node, m, (_cur[id] as Vector3) - (_prev[id] as Vector3), flush_visuals)
-		# A snapped sync (a load among them: member ids survive it) starts the
-		# tuck, station pose and hand props over, settled where the member stands.
 		if snap:
 			_tucks.erase(id)
 			_poses.erase(id)
 			StaffHandProps.hide_all(node)
 			StaffChatBubbles.hide(node)
+		if fresh:
+			_pending_fresh[id] = true
 		var scanner_moving := bool(scanner_pose.get("moving", false))
-		var scanner_sidestepped := bool(scanner_pose.get("sidestepped", false))
-		var inside := StaffArchTuck.in_arch_passage(staff.sim.grid, m)
-		StaffArchTuck.update(_tucks.get_or_add(id, {}), inside, tick_now)
-		var look_yaw := float(_cur_yaw.get(id, node.rotation.y))
-		var eval := (
-			[StaffStationPose.Mode.NONE, Vector3.ZERO, false, StaffStationPose.SubMode.NONE]
-			if scanner_moving or scanner_sidestepped
-			else StaffStationPose.evaluate(m, staff, now, pose_ctx, look_yaw)
-		)
-		_update_rush_state(id, m, eval, pose_ctx, tick_now, snap)
-		var cleaner_busy := (
-			m.role == StaffMember.Role.CLEANER
-			and (m.state == StaffMember.State.ON_DUTY or m.bag_carry != StaffMember.BagCarry.NONE)
-		)
-		var can_fidget := (
-			not m.in_pool()
-			and not m.is_walking_to_exit()
-			and not m.is_moving()
-			and not cleaner_busy
-			and not inside
-			and not scanner_moving
-		)
-		var extra := {
-			"tick_now": tick_now,
-			"seated": bool(bv.get("seated", false)),
-			"standing_rest": bool(bv.get("standing_rest", false)),
-			"chat_info": _chat_state.get(id, {}),
-			"cheer_until": float(_cheer_until.get(id, -1.0)),
-			"can_fidget": can_fidget,
-			"has_served": bool(_served_once.get(id, false)),
-		}
 		if scanner_moving:
 			_poses.erase(id)
-		var reacted := (
-			[
-				StaffStationPose.Mode.NONE,
-				Vector3.ZERO,
-				false,
-				StaffStationPose.SubMode.NONE,
-				false,
-				StaffStationPose.Mode.IDLE_FIDGET,
-				StaffStationPose.SubMode.NONE,
-			]
-			if scanner_moving
-			else StaffReactionPoses.evaluate_member(m, now, pose_ctx, eval, extra)
-		)
-		var look := StaffStationPose.compute_look_deg(now, look_yaw, reacted[1], reacted[2])
-		var pose_rec: Dictionary = _poses.get_or_add(id, {})
-		(
-			StaffStationPose
-			. update(
-				pose_rec,
-				reacted[0],
-				look,
-				tick_now,
-				reacted[3],
-				bool(reacted[4]),
-				id,
-				reacted[5],
-				reacted[6],
-			)
-		)
-		_emit_reaction_audio(id, pose_rec, snap or fresh)
+		_pending_scanner_flags[id] = [scanner_moving, bool(scanner_pose.get("sidestepped", false))]
 	for id in _nodes.keys():
 		if not seen.has(id):
 			_release(id)
@@ -914,6 +865,9 @@ func sync(snap: bool = false, snap_ramp: bool = true, flush_visuals: bool = true
 
 
 func _flush_visuals() -> void:
+	_cs_dirty = true
+	var snap := _pending_snap
+	_pending_snap = false
 	for id: int in _pending_clips:
 		if not _nodes.has(id):
 			continue
@@ -924,6 +878,113 @@ func _flush_visuals() -> void:
 		else:
 			_play_clip(node, String(entry["clip"]), float(entry["base"]))
 	_pending_clips.clear()
+	if staff != null and not _nodes.is_empty():
+		var tick_now := _tick()
+		var pose_ctx := StaffStationPose.build_context(staff, _flights(), plane_fleet, _baggage())
+		var resting_pos := {}
+		for bid: int in _break_views:
+			resting_pos[bid] = _break_views[bid]["pos"]
+		_chat_state = StaffChatBubbles.pairs_for(staff, resting_pos, tick_now)
+		for id: int in _nodes:
+			var m := staff.get_member(id)
+			if m == null:
+				continue
+			var node: Node3D = _nodes[id]
+			var fresh := bool(_pending_fresh.get(id, false))
+			if m.role == StaffMember.Role.RAMP and not (m.is_on_break() and not m.in_pool()):
+				var ramp_now: Vector3 = _cur.get(id, node.position)
+				var ramp_eval := StaffStationPose.evaluate(
+					m, staff, ramp_now, pose_ctx, node.rotation.y
+				)
+				var ramp_look := StaffStationPose.compute_look_deg(
+					ramp_now, node.rotation.y, ramp_eval[1], ramp_eval[2]
+				)
+				(
+					StaffStationPose
+					. update(
+						_poses.get_or_add(id, {}),
+						ramp_eval[0],
+						ramp_look,
+						tick_now,
+						ramp_eval[3],
+						bool(_pending_ramp_fidget.get(id, false)),
+						id,
+					)
+				)
+				continue
+			var on_break := m.state == StaffMember.State.ON_BREAK
+			var bv: Dictionary = _break_views.get(id, {}) if on_break else {}
+			var now: Vector3 = _cur.get(id, node.position)
+			var sflags: Array = _pending_scanner_flags.get(id, [false, false])
+			var scanner_moving := bool(sflags[0])
+			var scanner_sidestepped := bool(sflags[1])
+			var inside := StaffArchTuck.in_arch_passage(staff.sim.grid, m)
+			StaffArchTuck.update(_tucks.get_or_add(id, {}), inside, tick_now)
+			var look_yaw := float(_cur_yaw.get(id, node.rotation.y))
+			var eval := (
+				[StaffStationPose.Mode.NONE, Vector3.ZERO, false, StaffStationPose.SubMode.NONE]
+				if scanner_moving or scanner_sidestepped
+				else StaffStationPose.evaluate(m, staff, now, pose_ctx, look_yaw)
+			)
+			_update_rush_state(id, m, eval, pose_ctx, tick_now, snap)
+			var cleaner_busy := (
+				m.role == StaffMember.Role.CLEANER
+				and (
+					m.state == StaffMember.State.ON_DUTY or m.bag_carry != StaffMember.BagCarry.NONE
+				)
+			)
+			var can_fidget := (
+				not m.in_pool()
+				and not m.is_walking_to_exit()
+				and not m.is_moving()
+				and not cleaner_busy
+				and not inside
+				and not scanner_moving
+			)
+			var extra := {
+				"tick_now": tick_now,
+				"seated": bool(bv.get("seated", false)),
+				"standing_rest": bool(bv.get("standing_rest", false)),
+				"chat_info": _chat_state.get(id, {}),
+				"cheer_until": float(_cheer_until.get(id, -1.0)),
+				"can_fidget": can_fidget,
+				"has_served": bool(_served_once.get(id, false)),
+			}
+			var reacted := (
+				[
+					StaffStationPose.Mode.NONE,
+					Vector3.ZERO,
+					false,
+					StaffStationPose.SubMode.NONE,
+					false,
+					StaffStationPose.Mode.IDLE_FIDGET,
+					StaffStationPose.SubMode.NONE,
+				]
+				if scanner_moving
+				else StaffReactionPoses.evaluate_member(m, now, pose_ctx, eval, extra)
+			)
+			var look := StaffStationPose.compute_look_deg(now, look_yaw, reacted[1], reacted[2])
+			var pose_rec: Dictionary = _poses.get_or_add(id, {})
+			(
+				StaffStationPose
+				. update(
+					pose_rec,
+					reacted[0],
+					look,
+					tick_now,
+					reacted[3],
+					bool(reacted[4]),
+					id,
+					reacted[5],
+					reacted[6],
+				)
+			)
+			_emit_reaction_audio(id, pose_rec, snap or fresh)
+	else:
+		_chat_state.clear()
+	_pending_fresh.clear()
+	_pending_ramp_fidget.clear()
+	_pending_scanner_flags.clear()
 	_sync_follow_anchor()
 	_sync_contact_shadows(false)
 
@@ -1150,11 +1211,17 @@ func draw() -> void:
 
 func _sync_contact_shadows(build_batch: bool) -> void:
 	var grid := _grid()
+	var rv := grid.route_version() if grid != null else -1
+	if build_batch and not _cs_dirty and _cs_same_shadow_state(rv):
+		return
 	var floor_y := grid.origin.y if grid != null else 0.0
 	var entries: Array[Dictionary] = []
+	var next_nodes := {}
 	for id in _nodes:
 		var node: Node3D = _nodes[id]
 		var pos := node.position
+		if build_batch:
+			next_nodes[id] = [pos, node.visible, node.has_meta(StaffHandProps.PROP_META)]
 		if not build_batch and _cur.has(id):
 			pos = (_cur[id] as Vector3) + Vector3(0.0, float(_cur_lift.get(id, 0.0)), 0.0)
 		var indoor := grid != null and grid.is_indoor(grid.world_to_cell(pos))
@@ -1180,14 +1247,54 @@ func _sync_contact_shadows(build_batch: bool) -> void:
 					ContactShadow.CHAR_DIAMETER
 				)
 			)
+	var next_messes := []
 	if _messes != null:
 		for child in _messes.get_children():
 			if child is Node3D:
 				var mnode := child as Node3D
+				if build_batch:
+					next_messes.append([mnode.get_instance_id(), mnode.position, mnode.visible])
 				var m_in := grid != null and grid.is_indoor(grid.world_to_cell(mnode.position))
 				ContactShadow.set_indoor_shadow(mnode, m_in)
 	if build_batch:
 		ContactShadow.apply_batch(_contact_shadows, entries)
+		_cs_last_rv = rv
+		_cs_last_nodes = next_nodes
+		_cs_last_messes = next_messes
+		_cs_dirty = false
+
+
+func _cs_same_shadow_state(rv: int) -> bool:
+	if rv != _cs_last_rv or _nodes.size() != _cs_last_nodes.size():
+		return false
+	for id in _nodes:
+		var node: Node3D = _nodes[id]
+		var prev: Variant = _cs_last_nodes.get(id)
+		if prev == null:
+			return false
+		var arr := prev as Array
+		if (
+			arr[0] != node.position
+			or bool(arr[1]) != node.visible
+			or bool(arr[2]) != node.has_meta(StaffHandProps.PROP_META)
+		):
+			return false
+	var idx := 0
+	if _messes != null:
+		for child in _messes.get_children():
+			if child is Node3D:
+				if idx >= _cs_last_messes.size():
+					return false
+				var mnode := child as Node3D
+				var ma: Array = _cs_last_messes[idx]
+				if (
+					int(ma[0]) != mnode.get_instance_id()
+					or ma[1] != mnode.position
+					or bool(ma[2]) != mnode.visible
+				):
+					return false
+				idx += 1
+	return idx == _cs_last_messes.size()
 
 
 func _sync_follow_anchor() -> void:
@@ -1244,12 +1351,17 @@ func _mark_dirty() -> void:
 func _on_graph_changed(_cells: Array[Vector2i]) -> void:
 	_ramp_loop.clear()
 	_ramp_loop_key = ""
+	_ramp_loop_fast_key = []
+	_ramp_loop_frame = -1
+	_cs_dirty = true
 	for rid: int in _ramp_state.keys():
 		if _ramp_state[rid] is Dictionary:
 			(_ramp_state[rid] as Dictionary)["path"] = []
+			(_ramp_state[rid] as Dictionary).erase("fail_rv")
 	for rid: int in _ramp_approach.keys():
 		if _ramp_approach[rid] is Dictionary:
 			(_ramp_approach[rid] as Dictionary)["path"] = []
+			(_ramp_approach[rid] as Dictionary).erase("fail_key")
 	_mark_dirty()
 
 
@@ -1412,6 +1524,10 @@ func _release(id: int) -> void:
 	_last_pose_key.erase(id)
 	_scanner_sidestep.erase(id)
 	_pending_clips.erase(id)
+	_pending_fresh.erase(id)
+	_pending_ramp_fidget.erase(id)
+	_pending_scanner_flags.erase(id)
+	_cs_dirty = true
 	if selected_id == id:
 		selected_id = 0
 
@@ -1638,9 +1754,31 @@ func _idle_ramp_patrol_pose(
 			bool(prev_st.get("was_busy", false))
 			or (bool(prev_st.get("returning", false)) and path.is_empty())
 		):
+			var cell := grid.world_to_cell(from_pos) if grid != null else Vector2i.ZERO
+			var patrol_cell := grid.world_to_cell(patrol["pos"]) if grid != null else Vector2i.ZERO
+			var rv := grid.route_version() if grid != null else -1
+			var cached_fail := (
+				not bool(prev_st.get("was_busy", false))
+				and int(prev_st.get("fail_rv", -999)) == rv
+				and Vector2i(prev_st.get("fail_cell", StaffMember.NO_CELL)) == cell
+				and Vector2i(prev_st.get("fail_target", StaffMember.NO_CELL)) == patrol_cell
+				and String(prev_st.get("fail_loop", "")) == _ramp_loop_key
+			)
+			if cached_fail:
+				_ramp_state[id] = {
+					"was_busy": false,
+					"returning": true,
+					"path": [],
+					"idx": 1,
+					"tick": int(tick_now),
+					"fail_rv": rv,
+					"fail_cell": cell,
+					"fail_target": patrol_cell,
+					"fail_loop": _ramp_loop_key,
+				}
+				return _idle_hold_pose(id, from_pos, patrol["yaw"])
 			var plan := _plan_ramp_return(from_pos, patrol["pos"], ramp_loop, tick_now, slot_idx)
 			if not bool(plan["ok"]):
-				var cell := grid.world_to_cell(from_pos) if grid != null else Vector2i.ZERO
 				var is_indoor := grid != null and (grid.is_indoor(cell) or grid.room_at(cell) != 0)
 				var blocked := (
 					is_indoor
@@ -1652,7 +1790,11 @@ func _idle_ramp_patrol_pose(
 						"returning": true,
 						"path": [],
 						"idx": 1,
-						"tick": int(tick_now)
+						"tick": int(tick_now),
+						"fail_rv": rv,
+						"fail_cell": cell,
+						"fail_target": patrol_cell,
+						"fail_loop": _ramp_loop_key,
 					}
 					return _idle_hold_pose(id, from_pos, patrol["yaw"])
 				_ramp_state[id] = {"was_busy": false, "returning": false, "tick": int(tick_now)}
@@ -1689,6 +1831,7 @@ func _plan_ramp_return(
 	tick_now: float,
 	slot_idx: int,
 ) -> Dictionary:
+	ramp_plan_calls += 1
 	var grid := _grid()
 	var fl := _flights()
 	var prefix: Array[Vector3] = []
@@ -1772,6 +1915,15 @@ func _step_return_path(
 func _cached_ramp_loop() -> Dictionary:
 	var fl := _flights()
 	var grid := _grid()
+	var frame := Engine.get_process_frames()
+	var fast_key := [
+		fl.get_instance_id() if fl != null else 0,
+		int(fl._revision) if fl != null else 0,
+		grid.route_version() if grid != null else -1,
+		staff.sim.env_revision if staff != null and staff.sim != null else -1,
+	]
+	if not _ramp_loop.is_empty() and frame == _ramp_loop_frame and fast_key == _ramp_loop_fast_key:
+		return _ramp_loop
 	var use_fl: FlightSim = fl
 	var key := ""
 	if fl != null:
@@ -1787,6 +1939,8 @@ func _cached_ramp_loop() -> Dictionary:
 	if _ramp_loop.is_empty() or key != _ramp_loop_key:
 		_ramp_loop_key = key
 		_ramp_loop = RampPatrol.build_loop(use_fl, grid, staff)
+	_ramp_loop_fast_key = fast_key
+	_ramp_loop_frame = frame
 	return _ramp_loop
 
 
@@ -2012,10 +2166,29 @@ func _advance_shuttle_approach(
 		):
 			_set_ramp_tracking(id, shuttle)
 			return target_pose
-		var path := _build_shuttle_approach(cur_pos, shuttle, target_pos, grid)
+		var rv := grid.route_version() if grid != null else -1
+		var from_cell := grid.world_to_cell(cur_pos) if grid != null else Vector2i.ZERO
+		var target_cell := grid.world_to_cell(target_pos) if grid != null else Vector2i.ZERO
+		var fail_key := [
+			rv,
+			from_cell,
+			target_cell,
+			hits_wall,
+			shuttle.id,
+			shuttle.phase,
+			shuttle.bay_door_id,
+		]
+		var path: Array[Vector3] = []
+		if app.get("fail_key", []) != fail_key:
+			path = _build_shuttle_approach(cur_pos, shuttle, target_pos, grid)
 		if path.size() < 2:
 			return _hold_or_target(
-				id, cur_pos, target_pose, cur_indoor != target_indoor or hits_wall, shuttle
+				id,
+				cur_pos,
+				target_pose,
+				cur_indoor != target_indoor or hits_wall,
+				shuttle,
+				fail_key,
 			)
 		app = {
 			"shuttle_id": shuttle.id,
@@ -2073,8 +2246,25 @@ func _advance_shuttle_approach(
 			else {}
 		)
 		if step.is_empty():
+			var rv := grid.route_version() if grid != null else -1
+			var from_cell := grid.world_to_cell(cur_pos) if grid != null else Vector2i.ZERO
+			var target_cell := grid.world_to_cell(target_pos) if grid != null else Vector2i.ZERO
+			var fail_key := [
+				rv,
+				from_cell,
+				target_cell,
+				hits_wall,
+				shuttle.id,
+				shuttle.phase,
+				shuttle.bay_door_id,
+			]
 			return _hold_or_target(
-				id, cur_pos, target_pose, cur_indoor != target_indoor or hits_wall, shuttle
+				id,
+				cur_pos,
+				target_pose,
+				cur_indoor != target_indoor or hits_wall,
+				shuttle,
+				fail_key,
 			)
 		app = {
 			"shuttle_id": shuttle.id,
@@ -2093,11 +2283,21 @@ func _advance_shuttle_approach(
 
 
 func _hold_or_target(
-	id: int, cur_pos: Vector3, target_pose: Dictionary, blocked: bool, shuttle: BaggageShuttle
+	id: int,
+	cur_pos: Vector3,
+	target_pose: Dictionary,
+	blocked: bool,
+	shuttle: BaggageShuttle,
+	fail_key: Array = [],
 ) -> Dictionary:
 	if blocked:
 		_ramp_approach[id] = {
-			"shuttle_id": shuttle.id, "phase": shuttle.phase, "path": [], "idx": 1, "active": true
+			"shuttle_id": shuttle.id,
+			"phase": shuttle.phase,
+			"path": [],
+			"idx": 1,
+			"active": true,
+			"fail_key": fail_key,
 		}
 		return _idle_hold_pose(id, cur_pos, float(target_pose.get("yaw", 0.0)))
 	_set_ramp_tracking(id, shuttle)
@@ -2119,6 +2319,7 @@ func _apron_approach_path(from_pos: Vector3, dest_pos: Vector3, grid: BuildGrid)
 func _build_shuttle_approach(
 	from_pos: Vector3, shuttle: BaggageShuttle, target_pos: Vector3, grid: BuildGrid
 ) -> Array[Vector3]:
+	ramp_plan_calls += 1
 	var from_indoor := grid.is_indoor(grid.world_to_cell(from_pos))
 	var target_indoor := grid.is_indoor(grid.world_to_cell(target_pos))
 	var out: Array[Vector3] = []

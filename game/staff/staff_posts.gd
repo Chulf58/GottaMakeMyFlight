@@ -364,19 +364,62 @@ static func _promote(staff: StaffSim, repost: Callable) -> void:
 static func _take_nearest(
 	staff: StaffSim, m: StaffMember, slot: StaffMember.Slot, post: Callable
 ) -> bool:
-	var best := 0
-	var best_mm := 0
-	var best_path: Array[Vector2i] = []
-	for station in staff.stations_of(m.role):
+	var stations := staff.stations_of(m.role)
+	var grid := staff.sim.grid
+	var in_pool := m.in_pool()
+	var doors: Array[Vector2i] = []
+	if in_pool:
+		for door in staff.sim.layout.entrances:
+			doors.append(staff.sim.layout.door_cell(grid, door))
+	var cands: Array = []
+	for idx in stations.size():
+		var station := stations[idx]
 		if not is_vacant(staff, station, slot):
 			continue
-		var way := path_in(staff, m, staff.spot_of(station, slot))
+		var spot := staff.spot_of(station, slot)
+		if spot == StaffMember.NO_CELL:
+			continue
+		var lb_mm := 0
+		if in_pool:
+			if doors.is_empty():
+				continue
+			var best_door_mm := -1
+			for dc in doors:
+				if not _joined(grid, dc, spot):
+					continue
+				var d := Passenger.octile_mm(dc, spot)
+				if best_door_mm < 0 or d < best_door_mm:
+					best_door_mm = d
+			if best_door_mm < 0:
+				continue
+			lb_mm = best_door_mm
+		else:
+			if not _joined(grid, m.at, spot):
+				continue
+			lb_mm = Passenger.octile_mm(m.at, spot)
+		cands.append([lb_mm, idx, station, spot])
+	cands.sort_custom(
+		func(a: Array, b: Array) -> bool:
+			return int(a[0]) < int(b[0]) if int(a[0]) != int(b[0]) else int(a[1]) < int(b[1])
+	)
+	var best := 0
+	var best_mm := 0
+	var best_idx := 0
+	var best_path: Array[Vector2i] = []
+	for cand: Array in cands:
+		var lb := int(cand[0])
+		var idx := int(cand[1])
+		if best != 0 and (lb > best_mm or (lb == best_mm and idx > best_idx)):
+			break
+		var station := int(cand[2])
+		var way := path_in(staff, m, cand[3] as Vector2i)
 		if way.is_empty():
 			continue
 		var mm := Passenger.path_mm(way)
-		if best == 0 or mm < best_mm:
+		if best == 0 or mm < best_mm or (mm == best_mm and idx < best_idx):
 			best = station
 			best_mm = mm
+			best_idx = idx
 			best_path = way
 	if best == 0:
 		return false

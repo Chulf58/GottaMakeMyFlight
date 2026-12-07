@@ -236,20 +236,24 @@ func step() -> void:
 	_settle_closed(landside)
 	var can_release := not _sim.layout.passenger_entrances.is_empty()
 	var closes := {}
-	for b in _bookings:
-		if b.state == ArrivalBooking.State.IN_VEHICLE:
-			closes[b.id] = _sim.flights.doors_close_tick(b.flight_id)
-	# One place in the line outside the entrance per passenger let out
-	# (EntranceLine); with none free they stay aboard.
-	var budget := _sim.entrance.room_for_arrivals(_sim)
-	if budget >= EntranceLine.UNLIMITED:
-		budget = -1
 	var kept := {}
-	for b in _bookings:
-		if b.state == ArrivalBooking.State.IN_VEHICLE and _sim.entrance.held_now.has(b.id):
-			kept[b.vehicle] = true
-	var curb_waiters := PassengerArrivals.curb_pickup_waiters(_sim)
-	var bus_waiters := PassengerArrivals.bus_pickup_waiters(_sim)
+	var budget := 0
+	if not _bookings.is_empty():
+		for b in _bookings:
+			if b.state == ArrivalBooking.State.IN_VEHICLE:
+				closes[b.id] = _sim.flights.doors_close_tick(b.flight_id)
+				if _sim.entrance.held_now.has(b.id):
+					kept[b.vehicle] = true
+		# One place in the line outside the entrance per passenger let out
+		# (EntranceLine); with none free they stay aboard.
+		budget = _sim.entrance.room_for_arrivals(_sim)
+		if budget >= EntranceLine.UNLIMITED:
+			budget = -1
+	var curb_waiters: Array[int] = []
+	var bus_waiters: Array[int] = []
+	if not _sim._passengers.is_empty():
+		curb_waiters = PassengerArrivals.curb_pickup_waiters(_sim)
+		bus_waiters = PassengerArrivals.bus_pickup_waiters(_sim)
 	var events := landside.step(
 		_sim.tick, can_release, _sim.clock.rng, closes, budget, kept, curb_waiters, bus_waiters
 	)
@@ -269,10 +273,11 @@ func step() -> void:
 			var p: Passenger = _spawn.call(b.flight_id, b.variant, b.arrival, walk)
 			released.emit(b.id, p.id)
 	_sim.entrance.held_now.clear()
-	for b in _bookings:
-		if b.state == ArrivalBooking.State.IN_VEHICLE and landside.line_held.has(b.vehicle):
-			_sim.entrance.held[b.id] = true
-			_sim.entrance.held_now[b.id] = true
+	if not _bookings.is_empty() and not landside.line_held.is_empty():
+		for b in _bookings:
+			if b.state == ArrivalBooking.State.IN_VEHICLE and landside.line_held.has(b.vehicle):
+				_sim.entrance.held[b.id] = true
+				_sim.entrance.held_now[b.id] = true
 	_board(landside)
 	_spawn_pickup_vehicles(landside)
 

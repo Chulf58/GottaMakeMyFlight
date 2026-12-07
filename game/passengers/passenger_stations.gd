@@ -451,6 +451,8 @@ static func requeue(sim: PassengerSim, p: Passenger) -> void:
 ## of holding, and a line that got shorter sends back the passengers past its
 ## end to choose again, each finishing the step it is on.
 static func reconcile(sim: PassengerSim) -> void:
+	if sim._queues.is_empty() and sim.security.records.is_empty():
+		return
 	var stations: Array = sim._queues.keys()
 	for station in sim.security.records.keys():
 		if not stations.has(station):

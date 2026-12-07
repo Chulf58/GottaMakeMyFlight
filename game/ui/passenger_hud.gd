@@ -735,7 +735,15 @@ func refresh() -> void:
 	_departures_board.clock = clock
 	_departures_board.passengers = sim
 	_departures_board.rating = rating
-	if sim != null:
+	var use_boundary := (
+		sim != null
+		and not sim._passengers.is_empty()
+		and (
+			(not sim.has_fresh_late_cache() and sim.has_late_passengers())
+			or _inspect.shows_passenger()
+		)
+	)
+	if use_boundary:
 		SecurityForecast.begin_boundary(sim)
 	_departures_board.refresh()
 	if _goals_card != null:
@@ -764,7 +772,7 @@ func refresh() -> void:
 	_alerts.flights = flights
 	_alerts.offer_desk = offer_desk
 	_alerts.refresh()
-	if sim != null:
+	if use_boundary:
 		SecurityForecast.end_boundary()
 	if _pa_modal_open():
 		_pa_ticker.clear_now()

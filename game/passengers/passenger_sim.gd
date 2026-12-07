@@ -112,10 +112,21 @@ const QUEUE_STAGES := [Passenger.Stage.CHECKIN_QUEUE, Passenger.Stage.SECURITY_Q
 	set(value):
 		if is_instance_valid(staff) and staff.staff_changed.is_connected(_on_env_changed):
 			staff.staff_changed.disconnect(_on_env_changed)
+		if (
+			is_instance_valid(staff)
+			and staff.member_state_changed.is_connected(_on_staff_member_state_changed)
+		):
+			staff.member_state_changed.disconnect(_on_staff_member_state_changed)
 		staff = value
 		if is_instance_valid(staff) and not staff.staff_changed.is_connected(_on_env_changed):
 			staff.staff_changed.connect(_on_env_changed)
+		if (
+			is_instance_valid(staff)
+			and not staff.member_state_changed.is_connected(_on_staff_member_state_changed)
+		):
+			staff.member_state_changed.connect(_on_staff_member_state_changed)
 		env_revision += 1
+		_staff_duty_rev += 1
 ## The road and car parks passengers arrive through; tests may leave it unset.
 @export var landside: LandsideSim
 ## Optional apron shuttle sim tracking passengers in Passenger.Stage.ON_BUS.
@@ -239,6 +250,7 @@ var _passengers: Array[Passenger] = []
 var _by_id: Dictionary = {}
 var _cached_ids: Array[int] = []
 var _ids_dirty := true
+var _staff_duty_rev := 0
 ## Passenger ids that PassengerGates.choose_exits() advanced on this tick.
 var _chose_exit: Dictionary = {}
 var _next_id := 1
@@ -265,6 +277,9 @@ var _late_due: Array[Passenger] = []
 var _seat_claims: Dictionary = {}
 var _made := 0
 var _missed := 0
+var _late_cache_key: Array = []
+var _late_by_flight: Dictionary = {}
+var _late_tightest: Dictionary = {}
 
 
 func _init() -> void:
@@ -433,7 +448,8 @@ func on_tick(new_tick: int) -> void:
 	var day := GameCalendar.day_of(new_tick, SimClock.epoch_of(clock))
 	if day != security.bins.day:
 		security.bins.reset(day)
-	mark_changed()
+	if not _passengers.is_empty():
+		mark_changed()
 	entrance.step(self)
 	arrivals.step()
 	PassengerLifecycle.spawn_due(self)
@@ -447,36 +463,47 @@ func on_tick(new_tick: int) -> void:
 		HitchLog.add_span(HitchLog.Span.STAFF_SIM, staff_usec)
 	_reconcile()
 	messes.step()
+	var sched_before := _schedule.size()
 	PassengerLifecycle.close_doors(self)
-	var stations: Array = layout.lanes.keys()
-	stations.sort()
-	gates.recover(self)
-	for station in stations:
-		PassengerStations.step(self, station)
-	gates.admit(self)
-	cafes.step_counters()
-	PassengerGates.admit_pending(self)
-	PassengerStations.arrive(self)
-	PassengerGates.choose_exits(self)
-	for p in _passengers:
-		if not p.is_done():
-			_step(p)
-		elif p.stage == Passenger.Stage.MISSED and p.missed_phase != Passenger.MissedPhase.NONE:
-			PassengerLifecycle.step_missed(self, p)
-	# The tick's boundary: every forecast that decides something on the next
-	# tick, against one state (SecurityForecast.begin_boundary()).
-	SecurityForecast.begin_boundary(self)
-	VisitForecast.begin_boundary(self)
-	_settle_lateness()
-	cafes.refresh_live_deadlines()
-	toilets.refresh_live_deadlines()
-	shops.refresh_live_deadlines()
-	VisitForecast.end_boundary()
-	SecurityForecast.end_boundary()
-	var before_retire := _passengers.size()
-	PassengerLifecycle.retire_settled(self)
-	if _passengers.size() != before_retire or _passengers.size() != _cached_ids.size():
-		_ids_dirty = true
+	if _schedule.size() != sched_before and _passengers.is_empty():
+		mark_changed()
+	if not _passengers.is_empty():
+		var stations: Array = layout.lanes.keys()
+		stations.sort()
+		gates.recover(self)
+		for station in stations:
+			PassengerStations.step(self, station)
+		gates.admit(self)
+		cafes.step_counters()
+		PassengerGates.admit_pending(self)
+		PassengerStations.arrive(self)
+		PassengerGates.choose_exits(self)
+		for p in _passengers:
+			if not p.is_done():
+				_step(p)
+			elif p.stage == Passenger.Stage.MISSED and p.missed_phase != Passenger.MissedPhase.NONE:
+				PassengerLifecycle.step_missed(self, p)
+		# The tick's boundary: every forecast that decides something on the next
+		# tick, against one state (SecurityForecast.begin_boundary()).
+		SecurityForecast.begin_boundary(self)
+		VisitForecast.begin_boundary(self)
+		_settle_lateness()
+		cafes.refresh_live_deadlines()
+		toilets.refresh_live_deadlines()
+		shops.refresh_live_deadlines()
+		_refresh_late_cache_in_boundary()
+		VisitForecast.end_boundary()
+		SecurityForecast.end_boundary()
+		var before_retire := _passengers.size()
+		PassengerLifecycle.retire_settled(self)
+		if _passengers.size() != before_retire or _passengers.size() != _cached_ids.size():
+			_ids_dirty = true
+		if not _late_cache_key.is_empty():
+			_late_cache_key[1] = revision
+	else:
+		_late_by_flight = {}
+		_late_tightest = {}
+		_late_cache_key = _late_key()
 	PassengerLifecycle.prune_results(self)
 	var pax_usec := maxi(0, Time.get_ticks_usec() - started - staff_usec)
 	tick_usec_last = pax_usec
@@ -484,6 +511,76 @@ func on_tick(new_tick: int) -> void:
 	tick_usec_total += tick_usec_last
 	ticks_measured += 1
 	HitchLog.add_span(HitchLog.Span.PAX_SIM, pax_usec)
+
+
+func has_late_passengers() -> bool:
+	for p in _passengers:
+		if p.late and not p.is_done() and not p.is_arriving():
+			return true
+	return false
+
+
+func has_fresh_late_cache() -> bool:
+	if _passengers.is_empty() or not has_late_passengers():
+		return true
+	return _late_cache_key == _late_key()
+
+
+func cached_late_by_flight() -> Dictionary:
+	if _passengers.is_empty():
+		return {}
+	var k := _late_key()
+	if k == _late_cache_key:
+		return _late_by_flight
+	var by_flight := LateCount.by_flight(self)
+	if by_flight.is_empty():
+		_late_by_flight = {}
+		_late_tightest = {}
+		_late_cache_key = []
+	else:
+		_late_by_flight = by_flight
+	return _late_by_flight
+
+
+func cached_tightest_late() -> Dictionary:
+	if _passengers.is_empty():
+		return {}
+	var k := _late_key()
+	if k == _late_cache_key:
+		return _late_tightest
+	var by_flight := LateCount.by_flight(self)
+	if by_flight.is_empty():
+		_late_by_flight = {}
+		_late_tightest = {}
+		_late_cache_key = []
+		return {}
+	_late_by_flight = by_flight
+	_late_tightest = LateCount.tightest_overall(self)
+	_late_cache_key = k
+	return _late_tightest
+
+
+func _on_staff_member_state_changed(_id: int, _state: int) -> void:
+	_staff_duty_rev += 1
+
+
+func _late_key() -> Array:
+	var f_rev := int(flights._revision) if flights != null else 0
+	return [tick, revision, env_revision, _staff_duty_rev, f_rev, SecurityForecast.every_tick]
+
+
+func _refresh_late_cache_in_boundary() -> void:
+	if not has_late_passengers():
+		_late_by_flight = {}
+		_late_tightest = {}
+		_late_cache_key = []
+		return
+	if clock != null and clock.is_stepping_frame() and clock._accumulator >= SimClock.STEP:
+		_late_cache_key = []
+		return
+	_late_by_flight = LateCount.by_flight(self)
+	_late_tightest = LateCount.tightest_overall(self)
+	_late_cache_key = _late_key()
 
 
 ## Moves `revision`: the passengers' state changed. The sim calls it itself
@@ -745,6 +842,7 @@ func from_snapshot(data: Dictionary) -> bool:
 	var loaded := PassengerSimSave.from_snapshot(self, data)
 	if loaded:
 		_ids_dirty = true
+		_late_cache_key.clear()
 		env_revision += 1
 		mark_changed()
 	return loaded
@@ -782,7 +880,7 @@ func _on_contract_ended(contract_id: String) -> void:
 
 ## An occurrence was issued: its booked passengers arrive within its window.
 func _on_occurrence_added(flight_id: String) -> void:
-	if not auto_schedule:
+	if not auto_schedule or (flights != null and flights.is_doors_closed(flight_id)):
 		return
 	schedule_flight(flight_id, PassengerLifecycle.booked_passengers(self, flight_id))
 

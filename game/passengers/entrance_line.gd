@@ -96,6 +96,7 @@ var beside: Array[Vector3] = []
 ## How many ways to a desk's place the line has looked for (_reaches()), for
 ## tests that bound the work a tick does.
 var reach_queries := 0
+var derive_calls := 0
 ## Admitted walker id -> its walk left to the door as the tick began
 ## (step_of()); rebuilt every step().
 var _left := {}
@@ -103,6 +104,7 @@ var _left := {}
 ## worked out for (_reach_state()); bumped by invalidate().
 var _room := {}
 var _reach_key: Array = []
+var _derive_key: Array = []
 var _serial := 0
 
 var _door := Vector3.ZERO
@@ -116,11 +118,23 @@ var _run_far := 0.0
 
 ## The places from the layout as it stands now.
 func derive(sim: PassengerSim) -> void:
+	var grid := sim.grid
+	var dkey := [
+		sim.get_instance_id(),
+		grid.get_instance_id() if grid != null else 0,
+		grid.route_version() if grid != null else -1,
+		sim.env_revision,
+		sim.site.get_instance_id() if sim.site != null else 0,
+		_serial,
+	]
+	if dkey == _derive_key:
+		return
+	_derive_key = dkey
+	derive_calls += 1
 	places.clear()
 	beside.clear()
-	if sim.grid == null or sim.layout.passenger_entrances.is_empty():
+	if grid == null or sim.layout.passenger_entrances.is_empty():
 		return
-	var grid := sim.grid
 	var door_id := sim.layout.passenger_entrances[0]
 	var door := sim.layout.door_cell(grid, door_id)
 	var out := sim.layout.door_outward(grid, door_id)
@@ -280,6 +294,8 @@ func forget(id: int) -> void:
 ## those standing on theirs marked while the free places are out of reach.
 func step(sim: PassengerSim) -> void:
 	derive(sim)
+	if order.is_empty() and claims.is_empty() and marked.is_empty() and _left.is_empty():
+		return
 	_prune(sim)
 	unmark(sim)
 	_revalidate(sim)
