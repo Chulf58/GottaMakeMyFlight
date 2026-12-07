@@ -205,6 +205,11 @@ var _saw_pre_draw := false
 var _pending_flush := false
 var _last_sync_tick := -1
 var _pending_poses: Dictionary = {}
+var _had_active_bubbles := false
+var _has_search_bubble := false
+var _flush_odometers: Dictionary = {}
+var _flush_stages: Dictionary = {}
+var _in_deferred_flush := false
 
 
 func _ready() -> void:
@@ -398,16 +403,23 @@ func sync(flush_visuals: bool = true) -> void:
 		_prev[id] = _cur[id]
 		_cur[id] = now
 		steers[id] = steer
-		var pose_info := _compute_pose(node, p)
-		_pending_poses[id] = pose_info
-		_turn(node, p, float(pose_info[0]))
+		if flush_visuals:
+			var pose_info := _compute_pose(node, p)
+			_pending_poses[id] = pose_info
+			_turn(node, p, float(pose_info[0]))
+		else:
+			if not _flush_stages.has(id):
+				_flush_stages[id] = _stages.get(id, -1)
+			_flush_odometers[id] = _odometers.get(id, p.odometer_mm)
+			_turn_step(node, p)
 		_stages[id] = p.stage
 		_odometers[id] = p.odometer_mm
 	for id in _nodes.keys():
 		if not seen.has(id):
 			_release(id)
 	_props.sync()
-	umbrellas.sync(sim, self, _props, weather_cycle)
+	if flush_visuals:
+		umbrellas.sync(sim, self, _props, weather_cycle)
 	_resteer(steers, fresh)
 	if flush_visuals:
 		_flush_visuals()
@@ -416,6 +428,8 @@ func sync(flush_visuals: bool = true) -> void:
 func _flush_visuals() -> void:
 	if sim == null:
 		return
+	_has_search_bubble = false
+	umbrellas.sync(sim, self, _props, weather_cycle)
 	VipMarker.marked_ids(incidents, _vips)
 	# Read once for the whole flush, not per passenger: every icon row asks it.
 	var built := NeedIcons.provided(sim)
@@ -425,11 +439,16 @@ func _flush_visuals() -> void:
 		if p == null:
 			continue
 		var pose_info: Array = _pending_poses.get(id, [])
-		if pose_info.is_empty():
+		var deferred := pose_info.is_empty()
+		if deferred:
+			_in_deferred_flush = true
 			pose_info = _compute_pose(node, p)
 		_apply_pose_visuals(node, p, pose_info, built)
+		_in_deferred_flush = false
 		VipMarker.mark(node, _vips.has(id))
 	_pending_poses.clear()
+	_flush_odometers.clear()
+	_flush_stages.clear()
 	if _checked_bags != null:
 		_checked_bags.sync(sim, _nodes, _cur)
 	_markers.sync()
@@ -469,6 +488,7 @@ func _resteer(steers: Dictionary, fresh: Dictionary) -> void:
 func snap() -> void:
 	_pending_flush = false
 	_pending_poses.clear()
+	_had_active_bubbles = true
 	_last_sync_tick = clock.tick if clock != null else -1
 	_turns.clear()
 	_fidgets.clear()
@@ -478,6 +498,8 @@ func snap() -> void:
 	_setoffs.clear()
 	_stages.clear()
 	_odometers.clear()
+	_flush_stages.clear()
+	_flush_odometers.clear()
 	for id in sim.passenger_ids():
 		if _nodes.has(id):
 			# A node kept through the load starts over dressed, with no foam
@@ -613,8 +635,14 @@ func draw() -> void:
 		var bubble := node.get_meta(&"_bubble") as Label3D
 		var row_mask: int = masks.get(id, 0) | hidden_needs
 		var show_wish := zoomed_in and (_wishes_on or focused(id)) and not _wish_masked.has(id)
-		NeedIcons.layout(node, bubble, camera, unit, icons_shown, row_mask, show_wish)
-		VipMarker.layout(node, bubble, camera, unit, _badge_lifts.get(id, 0.0))
+		if icons_shown or show_wish:
+			node.set_meta(&"_icons_drawn", true)
+			NeedIcons.layout(node, bubble, camera, unit, icons_shown, row_mask, show_wish)
+		elif node.get_meta(&"_icons_drawn", false):
+			node.set_meta(&"_icons_drawn", false)
+			NeedIcons.layout(node, bubble, camera, unit, false, row_mask, false)
+		if node.get_meta(&"vip", false):
+			VipMarker.layout(node, bubble, camera, unit, _badge_lifts.get(id, 0.0))
 	umbrellas.draw(sim, self, _props, weather_cycle)
 	_props.draw()
 	_sync_fidget_frames(now)
@@ -643,15 +671,30 @@ func _on_frame_pre_draw() -> void:
 
 
 func _sync_fidget_frames(now: float) -> void:
-	if sim == null:
+	if sim == null or _fidgets.is_empty():
 		return
-	for id in _nodes:
-		var node: Node3D = _nodes[id]
+	for id: int in _fidgets.keys():
+		var node: Node3D = _nodes.get(id)
+		if node == null:
+			_fidgets.erase(id)
+			continue
+		var rec: Dictionary = _fidgets[id]
+		if (
+			not node.has_meta(&"fidget_pose")
+			and rec.get("moving", false)
+			and not rec.has("wait_since")
+			and not rec.has("fade_since")
+			and not rec.has("close_call_since")
+			and not rec.has("react_since")
+			and not rec.has("repack_since")
+		):
+			continue
 		var p := sim.get_passenger(id)
-		if p != null and _fidgets.has(id):
-			PassengerFidgetPose.tick_frame(sim, _props, node, p, _fidgets[id], now)
+		if p != null:
+			PassengerFidgetPose.tick_frame(sim, _props, node, p, rec, now)
 		else:
 			PassengerFidgetPose.reset(node)
+			_fidgets.erase(id)
 
 
 func _build_view() -> BuildView:
@@ -712,6 +755,19 @@ func _wishing(id: int, node: Node3D) -> bool:
 func _declutter_bubbles(camera: Camera3D, unit: float) -> void:
 	var entries := _bubble_entries
 	entries.clear()
+	if (
+		not all_bubbles
+		and not _late_on
+		and _hovered == 0
+		and selected_id == 0
+		and not _has_search_bubble
+	):
+		if _had_active_bubbles:
+			for id in _nodes:
+				_sync_bubble_text((_nodes[id] as Node3D).get_meta(&"_bubble") as Label3D, "")
+			_had_active_bubbles = false
+		return
+	_had_active_bubbles = true
 	var view := get_viewport() if is_inside_tree() else null
 	var to_output := view.get_stretch_transform().get_scale().y if view != null else 1.0
 	for id in _nodes:
@@ -738,7 +794,7 @@ func _declutter_bubbles(camera: Camera3D, unit: float) -> void:
 	if not declutter_bubbles:
 		return
 	for id in BubbleDeclutter.hidden(entries):
-		((_nodes[id] as Node3D).get_node("Bubble") as Label3D).visible = false
+		((_nodes[id] as Node3D).get_meta(&"_bubble") as Label3D).visible = false
 
 
 func _sync_bubble_text(bubble: Label3D, english: String) -> void:
@@ -808,7 +864,7 @@ func _cluster_icons(camera: Camera3D, unit: float, icons_shown: bool) -> Diction
 		var alpha := NeedIcons.near_alpha(camera.global_position.distance_to(node.global_position))
 		if alpha <= 0.0:
 			continue
-		var at := NeedIcons.row_anchor(node, node.get_node("Bubble") as Label3D, camera, unit)
+		var at := NeedIcons.row_anchor(node, node.get_meta(&"_bubble") as Label3D, camera, unit)
 		var world: Vector3 = node.global_transform * (at[0] as Vector3)
 		if (world - camera.global_position).dot(forward) <= camera.near:
 			continue
@@ -917,7 +973,7 @@ func _lift_crowns(
 			base = rows[id][1]
 			lift = rows[id][2]
 		else:
-			var at := NeedIcons.row_anchor(node, node.get_node("Bubble") as Label3D, camera, unit)
+			var at := NeedIcons.row_anchor(node, node.get_meta(&"_bubble") as Label3D, camera, unit)
 			var world: Vector3 = node.global_transform * (at[0] as Vector3)
 			if (world - camera.global_position).dot(forward) <= camera.near:
 				continue
@@ -965,7 +1021,7 @@ func _badge_obstacles(rows: Dictionary, masks: Dictionary, screen: Rect2) -> Arr
 			out.append(rect)
 	for e: Dictionary in _bubble_entries:
 		var rect: Rect2 = e["rect"]
-		var bubble := (_nodes[e["id"]] as Node3D).get_node("Bubble") as Label3D
+		var bubble := (_nodes[e["id"]] as Node3D).get_meta(&"_bubble") as Label3D
 		if bubble.visible and screen.intersects(rect):
 			out.append(rect)
 	var icon := Vector2.ONE * NeedIcons.ICON_PX
@@ -1169,6 +1225,7 @@ func _take(p: Passenger) -> Node3D:
 	bubble.outline_size = 14
 	bubble.pixel_size = 0.006
 	bubble.position = Vector3(0.0, BUBBLE_HEIGHT, 0.0)
+	bubble.visible = false
 	node.add_child(bubble)
 	node.set_meta(&"_bubble", bubble)
 	for sprite_name in NeedIcons.SPRITES:
@@ -1196,6 +1253,10 @@ func _release(id: int) -> void:
 	node.set_meta(&"icon_seated", false)
 	node.set_meta(&"icon_reclined", false)
 	node.set_meta(&"icon_rise", NeedIcons.Rise.NONE)
+	if node.get_meta(&"_icons_drawn", false):
+		NeedIcons.layout(node, node.get_meta(&"_bubble") as Label3D, null, 0.0, false, 0, false)
+	node.remove_meta(&"_icons_drawn")
+	_sync_bubble_text(node.get_meta(&"_bubble") as Label3D, "")
 	VipMarker.mark(node, false)
 	_pool[node.get_meta(&"body")].append(node)
 	_nodes.erase(id)
@@ -1217,6 +1278,8 @@ func _release(id: int) -> void:
 	_cur.erase(id)
 	_stages.erase(id)
 	_odometers.erase(id)
+	_flush_stages.erase(id)
+	_flush_odometers.erase(id)
 	_pending_poses.erase(id)
 	node.remove_meta(&"_act_dressed")
 	if _checked_bags != null:
@@ -1248,7 +1311,12 @@ func _compute_pose(node: Node3D, p: Passenger) -> Array:
 		mm = roundi((_cur[p.id] - _prev[p.id]).length() * 1000.0)
 		moving = mm > 0
 	elif sim.files.holds(p.id):
-		mm = maxi(p.odometer_mm - _odometers.get(p.id, p.odometer_mm), 0)
+		var prev_odo: int = (
+			_flush_odometers.get(p.id, p.odometer_mm)
+			if _in_deferred_flush
+			else _odometers.get(p.id, p.odometer_mm)
+		)
+		mm = maxi(p.odometer_mm - prev_odo, 0)
 		moving = mm > 0
 	var held := 0
 	var seat_pose := StageKinds.pose(p.stage)
@@ -1421,7 +1489,14 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 	if p.stage == Passenger.Stage.SECURITY or node.has_meta(&"repack_pose"):
 		repack_amount = RepackPose.weight_for(p)
 		RepackPose.apply(node, repack_amount, tick_now, p.id)
-	var fidget_rec: Dictionary = _fidgets.get_or_add(p.id, {})
+	var had_fidget := _fidgets.has(p.id)
+	var fidget_rec: Dictionary = _fidgets[p.id] if had_fidget else {}
+	if not had_fidget and (p.stage == Passenger.Stage.TO_EXIT or p.stage == Passenger.Stage.APRON):
+		var prev_stage: int = (
+			_flush_stages.get(p.id, -1) if _in_deferred_flush else _stages.get(p.id, -1)
+		)
+		if prev_stage != -1:
+			fidget_rec["stage"] = prev_stage
 	PassengerFidgetPose.sync_passenger(
 		sim,
 		_props,
@@ -1439,6 +1514,10 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 		repack_amount,
 		_snapping
 	)
+	if _keep_fidget_record(node, fidget_rec):
+		_fidgets[p.id] = fidget_rec
+	elif had_fidget:
+		_fidgets.erase(p.id)
 	node.set_meta(&"base_speed", base)
 	var player := node.get_meta(&"_anim_player") as AnimationPlayer
 	var was: String = node.get_meta(&"clip", "")
@@ -1457,7 +1536,7 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 		if (flags & 16) != 0:
 			var length := player.get_animation(clip).length
 			player.seek(fposmod(ActivityPoses.wash_seconds(sim, p), length), true)
-		elif not seat_clip:
+		elif not (seat_clip and (flags & 1) == 0):
 			player.seek(0.0, true)
 	if seat_clip and (flags & 1) == 0:
 		var at := maxi(ActivityPoses.clip_ticks(sim, p) - int(info[6]), 0) * SimClock.STEP * base
@@ -1472,6 +1551,8 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 			if absf(player.current_animation_position - at) > slack:
 				player.seek(at, true)
 	var speech := sim.bubble_text(p)
+	if SecuritySearchReasons.is_bubble_text(speech):
+		_has_search_bubble = true
 	var late := MoodTint.is_late(p)
 	node.set_meta(&"speech", speech)
 	node.set_meta(&"late", late)
@@ -1482,6 +1563,8 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 	var wish := WishIconView.read(sim.shops, p)
 	NeedIcons.show_needs(node, NeedIcons.shown(p, wish[1] != WishTable.State.NONE, built))
 	WishIconView.show_wish(node, wish)
+	if node.get_meta(&"needs", 0) > 0 or node.get_meta(&"wish", "") != "":
+		node.set_meta(&"_icons_drawn", true)
 
 
 ## The sim time now, in ticks, as frames draw it.
@@ -1576,7 +1659,56 @@ func _chase_seat(p: Passenger) -> void:
 		_seats[p.id] = now
 
 
+func _turn_step(node: Node3D, p: Passenger) -> void:
+	var works := (
+		SecurityLooks.face(sim, p)
+		if p.stage == Passenger.Stage.SECURITY or p.stage == Passenger.Stage.SECURITY_QUEUE
+		else Vector2.ZERO
+	)
+	node.set_meta(&"faces", works != Vector2.ZERO)
+	var where := StageKinds.location(p.stage)
+	var at_gate := where == StageKinds.Location.GATE_SEAT and p.seat_object != 0
+	var at_cafe := false
+	var at_stall := false
+	var staying := false
+	var outside := (
+		p.stage == Passenger.Stage.APRON
+		or p.stage == Passenger.Stage.SPAWNED
+		or p.missed_walking_outside()
+		or p.walking_outside()
+	)
+	var moving := (outside and p.apron_mm < p.apron_total_mm()) or p.is_moving()
+	if where == StageKinds.Location.FACILITY_SEAT or p.stage == Passenger.Stage.SHOP_BROWSE:
+		var activity := ActivityPoses.kind(sim, p)
+		var seat_pose := (
+			ActivityPoses.pose(sim, p)
+			if activity != ActivityPoses.Kind.NONE
+			else StageKinds.pose(p.stage)
+		)
+		var stepping_off := seat_pose == StageKinds.Pose.STANDING_UP and moving
+		at_cafe = (
+			where == StageKinds.Location.FACILITY_SEAT
+			and not stepping_off
+			and sim.cafes.seat_facing(p) != Vector2i.ZERO
+		)
+		at_stall = (
+			where == StageKinds.Location.FACILITY_SEAT
+			and sim.toilets.use_facing(p) != Vector2i.ZERO
+		)
+		staying = activity != ActivityPoses.Kind.NONE and not stepping_off
+	node.set_meta(&"seated", at_gate or at_cafe or at_stall or staying)
+	_turn(node, p, _pose_face(p, moving, at_gate, at_cafe, at_stall, staying, works))
+
+
+func _keep_fidget_record(node: Node3D, rec: Dictionary) -> bool:
+	if node.has_meta(&"fidget_pose"):
+		return true
+	return rec.size() > 3 or not rec.get("moving", false)
+
+
 func _chase_lane(p: Passenger) -> void:
+	if not p.is_moving() and p.apron.is_empty() and not _lanes.has(p.id):
+		return
 	var at_stall := StallCarry.at_or_entering(sim, p)
 	var now := Vector3.ZERO if at_stall else CorridorLane.target_offset(sim, p)
 	if now == Vector3.ZERO:
@@ -1600,7 +1732,7 @@ func _at_security(p: Passenger) -> bool:
 func _up_with_roller(p: Passenger, activity: ActivityPoses.Kind) -> bool:
 	if not ParkRecovery.has_roller(p):
 		return false
-	var was: int = _stages.get(p.id, -1)
+	var was: int = _flush_stages.get(p.id, -1) if _in_deferred_flush else _stages.get(p.id, -1)
 	if was == Passenger.Stage.CAFE_STANDING_UP and p.stage != was:
 		return true
 	if p.stage == Passenger.Stage.CAFE_STANDING_UP:

@@ -13,6 +13,7 @@ enum Span {
 	SIM_TOTAL,
 	FLIGHT_SIM,
 	PAX_SIM,
+	STAFF_SIM,
 	BAGGAGE_SIM,
 	OFFER_DESK,
 	SAVE_GAME,
@@ -54,6 +55,7 @@ const SPAN_NAMES: PackedStringArray = [
 	"sim_total",
 	"flight_sim",
 	"pax_sim",
+	"staff_sim",
 	"baggage_sim",
 	"offer_desk",
 	"save_game",
@@ -379,6 +381,7 @@ func _compute_script_usec() -> int:
 	var leaf_usec := (
 		_snap_spans_usec[Span.FLIGHT_SIM]
 		+ _snap_spans_usec[Span.PAX_SIM]
+		+ _snap_spans_usec[Span.STAFF_SIM]
 		+ _snap_spans_usec[Span.BAGGAGE_SIM]
 		+ _snap_spans_usec[Span.OFFER_DESK]
 		+ _snap_spans_usec[Span.SAVE_GAME]

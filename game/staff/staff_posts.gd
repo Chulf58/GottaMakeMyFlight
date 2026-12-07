@@ -236,6 +236,7 @@ static func _after_next_step(staff: StaffSim, station: int) -> int:
 		next.free()
 		push_error("StaffPosts.helper_from: the staff copy did not load; no helper forecast")
 		return -1
+	next.seed_grid_caches_from(staff)
 	sim.tick += 1
 	next.step()
 	sim.tick -= 1

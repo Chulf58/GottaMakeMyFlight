@@ -506,20 +506,40 @@ func _passing_shop(p: Passenger, reach := -1) -> bool:
 ## accepts (a slot entry and its route) when it is set. Empty when no such
 ## slot can be reached.
 func _plan(p: Passenger, reach_mm := 0, keep := Callable(), admit := Callable()) -> Dictionary:
-	var slots: Array = []
+	var free: Array = []
 	for shop in layout.shops:
 		if not ShopCounters.shop_open(_sim, shop):
 			continue
 		if keep.is_valid() and not keep.call(_shop_type(shop)):
 			continue
 		for slot in shop["slots"]:
-			slots.append(
-				{"key": slot["key"], "order": [slot["display"], slot["index"]], "entry": slot}
-			)
-	var best := _core.nearest(p, slots, reach_mm, false, admit)
-	if best.is_empty():
+			if not _core.is_free(slot["key"]):
+				continue
+			var octile := Passenger.octile_mm(p.at, slot["approach"])
+			if reach_mm > 0 and octile - Passenger.DIAGONAL_MM > reach_mm:
+				continue
+			free.append([octile, [slot["display"], slot["index"]], slot])
+	free.sort()
+	var best_slot: Dictionary = {}
+	var best_mm := 0
+	for item: Array in free:
+		if not best_slot.is_empty() and int(item[0]) - Passenger.DIAGONAL_MM > best_mm:
+			break
+		var entry: Dictionary = item[2]
+		var mm := _sim.routes.visit_mm(p, entry["approach"])
+		if mm >= JourneyForecast.NEVER_MM or (reach_mm > 0 and mm > reach_mm):
+			continue
+		if admit.is_valid() and not admit.call(entry, {"mm": mm}):
+			continue
+		if best_slot.is_empty() or mm < best_mm:
+			best_slot = entry
+			best_mm = mm
+	if best_slot.is_empty():
 		return {}
-	return {"slot": best["entry"], "route": best["route"]}
+	var route := VisitRoute.plan(_sim.grid, p, best_slot["approach"])
+	if route.is_empty():
+		return {}
+	return {"slot": best_slot, "route": route}
 
 
 func _shop_type(shop: Dictionary) -> ServiceDef:
