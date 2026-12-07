@@ -5,12 +5,16 @@ extends RefCounted
 
 const STEP_M := 2.0
 const BAND_MIN_Z := -269.0
-const EXTRA_X_M := 16.0
+const EXTRA_X_M := 24.0
 const BUS_MID_Z := 0.67
 const DOOR_LOCAL_X := -1.325
 const DOOR_LOCAL_ZS: Array[float] = [6.907, 5.323, 3.557, 1.973]
 const DOOR_MID_Z := 4.44
-const STOP_CURB_GAP_M := 4.1
+const STOP_CURB_GAP_M := 5.1
+const STOP_EAST_SHIFT_M := 1.0
+const APPROACH_OUT_M := 11.0
+const APPROACH_STEPS_M: Array[float] = [APPROACH_OUT_M, 8.0, 5.0, 2.0, 0.0]
+const CORRIDOR_PROBE_STEPS := 18
 const ENTRY_STEP_OUT_M := 0.9
 const CURB_EXIT_M := 0.30
 const CURB_INNER_STEP_M := 1.32
@@ -18,9 +22,11 @@ const CURB_OUTER_STEP_M := 0.92
 const STAIR_LANE_OFFSET_M := 0.22
 const INNER_APPROACH_OUT_M := 0.75
 const OUTER_APPROACH_OUT_M := 1.35
-const SMALL_03A_OUT_M := 9.5
+const SMALL_03A_OUT_M := 10.2
 const SMALL_03A_AFT_M := -2.5
-const TERM_PAD_M := 1.5
+const TERM_PAD_M := 1.9
+const ENVELOPE_PAD_M := 1.9
+const PLANE_TRANSIT_PAD_M := 7.5
 const SERVICE_BAND_DEPTH_M := 8.0
 
 
@@ -54,7 +60,9 @@ static func stop_pose_for(stand: Dictionary, model: String, ground_y: float) -> 
 	if AirstairsPose.docks(model):
 		var stair := AirstairsPose.pose_for(stand, model, ground_y)
 		var entry: Vector3 = stair["bottom_entry"]
-		var origin := Vector3(entry.x + DOOR_MID_Z, ground_y, entry.z + STOP_CURB_GAP_M)
+		var origin := Vector3(
+			entry.x + DOOR_MID_Z + STOP_EAST_SHIFT_M, ground_y, entry.z + STOP_CURB_GAP_M
+		)
 		return {
 			"origin": origin,
 			"yaw": -PI * 0.5,
@@ -80,6 +88,21 @@ static func stop_pose_for(stand: Dictionary, model: String, ground_y: float) -> 
 		"forward": Vector3(0.0, 0.0, 1.0),
 		"waypoints": PackedVector3Array([step_target]),
 	}
+
+
+static func approach_point_for(
+	stop_pose: Dictionary, site: SiteDefinition = null, out_m := APPROACH_OUT_M
+) -> Vector3:
+	if stop_pose.is_empty():
+		return Vector3.ZERO
+	var origin: Vector3 = stop_pose["origin"]
+	var fwd_raw: Vector3 = stop_pose.get("forward", Vector3(-1.0, 0.0, 0.0))
+	var fwd := Vector3(fwd_raw.x, 0.0, fwd_raw.z)
+	if fwd.length_squared() < 1e-6:
+		fwd = Vector3(-1.0, 0.0, 0.0)
+	var pt := origin - fwd.normalized() * out_m
+	pt.y = _ground_y(pt, site)
+	return pt
 
 
 static func bus_door_world(pose: Dictionary, door_idx: int) -> Vector3:
@@ -157,29 +180,45 @@ static func plan_route(
 	if grid == null:
 		return PackedVector3Array([origin, target])
 	var site := (grid as SiteGrid).site if grid is SiteGrid else null
+	var target_stand: Dictionary = remote_stands.get(target_stand_id, {})
+	var stop_pose := stop_pose_for(target_stand, target_model, target.y)
 	var bounds := _search_bounds(grid)
 	var cols := int(ceil(bounds.size.x / STEP_M)) + 1
 	var rows := int(ceil(bounds.size.y / STEP_M)) + 1
 	var start := _to_cell(origin, bounds, cols, rows)
-	var goal := _to_cell(target, bounds, cols, rows)
 	var term_rects := _terminal_rects(grid, site)
-	var plane_rect := _plane_rect(remote_stands.get(target_stand_id, {}), target_model)
+	var plane_rect := _plane_rect(target_stand, target_model)
 	var full_envelopes := _stand_envelopes(
 		grid, site, regular_stands, remote_stands, target_stand_id, true
 	)
 	var swing_envelopes := _stand_envelopes(
 		grid, site, regular_stands, remote_stands, target_stand_id, false
 	)
+	var hard_blocked := term_rects + _plane_rect(target_stand, target_model, 1.0)
 	var tiers := [
 		term_rects + full_envelopes + plane_rect,
 		term_rects + swing_envelopes + plane_rect,
 		term_rects + plane_rect,
 	]
-	for blocked: Array in tiers:
-		var occ := _blocked_grid(bounds, cols, rows, start, goal, blocked, term_rects)
-		var raw := _bfs(bounds, cols, rows, start, goal, origin, target, occ, site)
-		if not raw.is_empty():
-			return _simplify(raw, bounds, cols, rows, occ, origin, target)
+	var candidate_dists: Array[float] = (
+		APPROACH_STEPS_M if not stop_pose.is_empty() else [0.0] as Array[float]
+	)
+	for out_m in candidate_dists:
+		var approach := approach_point_for(stop_pose, site, out_m) if out_m > 0.0 else target
+		if out_m > 0.0:
+			if not bounds.has_point(Vector2(approach.x, approach.z)):
+				continue
+			if not _segment_clear_rects(approach, target, term_rects):
+				continue
+		var goal := _to_cell(approach, bounds, cols, rows)
+		for blocked: Array in tiers:
+			var occ := _blocked_grid(bounds, cols, rows, start, goal, blocked, hard_blocked)
+			var raw := _bfs(bounds, cols, rows, start, goal, origin, approach, occ, site)
+			if not raw.is_empty():
+				var path := _simplify(raw, bounds, cols, rows, occ, origin, approach)
+				if approach.distance_to(target) > 1e-3:
+					path.append(target)
+				return path
 	return PackedVector3Array([origin, target])
 
 
@@ -287,7 +326,7 @@ static func _append_envelope_rects(
 	var parts := StandEnvelope.rects(stand, klass)
 	if parts.is_empty():
 		return
-	out.append(parts[0])
+	out.append(parts[0].grow(ENVELOPE_PAD_M))
 	if is_regular:
 		var twin := StandPlacement.north_twin(stand)
 		var at := StandPlacement.stand_point(twin)
@@ -296,18 +335,22 @@ static func _append_envelope_rects(
 			at.x - swing, at.z + StandPlacement.NOSE_M, 2.0 * swing, StandPlacement.NOSE_GAP_M + 0.5
 		)
 		for r in StandPlacement.rects_to_world(stand, [nose_gap]):
-			out.append(r)
+			out.append(r.grow(ENVELOPE_PAD_M))
 	if include_way and parts.size() > 1:
 		var way := parts[1]
 		if is_regular and StandPlacement.side_of(stand) == StandPlacement.NORTH:
 			var top := maxf(way.position.y, service_south)
 			if way.end.y > top:
-				out.append(Rect2(way.position.x, top, way.size.x, way.end.y - top))
+				out.append(
+					Rect2(way.position.x, top, way.size.x, way.end.y - top).grow(ENVELOPE_PAD_M)
+				)
 		else:
-			out.append(way)
+			out.append(way.grow(ENVELOPE_PAD_M))
 
 
-static func _plane_rect(stand: Dictionary, model: String) -> Array[Rect2]:
+static func _plane_rect(
+	stand: Dictionary, model: String, pad_m := PLANE_TRANSIT_PAD_M
+) -> Array[Rect2]:
 	if stand.is_empty() or not PlaneModels.PLANES.has(model):
 		return []
 	var spec: Dictionary = PlaneModels.PLANES[model]
@@ -316,15 +359,19 @@ static func _plane_rect(stand: Dictionary, model: String) -> Array[Rect2]:
 	var tail := float(spec["tail"])
 	var doors: Array = spec["doors"]
 	var port_x := absf(float((doors[0] as Vector3).x)) if not doors.is_empty() else 1.5
-	var fuse_half := port_x + 0.4
+	var fuse_half := port_x + 0.4 + pad_m
 	var at := StandPlacement.stand_point(stand) + PlaneClasses.stand_offset(model)
 	var stop := stop_pose_for(stand, model, at.y)
 	var stop_z := float((stop["origin"] as Vector3).z) if not stop.is_empty() else at.z + nose
-	var z_min := at.z - tail - 0.8
-	var out: Array[Rect2] = [Rect2(at.x - fuse_half, z_min, 2.0 * fuse_half, nose + tail + 1.6)]
-	var wing_front := minf(at.z + nose * 0.45, stop_z - 1.8)
+	var z_min := at.z - tail - pad_m
+	var out: Array[Rect2] = [
+		Rect2(at.x - fuse_half, z_min, 2.0 * fuse_half, nose + tail + 2.0 * pad_m)
+	]
+	var wing_ratio := 0.45 if half_span < 13.0 else 0.30
+	var wing_front := minf(at.z + nose * wing_ratio, stop_z - 1.8) + pad_m
 	if wing_front > z_min:
-		out.append(Rect2(at.x - half_span - 0.8, z_min, 2.0 * half_span + 1.6, wing_front - z_min))
+		var wing_half := half_span + pad_m
+		out.append(Rect2(at.x - wing_half, z_min, 2.0 * wing_half, wing_front - z_min))
 	return out
 
 
@@ -366,6 +413,18 @@ static func _mark_rects(
 					cells[row_off + x] = value
 
 
+static func _segment_clear_rects(a: Vector3, b: Vector3, rects: Array[Rect2]) -> bool:
+	var dist := Vector2(b.x - a.x, b.z - a.z).length()
+	var steps := maxi(1, int(ceil(dist / 0.5)))
+	for i in range(steps + 1):
+		var t := float(i) / float(steps)
+		var pt := Vector2(lerpf(a.x, b.x, t), lerpf(a.z, b.z, t))
+		for r: Rect2 in rects:
+			if r.has_point(pt):
+				return false
+	return true
+
+
 static func _carve_curb_corridor(
 	grid: PackedByteArray, hard: PackedByteArray, cols: int, rows: int, goal: Vector2i
 ) -> void:
@@ -376,7 +435,7 @@ static func _carve_curb_corridor(
 	for dir: Vector2i in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]:
 		var carved: Array[int] = []
 		var cur := goal
-		for _s in 6:
+		for _s in CORRIDOR_PROBE_STEPS:
 			cur += dir
 			if cur.x < 0 or cur.x >= cols or cur.y < 0 or cur.y >= rows:
 				break

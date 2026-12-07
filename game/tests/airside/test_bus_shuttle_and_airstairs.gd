@@ -158,7 +158,7 @@ func _expand_terminal_and_remote_stand() -> void:
 	_bus_gate = _flights.bus_gate_ids()[0]
 
 	# Remote Stand R1 on owned apron north-west of west wing, clear of Gate A LARGE envelope.
-	var r1_cell := _o + Vector2i(-34, -42)
+	var r1_cell := _o + Vector2i(-46, -42)
 	_buy_plot_area(r1_cell)
 	var rs := _mode.grid.apply(BuildEdit.place_object(RemoteStands.STAND_ID, r1_cell, 0))
 	assert_bool(rs.ok).is_true()
@@ -347,7 +347,7 @@ func test_coarse_apron_bfs_avoids_terminal_and_north_stand_envelopes() -> void:
 				var stair := AirstairsPose.pose_for(rem_stand, model, gy)
 				var entry_z := float((stair["bottom_entry"] as Vector3).z)
 				var door_z := BusShuttleRoutes.bus_door_world(stop_pose, 0).z
-				assert_float(door_z - entry_z).is_between(2.65, 2.95)
+				assert_float(door_z - entry_z).is_between(3.65, 3.95)
 			var route := BusShuttleRoutes.plan_route(
 				_mode.grid,
 				bay_pose["origin"],
