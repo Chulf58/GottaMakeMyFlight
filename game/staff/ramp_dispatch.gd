@@ -19,11 +19,18 @@ var driver_position_source := Callable()
 var _entered_pushback := {}
 var _emergencies: Array[Dictionary] = []
 var _bound := false
+var _route_cache_grid: BuildGrid
+var _apron_dist_cache := {}
+var _entry_dist_cache := {}
 
 
 func _ready() -> void:
 	if clock != null and staff != null and flights != null:
 		bind(clock, staff, baggage, flights, finances, rating)
+
+
+func _exit_tree() -> void:
+	_clear_route_cache_grid()
 
 
 func bind(
@@ -105,6 +112,7 @@ static func parse_emergency_id(adj_id: String) -> Dictionary:
 
 
 func _unbind() -> void:
+	_clear_route_cache_grid()
 	if not _bound:
 		return
 	if is_instance_valid(clock) and clock.ticked.is_connected(on_tick):
@@ -167,9 +175,19 @@ func _entry_info_for_worker(
 	var agent_pos: Vector3 = driver_position_source.call(worker.id)
 	if agent_pos == Vector3.INF:
 		return {"same_room": false, "ticks": BaggageShuttle.ENTRY_TICKS}
+	_ensure_route_cache_grid(baggage.grid)
 	var dest := BaggageShuttle.entry_stand_pos(origin_world, origin_yaw, pickup_world, inbound)
-	var info := BaggageShuttle.approach_distance(
-		baggage.grid, agent_pos, bay_door_id, bay_outside, dest
+	var info := (
+		BaggageShuttle
+		. approach_distance_cached(
+			baggage.grid,
+			agent_pos,
+			bay_door_id,
+			bay_outside,
+			dest,
+			_apron_dist_cache,
+			_entry_dist_cache,
+		)
 	)
 	if bool(info["same_room"]):
 		return {
@@ -249,6 +267,41 @@ func _on_flight_state(flight_id: String, new_state: int) -> void:
 func _on_snapshot_loaded() -> void:
 	_entered_pushback.clear()
 	_emergencies.clear()
+	_apron_dist_cache.clear()
+	_entry_dist_cache.clear()
+
+
+func _ensure_route_cache_grid(grid: BuildGrid) -> void:
+	if _route_cache_grid == grid:
+		return
+	_clear_route_cache_grid()
+	_route_cache_grid = grid
+	if _route_cache_grid != null:
+		if not _route_cache_grid.edit_applied.is_connected(_on_route_grid_edit):
+			_route_cache_grid.edit_applied.connect(_on_route_grid_edit)
+		if not _route_cache_grid.graph_changed.is_connected(_on_route_grid_changed):
+			_route_cache_grid.graph_changed.connect(_on_route_grid_changed)
+
+
+func _clear_route_cache_grid() -> void:
+	if is_instance_valid(_route_cache_grid):
+		if _route_cache_grid.edit_applied.is_connected(_on_route_grid_edit):
+			_route_cache_grid.edit_applied.disconnect(_on_route_grid_edit)
+		if _route_cache_grid.graph_changed.is_connected(_on_route_grid_changed):
+			_route_cache_grid.graph_changed.disconnect(_on_route_grid_changed)
+	_route_cache_grid = null
+	_apron_dist_cache.clear()
+	_entry_dist_cache.clear()
+
+
+func _on_route_grid_edit(_edit: BuildEdit, _result: BuildResult) -> void:
+	_apron_dist_cache.clear()
+	_entry_dist_cache.clear()
+
+
+func _on_route_grid_changed(_cells: Array[Vector2i]) -> void:
+	_apron_dist_cache.clear()
+	_entry_dist_cache.clear()
 
 
 func _release_flight_job(flight_id: String, job: StaffMember.RampJob) -> void:

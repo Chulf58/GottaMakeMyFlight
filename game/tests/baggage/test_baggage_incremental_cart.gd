@@ -1021,3 +1021,82 @@ func test_charter_outbound_loads_with_concurrent_inbound_and_distant_ramp_agent(
 		assert_int(ob.state).is_equal(Bag.State.LOADED)
 	for ib in in_bags:
 		assert_int(ib.state).is_equal(Bag.State.ON_CAROUSEL)
+
+
+func test_charter_run2a_own_inbound_and_belt_bags_with_25m_ramp_agent_loads_all_outbound() -> void:
+	# Exact Run 2A Charter failure reproduction:
+	# 1-cart shared Bag Room, 380-tick Charter (AT_STAND=100, DEBOARDING=120, BOARDING=180,
+	# DOORS_CLOSED=560, cutoff=360, PUSHBACK=620) with its OWN inbound ON_PLANE bags spawned
+	# at AT_STAND, outbound bags checked in onto the belt, and a Ramp Agent 25 m away on apron.
+	var ctx := _build_shared_inbound_outbound_world(
+		[0, 1, 2, 3, 100, 120, 220, 1200, 1260, 1380, 1680, 1880],
+		[0, 1, 2, 3, 100, 120, 180, 560, 620, 740, 1040, 1240]
+	)
+	var grid: BuildGrid = ctx["grid"]
+	var clk: SimClock = ctx["clock"]
+	var flights: FlightSim = ctx["flights"]
+	var sim: BaggageSim = ctx["sim"]
+	var staff: StaffSim = ctx["staff"]
+	var chars := auto_free(StaffCharacters.new()) as StaffCharacters
+	chars.clock = clk
+	chars.staff = staff
+	chars.baggage = sim
+	chars.flights = flights
+	add_child(chars)
+
+	var ramp_id := staff.member_ids()[0]
+	var bay_doors := BaggageShuttle.valid_bay_doors_in_room(grid, Rect2i(13, 4, 4, 5))
+	var bay_out: Vector3 = bay_doors[0]["outside_clear"]
+	var far_apron := bay_out + Vector3(-25.0, 0.0, 0.0)
+
+	while clk.tick < 60:
+		clk.advance(SimClock.STEP)
+	chars.sync(true)
+	chars.draw()
+	var ramp_node := chars.node_for(ramp_id)
+	chars._cur[ramp_id] = far_apron
+	chars._prev[ramp_id] = far_apron
+	if ramp_node != null:
+		ramp_node.position = far_apron
+
+	# Outbound bags checked in at desk BEFORE AT_STAND and still riding belt at AT_STAND=100.
+	var out_bags: Array[Bag] = []
+	for i in 4:
+		var ob := sim.check_in(i + 1, "GMF_OUT", ctx["desk_id"], i)
+		assert_object(ob).is_not_null()
+		out_bags.append(ob)
+
+	while clk.tick < 100:
+		clk.advance(SimClock.STEP)
+		chars.draw()
+
+	# Charter's OWN inbound ON_PLANE bags spawn at AT_STAND (tick=100).
+	var in_bags: Array[Bag] = []
+	for i in 3:
+		var ib := Bag.new()
+		ib.id = sim._next_id
+		sim._next_id += 1
+		ib.inbound = true
+		ib.flight = "GMF_OUT"
+		ib.state = Bag.State.ON_PLANE
+		ib.created_tick = clk.tick
+		ib.wait_tick = clk.tick
+		ib.cutoff_tick = 620
+		sim._bags.append(ib)
+		sim._by_id[ib.id] = ib
+		in_bags.append(ib)
+
+	while clk.tick < 700:
+		clk.advance(SimClock.STEP)
+		chars.draw()
+		if sim.loaded_total == out_bags.size() and sim.shuttles().is_empty():
+			break
+
+	assert_int(sim.loaded_total).is_equal(out_bags.size())
+	assert_int(sim.missed_total).is_equal(0)
+	assert_int(sim.inbound_lost_total).is_equal(in_bags.size())
+	for ob in out_bags:
+		assert_int(ob.state).is_equal(Bag.State.LOADED)
+	for ib in in_bags:
+		assert_int(ib.state).is_equal(Bag.State.MISSED)
+		assert_int(ib.cause).is_equal(Bag.Cause.LATE)

@@ -198,6 +198,65 @@ static func dispatch_shuttles(sim: BaggageSim) -> void:
 static func _outbound_has_priority(
 	sim: BaggageSim, cart_id: int, in_pushback: int, in_plan: Dictionary, in_count := 1
 ) -> bool:
+	var cart_record := sim.grid.get_object(cart_id)
+	var cart_room_id := sim.grid.room_at(cart_record["anchor"]) if not cart_record.is_empty() else 0
+	var counts_by_flight := {}
+	var cell_by_flight := {}
+	for bag in sim._bags:
+		if bag.inbound or bag.is_settled() or bag.shuttle_id != 0:
+			continue
+		var fstate := sim.flights.state_of(bag.flight)
+		if fstate < 0 or fstate >= FlightSim.State.DOORS_CLOSED:
+			continue
+		var out_doors := sim.flights.doors_close_tick(bag.flight)
+		if out_doors < 0 or out_doors > in_pushback:
+			continue
+		if bag.state == Bag.State.IN_ROOM:
+			if sim._cart_for_bag(bag) != cart_id:
+				continue
+			counts_by_flight[bag.flight] = int(counts_by_flight.get(bag.flight, 0)) + 1
+			if not cell_by_flight.has(bag.flight):
+				cell_by_flight[bag.flight] = bag.cell
+		elif fstate >= FlightSim.State.AT_STAND:
+			var dest_root := _belt_root_for_bag(sim, bag)
+			if dest_root == Vector2i(-1, -1):
+				continue
+			if cart_room_id != 0 and sim.grid.room_at(dest_root) != cart_room_id:
+				continue
+			if not _cart_serves_cell(sim, dest_root, cart_id):
+				continue
+			counts_by_flight[bag.flight] = int(counts_by_flight.get(bag.flight, 0)) + 1
+			if not cell_by_flight.has(bag.flight):
+				cell_by_flight[bag.flight] = dest_root
+	if sim.passengers != null and cart_room_id != 0 and sim.routes != null:
+		var desks := sim.routes.connected_desks(cart_room_id)
+		var fallback_root := Vector2i(-1, -1)
+		for desk_id in desks:
+			var entry := sim.routes.entry_of(desk_id)
+			if entry.is_empty():
+				continue
+			var cand_root := sim.routes.root_of(entry["cell"])
+			if cand_root != Vector2i(-1, -1) and _cart_serves_cell(sim, cand_root, cart_id):
+				fallback_root = cand_root
+				break
+		if fallback_root != Vector2i(-1, -1):
+			for fid: String in sim.flights.flight_ids():
+				if cell_by_flight.has(fid):
+					continue
+				var fstate := sim.flights.state_of(fid)
+				if fstate < FlightSim.State.AT_STAND or fstate >= FlightSim.State.DOORS_CLOSED:
+					continue
+				var out_doors := sim.flights.doors_close_tick(fid)
+				if out_doors < 0 or out_doors > in_pushback:
+					continue
+				if (
+					sim.tick < out_doors - BaggageSim.LOAD_LEAD_TICKS
+					and sim.passengers.has_pending_checkins(fid)
+				):
+					cell_by_flight[fid] = fallback_root
+					counts_by_flight[fid] = 1
+	if cell_by_flight.is_empty():
+		return false
 	var in_travel := int(in_plan.get("travel", BaggageShuttle.MIN_TRAVEL_TICKS))
 	var in_drop := drop_cell_for_shuttle(sim, _probe_drop_shuttle(cart_id))
 	var in_pickup: Vector3 = in_plan.get("origin", Vector3.ZERO)
@@ -210,58 +269,52 @@ static func _outbound_has_priority(
 	var in_batches := maxi(1, ceili(float(in_count) / float(BaggageShuttle.CARRY_BATCH_SIZE)))
 	var in_transfer := (in_batches * 2 - 1) * BaggageShuttle.TRANSFER_LEG_TICKS
 	var in_rt := in_entry + in_travel * 2 + BaggageShuttle.UNLOAD_TICKS + in_transfer
-	var counts_by_flight := {}
-	for bag in sim._bags:
-		if (
-			not bag.inbound
-			and not bag.is_settled()
-			and bag.shuttle_id == 0
-			and bag.state == Bag.State.IN_ROOM
-		):
-			counts_by_flight[bag.flight] = int(counts_by_flight.get(bag.flight, 0)) + 1
-	var seen_flight_cells := {}
-	for bag in sim._bags:
-		if bag.inbound or bag.is_settled() or bag.shuttle_id != 0 or bag.state != Bag.State.IN_ROOM:
-			continue
-		var seen_cells: Dictionary = seen_flight_cells.get(bag.flight, {})
-		if seen_cells.has(bag.cell):
-			continue
-		seen_cells[bag.cell] = true
-		seen_flight_cells[bag.flight] = seen_cells
-		var fstate := sim.flights.state_of(bag.flight)
-		if fstate < 0 or fstate >= FlightSim.State.DOORS_CLOSED:
-			continue
-		var out_doors := sim.flights.doors_close_tick(bag.flight)
-		if out_doors < 0 or out_doors > in_pushback:
-			continue
-		var stand := sim.flights.flight_stand(bag.flight)
+	for fid: String in cell_by_flight.keys():
+		var stand := sim.flights.flight_stand(fid)
 		if stand.is_empty():
 			continue
-		if sim._cart_for_bag(bag) != cart_id:
+		if sim.shuttle_can_dispatch.is_valid() and not sim.shuttle_can_dispatch.call(cart_id, fid):
 			continue
-		if (
-			sim.shuttle_can_dispatch.is_valid()
-			and not sim.shuttle_can_dispatch.call(cart_id, bag.flight)
-		):
-			continue
-		var plan := sim._shuttle_plan(cart_id, bag.flight, stand)
+		var plan := sim._shuttle_plan(cart_id, fid, stand)
 		if not bool(plan.get("ok", false)):
 			continue
+		var out_doors := sim.flights.doors_close_tick(fid)
 		var out_travel := int(plan["travel"])
-		var out_end := sim.grid.cell_to_world(bag.cell)
+		var bag_count := int(counts_by_flight.get(fid, 1))
+		var out_batches := maxi(1, ceili(float(bag_count) / float(BaggageShuttle.CARRY_BATCH_SIZE)))
+		var out_transfer := (out_batches * 2 - 1) * BaggageShuttle.TRANSFER_LEG_TICKS
+		if sim.tick + out_transfer + out_travel + BaggageShuttle.UNLOAD_TICKS >= out_doors:
+			continue
+		var out_end := sim.grid.cell_to_world(cell_by_flight[fid])
 		out_end.y = BaggageShuttle.ground_y(sim.grid, out_end)
 		var out_entry := (
 			sim._entry_ticks_for(plan, out_end, false) if sim.shuttle_can_dispatch.is_valid() else 0
 		)
-		var bag_count := int(counts_by_flight.get(bag.flight, 1))
-		var out_batches := maxi(1, ceili(float(bag_count) / float(BaggageShuttle.CARRY_BATCH_SIZE)))
-		var out_transfer := (out_batches * 2 - 1) * BaggageShuttle.TRANSFER_LEG_TICKS
 		var out_need := out_entry + out_transfer + out_travel + BaggageShuttle.UNLOAD_TICKS
 		if sim.tick + out_need >= out_doors:
 			continue
 		if sim.tick + in_rt + out_need >= out_doors:
 			return true
 	return false
+
+
+static func _belt_root_for_bag(sim: BaggageSim, bag: Bag) -> Vector2i:
+	if sim.routes == null:
+		return Vector2i(-1, -1)
+	if bag.state == Bag.State.AT_DESK:
+		var entry := sim.routes.entry_of(bag.desk)
+		if entry.is_empty() or not sim.routes.has_route(entry["cell"]):
+			return Vector2i(-1, -1)
+		return sim.routes.root_of(entry["cell"])
+	if bag.on_belt() and sim.routes.has_route(bag.cell):
+		return sim.routes.root_of(bag.cell)
+	return Vector2i(-1, -1)
+
+
+static func _cart_serves_cell(sim: BaggageSim, cell: Vector2i, cart_id: int) -> bool:
+	var probe := Bag.new()
+	probe.cell = cell
+	return sim._cart_for_bag(probe) == cart_id
 
 
 static func _probe_drop_shuttle(cart_id: int) -> BaggageShuttle:

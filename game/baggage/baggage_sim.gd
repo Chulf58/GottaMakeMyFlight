@@ -1327,12 +1327,22 @@ func _preempt_for_inbound() -> void:
 		best_plan = in_plan
 	if best_shuttle == null:
 		return
+	var in_cart_id: int = idle_cart if agent_blocked else best_shuttle.cart_id
 	var in_travel := int(best_plan["travel"])
+	var in_drop := BaggageInbound.drop_cell_for_shuttle(
+		self, BaggageInbound._probe_drop_shuttle(in_cart_id)
+	)
 	var in_pickup: Vector3 = best_plan.get("origin", Vector3.ZERO)
+	if in_drop != Vector2i(-1, -1):
+		in_pickup = grid.cell_to_world(in_drop)
+		in_pickup.y = BaggageShuttle.ground_y(grid, in_pickup)
 	var in_entry := (
 		_entry_ticks_for(best_plan, in_pickup, true) if shuttle_can_dispatch.is_valid() else 0
 	)
-	var in_rt := in_entry + in_travel + BaggageShuttle.UNLOAD_TICKS + in_travel
+	var in_count: int = in_waiting[earliest_in].size()
+	var in_batches := maxi(1, ceili(float(in_count) / float(BaggageShuttle.CARRY_BATCH_SIZE)))
+	var in_transfer := (in_batches * 2 - 1) * BaggageShuttle.TRANSFER_LEG_TICKS
+	var in_rt := in_entry + in_travel + BaggageShuttle.UNLOAD_TICKS + in_travel + in_transfer
 	var out_travel := maxi(
 		BaggageShuttle.MIN_TRAVEL_TICKS, best_shuttle.arrive_tick - best_shuttle.start_tick
 	)
@@ -1348,11 +1358,24 @@ func _preempt_for_inbound() -> void:
 		and (earliest_pushback < 0 or tick + out_rt + in_rt < earliest_pushback)
 		and (out_doors < 0 or tick + out_travel + BaggageShuttle.UNLOAD_TICKS < out_doors)
 	)
+	var out_need := out_rt
+	if best_shuttle.bag_ids.is_empty():
+		var out_total := maxi(
+			1, best_shuttle.carried_bag_ids.size() + best_shuttle.pending_bag_ids.size()
+		)
+		var out_batches := maxi(1, ceili(float(out_total) / float(BaggageShuttle.CARRY_BATCH_SIZE)))
+		var out_transfer := (out_batches * 2 - 1) * BaggageShuttle.TRANSFER_LEG_TICKS
+		var out_plan := _shuttle_plan(
+			best_shuttle.cart_id, best_shuttle.flight, flights.flight_stand(best_shuttle.flight)
+		)
+		var out_entry := 0
+		if shuttle_can_dispatch.is_valid() and bool(out_plan.get("ok", false)):
+			out_entry = _entry_ticks_for(out_plan, best_shuttle.pickup_world, false)
+		out_need = out_entry + out_transfer + out_travel + BaggageShuttle.UNLOAD_TICKS
 	var preserve_urgent_outbound := (
-		best_shuttle.flight != earliest_in
-		and out_doors >= 0
+		out_doors >= 0
 		and (earliest_pushback < 0 or out_doors <= earliest_pushback)
-		and tick + in_rt + out_rt >= out_doors
+		and tick + in_rt + out_need >= out_doors
 	)
 	if fits_both:
 		if (
@@ -1360,7 +1383,6 @@ func _preempt_for_inbound() -> void:
 				not best_shuttle.carried_bag_ids.is_empty()
 				or not best_shuttle.pending_bag_ids.is_empty()
 			)
-			and best_shuttle.flight != earliest_in
 			and out_doors >= 0
 			and tick >= out_doors - LOAD_LEAD_TICKS - 260
 		):
@@ -1642,8 +1664,6 @@ func _dispatch_or_load(flight_id: String, room_bags: Array[Bag], early_stage := 
 			if not early_stage:
 				for bag in group:
 					_settle(bag, false, Bag.Cause.LATE, tick)
-			continue
-		if early_stage and not _early_stage_allowed(cart_id, doors_close):
 			continue
 		if _cart_busy(cart_id):
 			continue
