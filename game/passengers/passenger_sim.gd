@@ -218,6 +218,9 @@ var site: SiteDefinition:
 		arrival_files.clear_derived()
 		CorridorLane.clear_cache()
 		env_revision += 1
+		layout_revision += 1
+		if staff != null:
+			staff._invalidate_grid_caches()
 		if grid != null:
 			layout.rebuild(grid)
 var tick := 0
@@ -228,6 +231,7 @@ var tick := 0
 ## directly (debug, tests) calls mark_changed().
 var revision := 0
 var env_revision := 0
+var layout_revision := 0
 var last_batch_seed := 0
 ## Why the last spawn_now() was refused; "" when it was not.
 var spawn_refusal := ""
@@ -314,6 +318,9 @@ func bind(with_clock: SimClock, with_flights: FlightSim, with_grid: BuildGrid) -
 	flights = with_flights
 	grid = with_grid
 	_door_cache_key = []
+	layout_revision += 1
+	for p in _passengers:
+		p._late_slack_tick = -1
 	tick = clock.tick
 	layout.rebuild(grid)
 	# Before the sim's own handler, so nothing reads a route an edit outdated.
@@ -587,7 +594,7 @@ func _refresh_late_cache_in_boundary() -> void:
 		_late_cache_key = []
 		return
 	_late_by_flight = LateCount.by_flight(self)
-	_late_tightest = LateCount.tightest_overall(self)
+	_late_tightest = LateCount.tightest_overall_cached(self)
 	_late_cache_key = _late_key()
 
 
@@ -852,6 +859,7 @@ func from_snapshot(data: Dictionary) -> bool:
 		_ids_dirty = true
 		_late_cache_key.clear()
 		env_revision += 1
+		layout_revision += 1
 		mark_changed()
 	return loaded
 
@@ -1271,10 +1279,16 @@ func _settle_lateness() -> void:
 	if _late_due.is_empty():
 		return
 	var late: Array[bool] = []
+	var arrivals: Array[int] = []
 	for p in _late_due:
-		late.append(_late_now(p))
+		var arr := _late_arrival_for(p)
+		arrivals.append(arr)
+		late.append(_late_from_arrival(p, arr))
 	for i in _late_due.size():
-		_late_due[i].late = late[i]
+		var p := _late_due[i]
+		var prev_late := p.late
+		p.late = late[i]
+		_store_late_slack(p, arrivals[i], prev_late != p.late)
 	_late_due.clear()
 
 
@@ -1282,16 +1296,37 @@ func _settle_lateness() -> void:
 ## the margin for the rest), and one with no way to the plane is stuck, not
 ## late.
 func _late_now(p: Passenger) -> bool:
+	var arr := _late_arrival_for(p)
+	return _late_from_arrival(p, arr)
+
+
+func _late_arrival_for(p: Passenger) -> int:
 	if (
 		p.is_done()
 		or p.is_arriving()
 		or StageKinds.visit_facility(self, p) != StageKinds.Facility.NONE
 	):
-		return false
-	var arrival := JourneyForecast.arrival_tick(self, p)
-	if arrival >= JourneyForecast.NEVER:
+		return -1
+	return JourneyForecast.arrival_tick(self, p)
+
+
+func _late_from_arrival(p: Passenger, arrival: int) -> bool:
+	if arrival < 0 or arrival >= JourneyForecast.NEVER:
 		return false
 	return JourneyForecast.next_late(p.late, flights.doors_close_tick(p.flight_id) - arrival)
+
+
+func _store_late_slack(p: Passenger, arrival: int, late_flipped: bool) -> void:
+	if late_flipped or arrival < 0:
+		p._late_slack_tick = -1
+		return
+	var doors_close := flights.doors_close_tick(p.flight_id) if flights != null else -1
+	var slack := (
+		-JourneyForecast.NEVER
+		if (doors_close < 0 or arrival >= JourneyForecast.NEVER)
+		else (doors_close - arrival)
+	)
+	LateCount.store_slack(self, p, slack)
 
 
 ## Gives up the claim on the seat `p` holds but leaves it the seat (it gets up
@@ -1321,6 +1356,7 @@ func _on_env_changed() -> void:
 
 func _on_graph_changed(cells: Array[Vector2i]) -> void:
 	env_revision += 1
+	layout_revision += 1
 	PassengerEdits.graph_changed(self, cells)
 
 
@@ -1328,6 +1364,7 @@ func _on_graph_changed(cells: Array[Vector2i]) -> void:
 ## on, so the doors' walks outside are found again, as after an edit.
 func set_stand(stand: Dictionary) -> void:
 	env_revision += 1
+	layout_revision += 1
 	PassengerEdits.set_stand(self, stand)
 
 
@@ -1341,6 +1378,7 @@ func set_gate_stands(
 	bus_exits: Dictionary = {}
 ) -> void:
 	env_revision += 1
+	layout_revision += 1
 	PassengerEdits.set_gate_stands(self, exit_stands, exit_gates, gate_desk_ids, bus_exits)
 	if staff != null:
 		staff._on_graph_changed([] as Array[Vector2i])
@@ -1349,6 +1387,7 @@ func set_gate_stands(
 ## Any accepted edit: the standing spots are derived again on the next tick.
 func _on_edit_applied(_edit: BuildEdit, _result: BuildResult) -> void:
 	env_revision += 1
+	layout_revision += 1
 	PassengerEdits.edit_applied(self)
 
 

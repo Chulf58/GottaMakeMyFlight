@@ -209,6 +209,18 @@ var thoughts := PackedInt64Array()
 ## The tick each thought kind was last recorded, for repeat suppression apart
 ## from the shown list; empty until the first thought.
 var thought_marks := PackedInt64Array()
+## Transient in-memory lateness slack cache populated at tick boundary; never saved.
+var _late_slack_tick := -1
+var _late_slack_val := 0
+var _late_slack_env_rev := -1
+var _late_slack_duty_rev := -1
+var _late_slack_flights_rev := -1
+var _late_slack_stage: Stage = Stage.SPAWNED
+var _late_slack_station := 0
+var _late_slack_flight := ""
+var _late_slack_late := false
+var _late_slack_traits := 0
+var _late_slack_boarding := false
 
 
 ## Whether the stage is one of a cafe visit's. The enum's order is not the

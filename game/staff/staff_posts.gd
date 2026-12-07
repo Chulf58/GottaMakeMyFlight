@@ -39,6 +39,8 @@ extends RefCounted
 ## (_after_next_step()), for tests and profiling: the copy is the costly part
 ## of a forecast.
 static var next_step_copies := 0
+static var _workable_memo_sig: Array = []
+static var _workable_memo: Dictionary = {}
 
 
 ## The cell a member working `station` in `slot` stands on, or
@@ -89,11 +91,100 @@ static func unreachable(
 static func workable(
 	grid: BuildGrid, layout: TerminalLayout, station: int, slot: StaffMember.Slot
 ) -> bool:
+	var sig := _workable_sig(grid, layout)
+	if sig != _workable_memo_sig:
+		_workable_memo_sig = sig
+		_workable_memo.clear()
+	var key := Vector2i(station, int(slot))
+	if _workable_memo.has(key):
+		return bool(_workable_memo[key])
+	var ok := _workable_uncached(grid, layout, station, slot)
+	if _workable_memo.size() >= 512:
+		_workable_memo.clear()
+	_workable_memo[key] = ok
+	return ok
+
+
+static func _workable_sig(grid: BuildGrid, layout: TerminalLayout) -> Array:
+	return [
+		grid.get_instance_id() if grid != null else 0,
+		grid._grid_version if grid != null else -1,
+		grid.route_version() if grid != null else -1,
+		grid.check_staff_reach if grid != null else true,
+		layout.get_instance_id() if layout != null else 0,
+		layout.by_gate if layout != null else false,
+		layout.gate_desk_ids.size() if layout != null else 0,
+		layout.desks.size() if layout != null else 0,
+		layout.scanners.size() if layout != null else 0,
+		layout.out_of_service.size() if layout != null else 0,
+	]
+
+
+static func _workable_uncached(
+	grid: BuildGrid, layout: TerminalLayout, station: int, slot: StaffMember.Slot
+) -> bool:
 	if not usable(grid, layout, station):
 		return false
-	if spot(grid, layout, station, slot) == BuildObjectDef.NO_CELL:
+	var cell := spot(grid, layout, station, slot)
+	if cell == BuildObjectDef.NO_CELL:
 		return false
-	return not blocked(grid, layout, station) and not unreachable(grid, layout, station, slot)
+	if blocked(grid, layout, station):
+		return false
+	var reach := grid.staff_reach()
+	return reach.is_empty() or reach.has(cell)
+
+
+static func grid_cache_sig(sim: PassengerSim) -> Array:
+	if sim == null or sim.grid == null:
+		return [0, -1, -1, -1]
+	return [
+		sim.grid.get_instance_id(),
+		sim.grid._grid_version,
+		sim.grid.route_version(),
+		sim.layout_revision,
+	]
+
+
+## Signature for StaffSim._reconcile() fast-skip: empty when any member needs
+## per-tick checks (leaving, on break, cleaner job/bag, walking out/off-shift,
+## closed station, or moving/off-spot). Otherwise captures grid/layout/member state.
+static func reconcile_sig(staff: StaffSim) -> Array:
+	if staff == null or staff.sim == null or staff.sim.grid == null:
+		return []
+	var grid := staff.sim.grid
+	var post_hash := 17
+	var station_hash := 17
+	for m: StaffMember in staff._members:
+		if m.role == StaffMember.Role.RAMP:
+			continue
+		if (
+			m.leaving
+			or m.is_on_break()
+			or m.job != 0
+			or m.bag_carry != StaffMember.BagCarry.NONE
+			or m.state == StaffMember.State.WALKING_OUT
+			or m.state == StaffMember.State.LEAVING_SHIFT
+		):
+			return []
+		if m.station != 0 and staff.closures.is_closed(m.station):
+			return []
+		post_hash = post_hash * 31 + m.id
+		post_hash = post_hash * 31 + int(m.role)
+		post_hash = post_hash * 31 + m.station
+		post_hash = post_hash * 31 + int(m.slot)
+		post_hash = post_hash * 31 + int(m.state)
+		post_hash = post_hash * 31 + m.at.x * 1009 + m.at.y
+		station_hash = station_hash * 31 + m.station
+	return [
+		grid.get_instance_id(),
+		grid._grid_version,
+		grid.route_version(),
+		staff.sim.layout_revision,
+		staff._grid_cache_rev,
+		staff._members.size(),
+		station_hash,
+		post_hash,
+	]
 
 
 ## Whether passengers can use `station` as the grid stands: a desk or scanner
