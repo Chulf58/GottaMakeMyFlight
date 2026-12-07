@@ -267,11 +267,20 @@ static func _stamp(
 	# its reach and length, CarryLead.stamp_move).
 	bag["led"] = leads(held, bag)
 	var in_stall: bool = held.get("in_stall", false)
-	# The lower shoulder joint as the move starts, for a hand to pull swap's
-	# handover height (CarryLead.hand_pull_path()), not the pose drawn later. A
-	# body with no carry rig yet has held no bag, so it starts no such swap.
+	# The lower shoulder joint as the move starts, for a backpack's side hang
+	# (CarryLead.plan()) and a hand-to-pull swap's handover height
+	# (CarryLead.hand_pull_path()), not the pose drawn later. Lazily builds
+	# &"carry_rig" when the body has a Skeleton3D (a freshly unculled or
+	# steady-arm backpack passenger can start off_back/on_back before any arm
+	# pose runs); bare mock bodies without a Skeleton3D stay NAN.
 	var shoulder_y := NAN
-	if body.has_meta(&"carry_rig"):
+	if (
+		body.is_inside_tree()
+		and (
+			body.has_meta(&"carry_rig")
+			or not body.find_children("*", "Skeleton3D", true, false).is_empty()
+		)
+	):
 		shoulder_y = minf(props._shoulder_of(body, 0).y, props._shoulder_of(body, 1).y)
 		shoulder_y -= body.global_position.y
 	CarryLead.stamp_move(
