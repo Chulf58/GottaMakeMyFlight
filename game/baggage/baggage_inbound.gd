@@ -186,16 +186,98 @@ static func dispatch_shuttles(sim: BaggageSim) -> void:
 		var plan := sim._shuttle_plan(cart_id, flight_id, stand)
 		if not bool(plan.get("ok", false)):
 			continue
+		var in_pushback: int = sim.flights.state_start(flight_id, FlightSim.State.PUSHBACK)
+		if (
+			in_pushback >= 0
+			and _outbound_has_priority(sim, cart_id, in_pushback, plan, group.size())
+		):
+			continue
 		_start_shuttle(sim, cart_id, flight_id, stand, plan, group)
 
 
-static func reserves_cart_for_inbound(sim: BaggageSim, cart_id: int) -> bool:
+static func _outbound_has_priority(
+	sim: BaggageSim, cart_id: int, in_pushback: int, in_plan: Dictionary, in_count := 1
+) -> bool:
+	var in_travel := int(in_plan.get("travel", BaggageShuttle.MIN_TRAVEL_TICKS))
+	var in_drop := drop_cell_for_shuttle(sim, _probe_drop_shuttle(cart_id))
+	var in_pickup: Vector3 = in_plan.get("origin", Vector3.ZERO)
+	if in_drop != Vector2i(-1, -1):
+		in_pickup = sim.grid.cell_to_world(in_drop)
+		in_pickup.y = BaggageShuttle.ground_y(sim.grid, in_pickup)
+	var in_entry := (
+		sim._entry_ticks_for(in_plan, in_pickup, true) if sim.shuttle_can_dispatch.is_valid() else 0
+	)
+	var in_batches := maxi(1, ceili(float(in_count) / float(BaggageShuttle.CARRY_BATCH_SIZE)))
+	var in_transfer := (in_batches * 2 - 1) * BaggageShuttle.TRANSFER_LEG_TICKS
+	var in_rt := in_entry + in_travel * 2 + BaggageShuttle.UNLOAD_TICKS + in_transfer
+	var counts_by_flight := {}
+	for bag in sim._bags:
+		if (
+			not bag.inbound
+			and not bag.is_settled()
+			and bag.shuttle_id == 0
+			and bag.state == Bag.State.IN_ROOM
+		):
+			counts_by_flight[bag.flight] = int(counts_by_flight.get(bag.flight, 0)) + 1
+	var seen_flight_cells := {}
+	for bag in sim._bags:
+		if bag.inbound or bag.is_settled() or bag.shuttle_id != 0 or bag.state != Bag.State.IN_ROOM:
+			continue
+		var seen_cells: Dictionary = seen_flight_cells.get(bag.flight, {})
+		if seen_cells.has(bag.cell):
+			continue
+		seen_cells[bag.cell] = true
+		seen_flight_cells[bag.flight] = seen_cells
+		var fstate := sim.flights.state_of(bag.flight)
+		if fstate < 0 or fstate >= FlightSim.State.DOORS_CLOSED:
+			continue
+		var out_doors := sim.flights.doors_close_tick(bag.flight)
+		if out_doors < 0 or out_doors > in_pushback:
+			continue
+		var stand := sim.flights.flight_stand(bag.flight)
+		if stand.is_empty():
+			continue
+		if sim._cart_for_bag(bag) != cart_id:
+			continue
+		if (
+			sim.shuttle_can_dispatch.is_valid()
+			and not sim.shuttle_can_dispatch.call(cart_id, bag.flight)
+		):
+			continue
+		var plan := sim._shuttle_plan(cart_id, bag.flight, stand)
+		if not bool(plan.get("ok", false)):
+			continue
+		var out_travel := int(plan["travel"])
+		var out_end := sim.grid.cell_to_world(bag.cell)
+		out_end.y = BaggageShuttle.ground_y(sim.grid, out_end)
+		var out_entry := (
+			sim._entry_ticks_for(plan, out_end, false) if sim.shuttle_can_dispatch.is_valid() else 0
+		)
+		var bag_count := int(counts_by_flight.get(bag.flight, 1))
+		var out_batches := maxi(1, ceili(float(bag_count) / float(BaggageShuttle.CARRY_BATCH_SIZE)))
+		var out_transfer := (out_batches * 2 - 1) * BaggageShuttle.TRANSFER_LEG_TICKS
+		var out_need := out_entry + out_transfer + out_travel + BaggageShuttle.UNLOAD_TICKS
+		if sim.tick + out_need >= out_doors:
+			continue
+		if sim.tick + in_rt + out_need >= out_doors:
+			return true
+	return false
+
+
+static func _probe_drop_shuttle(cart_id: int) -> BaggageShuttle:
+	var s := BaggageShuttle.new()
+	s.cart_id = cart_id
+	return s
+
+
+static func reserves_cart_for_inbound(sim: BaggageSim, cart_id: int, out_doors_close := -1) -> bool:
 	if sim.grid == null or sim.flights == null or sim.routes == null:
 		return false
 	var waiting := _on_plane_by_flight(sim)
 	if waiting.is_empty():
 		return false
-	var has_active_inbound_flight := false
+	var active_inbound: Array[String] = []
+	var earliest_pushback := -1
 	for flight_id: String in waiting.keys():
 		var state: int = sim.flights.state_of(flight_id)
 		var stand := sim.flights.flight_stand(flight_id)
@@ -204,10 +286,22 @@ static func reserves_cart_for_inbound(sim: BaggageSim, cart_id: int) -> bool:
 			and state >= FlightSim.State.AT_STAND
 			and state < FlightSim.State.PUSHBACK
 		):
-			has_active_inbound_flight = true
-			break
-	if not has_active_inbound_flight:
+			active_inbound.append(flight_id)
+			var pb: int = sim.flights.state_start(flight_id, FlightSim.State.PUSHBACK)
+			if pb >= 0 and (earliest_pushback < 0 or pb < earliest_pushback):
+				earliest_pushback = pb
+	if active_inbound.is_empty():
 		return false
+	if out_doors_close >= 0:
+		var out_cutoff := out_doors_close - BaggageSim.LOAD_LEAD_TICKS
+		if sim.tick >= out_cutoff - BaggageShuttle.MAX_TRAVEL_TICKS - 60:
+			return false
+		if (
+			earliest_pushback >= 0
+			and out_doors_close <= earliest_pushback
+			and sim.tick >= out_cutoff - BaggageShuttle.MAX_TRAVEL_TICKS - 120
+		):
+			return false
 	var ends := sim.routes.inbound_bag_room_ends()
 	if ends.is_empty():
 		return false
@@ -233,7 +327,18 @@ static func reserves_cart_for_inbound(sim: BaggageSim, cart_id: int) -> bool:
 			idle_inbound_count += 1
 			if object_id == cart_id:
 				cart_is_inbound = true
-	return cart_is_inbound and idle_inbound_count <= 1
+	if not (cart_is_inbound and idle_inbound_count <= 1):
+		return false
+	for flight_id: String in active_inbound:
+		var stand := sim.flights.flight_stand(flight_id)
+		var in_plan := sim._shuttle_plan(cart_id, flight_id, stand)
+		if not bool(in_plan.get("ok", false)):
+			continue
+		var pb: int = sim.flights.state_start(flight_id, FlightSim.State.PUSHBACK)
+		if pb >= 0 and _outbound_has_priority(sim, cart_id, pb, in_plan, waiting[flight_id].size()):
+			continue
+		return true
+	return false
 
 
 static func waiting_for_ramp_carts(sim: BaggageSim, out: Array[int]) -> void:
@@ -456,7 +561,7 @@ static func _start_shuttle(
 	shuttle.bay_inside_world = plan["bay_inside"]
 	shuttle.bay_door_world = plan["bay_door"]
 	shuttle.bay_outside_world = plan["bay_outside"]
-	shuttle.waypoints = plan["route"]
+	shuttle.waypoints = (plan["route"] as Array[Vector3]).duplicate()
 	for bag: Bag in sorted:
 		bag.shuttle_id = shuttle.id
 		shuttle.pending_bag_ids.append(bag.id)

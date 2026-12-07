@@ -940,3 +940,84 @@ func test_to_bag_room_with_distant_driver_cancels_at_deadline() -> void:
 	w.run_to(600)
 	assert_int(w.sim.loaded_total).is_equal(0)
 	assert_int(w.sim.missed_total).is_equal(1)
+
+
+func test_charter_outbound_loads_with_concurrent_inbound_and_distant_ramp_agent() -> void:
+	# Charter boarding (380 ticks): AT_STAND=100, DEBOARDING=120, BOARDING=180,
+	# DOORS_CLOSED=560 (cutoff=360), PUSHBACK=620. Concurrent inbound flight has
+	# AT_STAND=100, PUSHBACK=760 and ON_PLANE bags. Sole Ramp Agent is >10 m away
+	# (entry_ticks >= 70 > 40 avail at cutoff), so charter MUST stage early.
+	var ctx := _build_shared_inbound_outbound_world(
+		[0, 1, 2, 3, 100, 120, 220, 700, 760, 880, 1180, 1380],
+		[0, 1, 2, 3, 100, 120, 180, 560, 620, 740, 1040, 1240]
+	)
+	var grid: BuildGrid = ctx["grid"]
+	var clk: SimClock = ctx["clock"]
+	var flights: FlightSim = ctx["flights"]
+	var sim: BaggageSim = ctx["sim"]
+	var staff: StaffSim = ctx["staff"]
+	var chars := auto_free(StaffCharacters.new()) as StaffCharacters
+	chars.clock = clk
+	chars.staff = staff
+	chars.baggage = sim
+	chars.flights = flights
+	add_child(chars)
+
+	var ramp_id := staff.member_ids()[0]
+	var bay_doors := BaggageShuttle.valid_bay_doors_in_room(grid, Rect2i(13, 4, 4, 5))
+	var bay_out: Vector3 = bay_doors[0]["outside_clear"]
+	var far_apron := bay_out + Vector3(-12.0, 0.0, 0.0)
+
+	while clk.tick < 100:
+		clk.advance(SimClock.STEP)
+	chars.sync(true)
+	chars.draw()
+	var ramp_node := chars.node_for(ramp_id)
+	chars._cur[ramp_id] = far_apron
+	chars._prev[ramp_id] = far_apron
+	if ramp_node != null:
+		ramp_node.position = far_apron
+
+	var in_bags: Array[Bag] = []
+	for i in 3:
+		var in_bag := Bag.new()
+		in_bag.id = sim._next_id
+		sim._next_id += 1
+		in_bag.inbound = true
+		in_bag.flight = "GMF_IN"
+		in_bag.state = Bag.State.ON_PLANE
+		in_bag.created_tick = clk.tick
+		in_bag.wait_tick = clk.tick
+		in_bag.cutoff_tick = 760
+		sim._bags.append(in_bag)
+		sim._by_id[in_bag.id] = in_bag
+		in_bags.append(in_bag)
+
+	var out_bags: Array[Bag] = []
+	for i in 3:
+		var ob := sim.check_in(i + 1, "GMF_OUT", ctx["desk_id"], i)
+		ob.state = Bag.State.IN_ROOM
+		ob.cell = Vector2i(13, 6)
+		ob.rest_tick = clk.tick
+		out_bags.append(ob)
+
+	# Verify inbound reservation never blocks urgent outbound charter early staging.
+	assert_bool(BaggageInbound.reserves_cart_for_inbound(sim, ctx["cart_id"], 560)).is_false()
+
+	while clk.tick < 1100:
+		clk.advance(SimClock.STEP)
+		chars.draw()
+		var all_inbound_on_carousel := true
+		for ib in in_bags:
+			if ib.state != Bag.State.ON_CAROUSEL:
+				all_inbound_on_carousel = false
+				break
+		if sim.loaded_total == 3 and all_inbound_on_carousel:
+			break
+
+	assert_int(sim.loaded_total).is_equal(3)
+	assert_int(sim.missed_total).is_equal(0)
+	for ob in out_bags:
+		assert_int(ob.state).is_equal(Bag.State.LOADED)
+	for ib in in_bags:
+		assert_int(ib.state).is_equal(Bag.State.ON_CAROUSEL)
