@@ -37,6 +37,9 @@ const FALLBACK_CARGO_OFFSET := Vector3(-3.5, 0.0, 6.5)
 const ROUTE_PAD_CELLS := 4
 const SHUTTLE_OFFSET := Vector3(0.0, 0.0, -(CART_HALF_LENGTH_M + 0.50))
 
+static var _apron_field_computations := 0
+static var _room_bfs_computations := 0
+
 var id := 0
 var cart_id := 0
 var bay_door_id := 0
@@ -403,6 +406,18 @@ static func approach_distance(
 	bay_outside: Vector3,
 	dest: Vector3,
 ) -> Dictionary:
+	return approach_distance_cached(grid, from_pos, bay_door_id, bay_outside, dest, {}, {})
+
+
+static func approach_distance_cached(
+	grid: BuildGrid,
+	from_pos: Vector3,
+	bay_door_id: int,
+	bay_outside: Vector3,
+	dest: Vector3,
+	apron_cache: Dictionary,
+	entry_cache: Dictionary,
+) -> Dictionary:
 	if grid == null:
 		return {"same_room": false, "apron_m": 0.0, "total_m": 0.0}
 	var from_cell := grid.world_to_cell(from_pos)
@@ -415,22 +430,48 @@ static func approach_distance(
 	):
 		var d := Vector2(dest.x - from_pos.x, dest.z - from_pos.z).length()
 		return {"same_room": true, "apron_m": 0.0, "total_m": d}
-	var apron_pts := plan_route(grid, from_pos, bay_outside)
-	var apron_m := (
-		route_length(apron_pts)
-		if apron_pts.size() >= 2
-		else Vector2(bay_outside.x - from_pos.x, bay_outside.z - from_pos.z).length()
+	var apron_m: float
+	var from_room := grid.room_at(from_cell)
+	var in_non_bag_room := (
+		grid.is_indoor(from_cell)
+		and (
+			from_room == 0
+			or StringName(grid.get_room(from_room).get("type", &"")) != BeltShaper.BAG_ROOM
+		)
 	)
-	var entry_pts := (
-		entry_path_from_apron(grid, bay_door_id, dest)
-		if bay_door_id > 0
-		else ([bay_outside, dest] as Array[Vector3])
-	)
-	var entry_m := (
-		route_length(entry_pts)
-		if entry_pts.size() >= 2
-		else Vector2(dest.x - bay_outside.x, dest.z - bay_outside.z).length()
-	)
+	if in_non_bag_room:
+		apron_m = Vector2(bay_outside.x - from_pos.x, bay_outside.z - from_pos.z).length()
+	else:
+		var apron_key: Array = (
+			[from_cell, bay_door_id]
+			if bay_door_id > 0
+			else [from_cell, 0, grid.world_to_cell(bay_outside)]
+		)
+		if apron_cache.has(apron_key):
+			apron_m = float(apron_cache[apron_key])
+		else:
+			var apron_pts := plan_route(grid, from_pos, bay_outside)
+			apron_m = (
+				route_length(apron_pts)
+				if apron_pts.size() >= 2
+				else Vector2(bay_outside.x - from_pos.x, bay_outside.z - from_pos.z).length()
+			)
+			apron_cache[apron_key] = apron_m
+	var entry_m: float
+	if bay_door_id > 0:
+		var entry_key := [bay_door_id, dest_cell]
+		if entry_cache.has(entry_key):
+			entry_m = float(entry_cache[entry_key])
+		else:
+			var entry_pts := entry_path_from_apron(grid, bay_door_id, dest)
+			entry_m = (
+				route_length(entry_pts)
+				if entry_pts.size() >= 2
+				else Vector2(dest.x - bay_outside.x, dest.z - bay_outside.z).length()
+			)
+			entry_cache[entry_key] = entry_m
+	else:
+		entry_m = Vector2(dest.x - bay_outside.x, dest.z - bay_outside.z).length()
 	return {"same_room": false, "apron_m": apron_m, "total_m": apron_m + entry_m}
 
 
@@ -588,6 +629,7 @@ static func _cart_stand_pos(cart_world: Vector3, cart_yaw: float, end_world: Vec
 
 
 static func _room_bfs(grid: BuildGrid, origin_cell: Vector2i, room_rect: Rect2i) -> Dictionary:
+	_room_bfs_computations += 1
 	var room_dist := {origin_cell: 0}
 	var room_parent := {}
 	var queue: Array[Vector2i] = [origin_cell]
@@ -712,6 +754,7 @@ static func _apron_field(
 	var bh := bounds.size.y
 	if bw <= 0 or bh <= 0 or not bounds.has_point(target_cell):
 		return {"dist": {}, "parent": {}}
+	_apron_field_computations += 1
 	var bx := bounds.position.x
 	var by := bounds.position.y
 	var bn := bw * bh

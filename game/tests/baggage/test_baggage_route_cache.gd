@@ -101,3 +101,183 @@ func test_large_60x40_cold_room_route_runs_under_15ms_and_clears_walls() -> void
 			. is_false()
 		)
 	assert_int(elapsed_us).is_less(35000)
+
+
+func test_ramp_dispatch_caches_approach_distance_and_invalidates_on_edit() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(36, 16))
+	for y in range(0, 4):
+		for x in range(0, 36):
+			grid.apply(BuildEdit.remove_floor(Vector2i(x, y)))
+	for y in range(4, 16):
+		for x in range(28, 36):
+			grid.apply(BuildEdit.remove_floor(Vector2i(x, y)))
+	(
+		assert_bool(grid.apply(BuildEdit.place_room(Rect2i(22, 4, 4, 5), BeltShaper.BAG_ROOM)).ok)
+		. is_true()
+	)
+	var bay := BuildEdit.place_object(BuildCatalog.BAY_DOOR_ID, Vector2i(23, 4), 0)
+	for edit: BuildEdit in DoorPlacement.edits_for(grid, bay):
+		assert_bool(grid.apply(edit).ok).is_true()
+	# Exterior wall on the apron forces plan_route() through _apron_field().
+	for x in range(10, 26):
+		(
+			assert_bool(grid.apply(BuildEdit.place_wall(Vector2i(x, 2), BuildGrid.Side.NORTH)).ok)
+			. is_true()
+		)
+	var cart_id := PassengerTestWorld.place(grid, BaggageSim.CART_DEF, Vector2i(24, 5), 0)
+	assert_int(cart_id).is_greater(0)
+	var desk_id := PassengerTestWorld.place(grid, BeltShaper.DESK, Vector2i(2, 7), 0)
+	var out_plan := BeltShaper.plan_line(grid, Vector2i(3, 6), Vector2i(22, 6), 0)
+	assert_bool(out_plan.result.ok).is_true()
+	for res in grid.apply_batch(out_plan.edits):
+		assert_bool(res.ok).is_true()
+	(
+		assert_bool(
+			grid.apply(BuildEdit.place_room(Rect2i(16, 8, 6, 4), BeltShaper.BAGGAGE_CLAIM)).ok
+		)
+		. is_true()
+	)
+	(
+		assert_bool(
+			grid.apply(BuildEdit.place_object(BeltShaper.CLAIM_CAROUSEL, Vector2i(17, 9), 0)).ok
+		)
+		. is_true()
+	)
+	assert_bool(grid.apply(BuildEdit.place_object(BeltShaper.END, Vector2i(22, 8), 1)).ok).is_true()
+	var in_cells: Array[Vector2i] = [Vector2i(19, 8), Vector2i(20, 8), Vector2i(21, 8)]
+	for c in in_cells:
+		var plan := BeltShaper.plan_line(grid, c, c, 0)
+		assert_bool(plan.result.ok).is_true()
+		for res in grid.apply_batch(plan.edits):
+			assert_bool(res.ok).is_true()
+	in_cells.append(Vector2i(22, 8))
+	for res in grid.apply_batch(BeltShaper.reshape_edits(grid, in_cells)):
+		assert_bool(res.ok).is_true()
+
+	var clock := auto_free(SimClock.new()) as SimClock
+	var flights := auto_free(FlightSim.new()) as FlightSim
+	flights.bind_clock(clock)
+	(
+		assert_bool(
+			flights.add_flight("GMF_IN", [0, 1, 2, 3, 100, 120, 220, 1200, 1260, 1380, 1680, 1880])
+		)
+		. is_true()
+	)
+	(
+		assert_bool(
+			flights.add_flight("GMF_OUT", [0, 1, 2, 3, 100, 120, 180, 560, 620, 740, 1040, 1240])
+		)
+		. is_true()
+	)
+	var sim := auto_free(BaggageSim.new()) as BaggageSim
+	sim.bind(clock, flights, grid)
+	var staff := auto_free(StaffSim.new()) as StaffSim
+	var pax := auto_free(PassengerSim.new()) as PassengerSim
+	pax.clock = clock
+	pax.flights = flights
+	pax.grid = grid
+	pax.layout = TerminalLayout.new()
+	pax.layout.rebuild(grid)
+	pax.staff = staff
+	staff.sim = pax
+	var ramp_id := staff.hire(StaffMember.Role.RAMP)
+	var ramp2_id := staff.hire(StaffMember.Role.RAMP)
+	var fin := auto_free(Finances.new()) as Finances
+	fin.clock = clock
+	fin.start_new_game()
+	var disp := auto_free(RampDispatch.new()) as RampDispatch
+	disp.bind(clock, staff, sim, flights, fin, null)
+
+	var bay_doors := BaggageShuttle.valid_bay_doors_in_room(grid, Rect2i(22, 4, 4, 5))
+	var bay_out: Vector3 = bay_doors[0]["outside_clear"]
+	# Place agents on the apron across the exterior wall so _apron_field() is exercised.
+	var apron_pos := bay_out + Vector3(-16.0, 0.0, -2.0)
+	var positions := {ramp_id: apron_pos, ramp2_id: apron_pos}
+	disp.driver_position_source = func(id: int) -> Vector3: return positions.get(id, Vector3.INF)
+
+	while clock.tick < 100:
+		clock.advance(SimClock.STEP)
+
+	var ob := sim.check_in(1, "GMF_OUT", desk_id, 0)
+	ob.state = Bag.State.IN_ROOM
+	ob.cell = Vector2i(22, 6)
+	ob.rest_tick = clock.tick
+	var ib := Bag.new()
+	ib.id = sim._next_id
+	sim._next_id += 1
+	ib.inbound = true
+	ib.flight = "GMF_IN"
+	ib.state = Bag.State.ON_PLANE
+	ib.created_tick = clock.tick
+	ib.wait_tick = clock.tick
+	ib.cutoff_tick = 1260
+	sim._bags.append(ib)
+	sim._by_id[ib.id] = ib
+
+	# Ticks 1-2 warm caches (tick 1 dispatches shuttle in TO_BAG_ROOM; tick 2 runs
+	# _preempt_for_inbound() -> _entry_ticks_for() for the inbound target cell).
+	clock.advance(SimClock.STEP)
+	clock.advance(SimClock.STEP)
+	var apron_after_warmup := BaggageShuttle._apron_field_computations
+	var bfs_after_warmup := BaggageShuttle._room_bfs_computations
+
+	for _i in 50:
+		clock.advance(SimClock.STEP)
+	assert_int(BaggageShuttle._apron_field_computations).is_equal(apron_after_warmup)
+	assert_int(BaggageShuttle._room_bfs_computations).is_equal(bfs_after_warmup)
+
+	# An indoor non-BAG_ROOM agent skips plan_route() / _apron_field() completely.
+	var indoor_pos := grid.cell_to_world(Vector2i(5, 6))
+	positions[ramp2_id] = indoor_pos
+	var apron_before_indoor := BaggageShuttle._apron_field_computations
+	var stand := flights.flight_stand("GMF_OUT")
+	var plan := sim._shuttle_plan(cart_id, "GMF_OUT", stand)
+	var ticks_indoor := disp._entry_ticks_for_plan(plan, grid.cell_to_world(Vector2i(22, 6)), false)
+	assert_int(ticks_indoor).is_greater(BaggageShuttle.ENTRY_TICKS)
+	assert_int(BaggageShuttle._apron_field_computations).is_equal(apron_before_indoor)
+
+	# Grid edit invalidates cached apron + entry distances so the next query recomputes.
+	positions[ramp2_id] = apron_pos
+	assert_bool(grid.apply(BuildEdit.place_wall(Vector2i(14, 1), BuildGrid.Side.WEST)).ok).is_true()
+	var apron_before_edit := BaggageShuttle._apron_field_computations
+	var bfs_before_edit := BaggageShuttle._room_bfs_computations
+	disp._entry_ticks_for_plan(plan, grid.cell_to_world(Vector2i(22, 6)), false)
+	assert_int(BaggageShuttle._apron_field_computations).is_greater(apron_before_edit)
+	assert_int(BaggageShuttle._room_bfs_computations).is_greater(bfs_before_edit)
+
+	# graph_changed invalidates cached apron + entry distances.
+	grid.graph_changed.emit([] as Array[Vector2i])
+	var apron_before_graph := BaggageShuttle._apron_field_computations
+	var bfs_before_graph := BaggageShuttle._room_bfs_computations
+	disp._entry_ticks_for_plan(plan, grid.cell_to_world(Vector2i(22, 6)), false)
+	assert_int(BaggageShuttle._apron_field_computations).is_greater(apron_before_graph)
+	assert_int(BaggageShuttle._room_bfs_computations).is_greater(bfs_before_graph)
+
+	# Indoor BAG_ROOM cell behind a partition still runs plan_route() once and caches it.
+	(
+		assert_bool(grid.apply(BuildEdit.place_wall(Vector2i(25, 8), BuildGrid.Side.NORTH)).ok)
+		. is_true()
+	)
+	assert_bool(grid.apply(BuildEdit.place_wall(Vector2i(25, 8), BuildGrid.Side.WEST)).ok).is_true()
+	positions[ramp2_id] = grid.cell_to_world(Vector2i(25, 8))
+	var apron_before_bag_room := BaggageShuttle._apron_field_computations
+	disp._entry_ticks_for_plan(plan, grid.cell_to_world(Vector2i(22, 6)), false)
+	assert_int(BaggageShuttle._apron_field_computations).is_greater(apron_before_bag_room)
+	var apron_after_bag_room := BaggageShuttle._apron_field_computations
+	disp._entry_ticks_for_plan(plan, grid.cell_to_world(Vector2i(22, 6)), false)
+	assert_int(BaggageShuttle._apron_field_computations).is_equal(apron_after_bag_room)
+
+	# Grid identity swap switches signal connections cleanly and invalidates stale cache.
+	var grid2 := PassengerTestWorld.floored(Vector2i(36, 16))
+	sim.grid = grid2
+	positions[ramp2_id] = apron_pos
+	disp._entry_ticks_for_plan(plan, grid.cell_to_world(Vector2i(22, 6)), false)
+	assert_bool(grid.edit_applied.is_connected(disp._on_route_grid_edit)).is_false()
+	assert_bool(grid.graph_changed.is_connected(disp._on_route_grid_changed)).is_false()
+	assert_bool(grid2.edit_applied.is_connected(disp._on_route_grid_edit)).is_true()
+	assert_bool(grid2.graph_changed.is_connected(disp._on_route_grid_changed)).is_true()
+
+	# _unbind() disconnects route cache grid signals cleanly.
+	disp._unbind()
+	assert_bool(grid2.edit_applied.is_connected(disp._on_route_grid_edit)).is_false()
+	assert_bool(grid2.graph_changed.is_connected(disp._on_route_grid_changed)).is_false()
