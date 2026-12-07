@@ -30,6 +30,7 @@ const ROUND_FURNITURE := {
 	&"award_trophy": true,
 }
 
+static var batch_uploads := 0
 static var _quad_mesh: PlaneMesh
 static var _material: ShaderMaterial
 ## def_id -> Array of {"center": Vector2, "size": Vector2, "feather": float, "alpha": float}
@@ -123,20 +124,54 @@ static func apply_batch(mmi: MultiMeshInstance3D, entries: Array[Dictionary]) ->
 	var mm := mmi.multimesh
 	var count := entries.size()
 	if count == 0:
+		if mm.visible_instance_count == 0 and not mmi.visible:
+			return
 		mm.visible_instance_count = 0
 		mmi.visible = false
+		mmi.remove_meta(&"_cs_batch")
+		batch_uploads += 1
+		return
+	var prev: Array = mmi.get_meta(&"_cs_batch", [])
+	if mmi.visible and mm.visible_instance_count == count and _batch_matches(prev, entries):
 		return
 	if mm.instance_count < count:
 		mm.instance_count = maxi(count * 2, 16)
+	var snap: Array = []
+	snap.resize(count)
 	for i in count:
 		var e := entries[i]
+		var pos: Vector3 = e["pos"]
+		var yaw := float(e["yaw"])
 		var w := float(e["w"])
 		var d := float(e["d"])
-		var basis := Basis(Vector3.UP, float(e["yaw"])).scaled_local(Vector3(w, 1.0, d))
-		mm.set_instance_transform(i, Transform3D(basis, e["pos"] as Vector3))
-		mm.set_instance_custom_data(i, Color(w, d, float(e["feather"]), float(e["alpha"])))
+		var feather := float(e["feather"])
+		var alpha := float(e["alpha"])
+		snap[i] = [pos, yaw, w, d, feather, alpha]
+		var basis := Basis(Vector3.UP, yaw).scaled_local(Vector3(w, 1.0, d))
+		mm.set_instance_transform(i, Transform3D(basis, pos))
+		mm.set_instance_custom_data(i, Color(w, d, feather, alpha))
+	mmi.set_meta(&"_cs_batch", snap)
 	mm.visible_instance_count = count
 	mmi.visible = true
+	batch_uploads += 1
+
+
+static func _batch_matches(prev: Array, entries: Array[Dictionary]) -> bool:
+	if prev.size() != entries.size():
+		return false
+	for i in entries.size():
+		var a: Array = prev[i]
+		var e := entries[i]
+		if (
+			a[0] != e["pos"]
+			or float(a[1]) != float(e["yaw"])
+			or float(a[2]) != float(e["w"])
+			or float(a[3]) != float(e["d"])
+			or float(a[4]) != float(e["feather"])
+			or float(a[5]) != float(e["alpha"])
+		):
+			return false
+	return true
 
 
 static func batch_count(owner: Node, batch_name: String = "ContactShadows") -> int:
@@ -333,13 +368,38 @@ static func _apply_circle_batch(mmi: MultiMeshInstance3D, count: int) -> void:
 		return
 	var mm := mmi.multimesh
 	if count == 0:
+		if mm.visible_instance_count == 0 and not mmi.visible:
+			return
 		mm.visible_instance_count = 0
 		mmi.visible = false
+		mmi.remove_meta(&"_cs_cpos")
+		mmi.remove_meta(&"_cs_cdiam")
+		batch_uploads += 1
 		return
+	var prev_pos: PackedVector3Array = mmi.get_meta(&"_cs_cpos", PackedVector3Array())
+	var prev_diam: PackedFloat64Array = mmi.get_meta(&"_cs_cdiam", PackedFloat64Array())
+	if (
+		mmi.visible
+		and mm.visible_instance_count == count
+		and prev_pos.size() == count
+		and prev_diam.size() == count
+	):
+		var same := true
+		for i in count:
+			if prev_pos[i] != _circle_pos[i] or prev_diam[i] != _circle_diam[i]:
+				same = false
+				break
+		if same:
+			return
 	if mm.instance_count < count:
 		mm.instance_count = maxi(count * 2, 16)
+	prev_pos.resize(count)
+	prev_diam.resize(count)
 	for i in count:
 		var diam := _circle_diam[i]
+		var pos := _circle_pos[i]
+		prev_pos[i] = pos
+		prev_diam[i] = diam
 		var basis: Basis
 		var custom: Color
 		if diam == CHAR_DIAMETER:
@@ -351,10 +411,13 @@ static func _apply_circle_batch(mmi: MultiMeshInstance3D, count: int) -> void:
 		else:
 			basis = Basis.from_scale(Vector3(diam, 1.0, diam))
 			custom = Color(diam, diam, diam * 0.5, 1.0)
-		mm.set_instance_transform(i, Transform3D(basis, _circle_pos[i]))
+		mm.set_instance_transform(i, Transform3D(basis, pos))
 		mm.set_instance_custom_data(i, custom)
+	mmi.set_meta(&"_cs_cpos", prev_pos)
+	mmi.set_meta(&"_cs_cdiam", prev_diam)
 	mm.visible_instance_count = count
 	mmi.visible = true
+	batch_uploads += 1
 
 
 static func _sync_passenger_bags(

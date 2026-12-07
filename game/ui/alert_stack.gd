@@ -251,12 +251,49 @@ func _current_late_causes() -> Array[Dictionary]:
 	if late_suppressed.is_valid() and bool(late_suppressed.call()):
 		_late_flight = ""
 		return []
+	if sim._passengers.is_empty():
+		_late_flight = ""
+		_late_causes = []
+		_late_key = []
+		return _late_causes
 	var resolved_flights := flights if flights != null else sim.flights
 	var flight_key := resolved_flights.get_instance_id() if resolved_flights != null else 0
-	var key := [sim.get_instance_id(), sim.revision, sim.env_revision, flight_key]
+	var f_rev := int(resolved_flights._revision) if resolved_flights != null else 0
+	var key := [
+		sim.get_instance_id(),
+		sim.tick,
+		sim.revision,
+		sim.env_revision,
+		sim._staff_duty_rev,
+		flight_key,
+		f_rev,
+		SecurityForecast.every_tick,
+	]
 	if key != _late_key:
 		_late_key = key
-		_late_causes = LateCount.alert_cause(sim, resolved_flights)
+		var info := sim.cached_tightest_late()
+		if info.is_empty():
+			_late_causes = []
+		else:
+			var pid: int = info["id"]
+			var flight_id: String = info["flight"]
+			var total: int = info["total"]
+			var p := sim.get_passenger(pid)
+			var targets: Array[Vector3] = []
+			if p != null and sim.grid != null:
+				var at := sim.world_position(p)
+				targets.append(Vector3(at.x, 0.0, at.z))
+			_late_causes = [
+				{
+					"key": LateCount.ALERT_KEY,
+					"title": LateCount.text_for(total),
+					"detail": LateCount._late_detail(resolved_flights, flight_id),
+					"targets": targets,
+					"flight": flight_id,
+					"show_after": 0,
+					"clear_after": 0,
+				}
+			]
 	_late_flight = String(_late_causes[0].get("flight", "")) if not _late_causes.is_empty() else ""
 	return _late_causes
 

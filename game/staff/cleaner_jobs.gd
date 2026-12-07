@@ -45,12 +45,24 @@ static var path_calls := 0
 static var _pool_wp_key: Array = []
 static var _pool_wp_cache: Array[Vector2i] = []
 static var _pool_wp_cached := false
+static var _grid_patrol_key: Array = []
+static var _grid_patrol_bins: Array[Vector2i] = []
+static var _grid_patrol_cells: Array[Vector2i] = []
+static var _grid_patrol_cached := false
+static var _nearest_key: Array = []
+static var _nearest_memo: Dictionary = {}
 
 
 static func clear_patrol_cache() -> void:
 	_pool_wp_key = []
 	_pool_wp_cache = []
 	_pool_wp_cached = false
+	_grid_patrol_key = []
+	_grid_patrol_bins = []
+	_grid_patrol_cells = []
+	_grid_patrol_cached = false
+	_nearest_key = []
+	_nearest_memo.clear()
 
 
 ## How long `m` works at its job once it arrives: by the mess's kind (more for
@@ -118,10 +130,36 @@ static func bin_holder(staff: StaffSim, bin: int) -> int:
 ## where it stands (from an entrance's door cell in the pool), or {} for none.
 ## Active messes and full bins take priority; proactive >= 50% bins run only
 ## when no reachable mess or full bin is waiting.
-static func nearest(staff: StaffSim, m: StaffMember) -> Dictionary:
+static func nearest(
+	staff: StaffSim, m: StaffMember, has_sig: bool = false, given_sig: int = 0
+) -> Dictionary:
 	var starts := _starts(staff, m)
 	if starts.is_empty():
 		return {}
+	var can_memo := staff != null and not staff.forecast and staff._can_hold_grid_cache()
+	var memo_key: Array = []
+	if can_memo:
+		var grid := staff.sim.grid
+		var nkey := [
+			staff.get_instance_id(),
+			staff.sim.tick,
+			grid.route_version() if grid != null else -1,
+			staff.sim.env_revision,
+		]
+		if _nearest_key != nkey:
+			_nearest_key = nkey
+			_nearest_memo.clear()
+		var sig := given_sig if has_sig else unclaimed_signature(staff)
+		memo_key = [m.id, m.at, sig]
+		if _nearest_memo.has(memo_key):
+			var cached: Dictionary = _nearest_memo[memo_key]
+			if cached.is_empty():
+				return {}
+			return {
+				"job": cached["job"],
+				"bin": cached["bin"],
+				"path": (cached["path"] as Array[Vector2i]).duplicate(),
+			}
 	var bin_claims := _bin_claims(staff)
 	var urgent: Array = []
 	var messes := staff.sim.messes
@@ -133,13 +171,22 @@ static func nearest(staff: StaffSim, m: StaffMember) -> Dictionary:
 		if not bin_claims.has(bin):
 			_consider(staff, urgent, starts, bin, true, spot_of(staff, bin, true))
 	var best := _pick_nearest(staff, m, urgent)
-	if not best.is_empty() or urgent.size() > MAX_PATH_TRIES:
-		return best
-	var proactive: Array = []
-	for bin in messes.proactive_bins():
-		if not bin_claims.has(bin):
-			_consider(staff, proactive, starts, bin, true, spot_of(staff, bin, true))
-	return _pick_nearest(staff, m, proactive)
+	if best.is_empty() and urgent.size() <= MAX_PATH_TRIES:
+		var proactive: Array = []
+		for bin in messes.proactive_bins():
+			if not bin_claims.has(bin):
+				_consider(staff, proactive, starts, bin, true, spot_of(staff, bin, true))
+		best = _pick_nearest(staff, m, proactive)
+	if can_memo:
+		if best.is_empty():
+			_nearest_memo[memo_key] = {}
+		else:
+			_nearest_memo[memo_key] = {
+				"job": best["job"],
+				"bin": best["bin"],
+				"path": (best["path"] as Array[Vector2i]).duplicate(),
+			}
+	return best
 
 
 static func _bin_claims(staff: StaffSim) -> Dictionary:
@@ -354,38 +401,24 @@ static func patrol_path(staff: StaffSim, m: StaffMember, tick: int) -> Array[Vec
 			waypoints = _pool_wp_cache
 			cached = true
 	if not cached:
+		var pool_parts := _patrol_cell_pool(staff, grid)
+		var bin_spots: Array[Vector2i] = pool_parts[0]
+		var strided_cells: Array[Vector2i] = pool_parts[1]
 		var seen := {}
-		for spot in staff.patrol_bin_spots():
+		for spot in bin_spots:
 			if _reachable_waypoint(grid, reach, starts, spot):
 				if not seen.has(spot):
 					seen[spot] = true
 					waypoints.append(spot)
 		var check_reach := not reach.is_empty()
-		for start in starts:
-			var x0 := maxi(0, start.x - PATROL_MAX_CELLS)
-			var x1 := mini(grid.size.x - 1, start.x + PATROL_MAX_CELLS)
-			var y0 := maxi(0, start.y - PATROL_MAX_CELLS)
-			var y1 := mini(grid.size.y - 1, start.y + PATROL_MAX_CELLS)
-			var xs := x0 + posmod(-x0, 4)
-			var ys := y0 + posmod(-y0, 4)
-			for y in range(ys, y1 + 1, 4):
-				for x in range(xs, x1 + 1, 4):
-					var cell := Vector2i(x, y)
-					if seen.has(cell):
-						continue
-					if check_reach and not reach.has(cell):
-						continue
-					if (
-						not grid.is_indoor(cell)
-						or not grid.is_walkable(cell)
-						or grid.is_belt_cell(cell)
-					):
-						continue
-					if grid.object_at(cell) != 0:
-						continue
-					if _within_patrol_band(starts, cell, PATROL_MIN_CELLS, PATROL_MAX_CELLS):
-						seen[cell] = true
-						waypoints.append(cell)
+		for cell in strided_cells:
+			if seen.has(cell):
+				continue
+			if check_reach and not reach.has(cell):
+				continue
+			if _within_patrol_band(starts, cell, PATROL_MIN_CELLS, PATROL_MAX_CELLS):
+				seen[cell] = true
+				waypoints.append(cell)
 		if not waypoints.is_empty():
 			waypoints.sort_custom(
 				func(a: Vector2i, b: Vector2i) -> bool:
@@ -420,6 +453,29 @@ static func _reachable_waypoint(
 		if reach.has(start) and reach.get(cell) == reach[start]:
 			return true
 	return false
+
+
+static func _patrol_cell_pool(staff: StaffSim, grid: BuildGrid) -> Array:
+	var can_cache := not staff.forecast and staff._can_hold_grid_cache()
+	var gkey := [grid.get_instance_id(), grid.route_version(), staff.sim.env_revision]
+	if can_cache and _grid_patrol_cached and _grid_patrol_key == gkey:
+		return [_grid_patrol_bins, _grid_patrol_cells]
+	var bins := staff.patrol_bin_spots()
+	var cells: Array[Vector2i] = []
+	for y in range(0, grid.size.y, 4):
+		for x in range(0, grid.size.x, 4):
+			var cell := Vector2i(x, y)
+			if not grid.is_indoor(cell) or not grid.is_walkable(cell) or grid.is_belt_cell(cell):
+				continue
+			if grid.object_at(cell) != 0:
+				continue
+			cells.append(cell)
+	if can_cache:
+		_grid_patrol_key = gkey
+		_grid_patrol_bins = bins
+		_grid_patrol_cells = cells
+		_grid_patrol_cached = true
+	return [bins, cells]
 
 
 static func _within_patrol_band(

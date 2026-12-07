@@ -417,20 +417,21 @@ func _late_counts() -> Dictionary:
 		_late_total = 0
 		_tightest_late_flight = ""
 		return {}
+	if passengers._passengers.is_empty():
+		_late_key = []
+		_late = {}
+		_late_total = 0
+		_tightest_late_flight = ""
+		return _late
 	var key := _late_signature()
 	if key != _late_key:
 		_late_key = key
-		_late = LateCount.by_flight(passengers)
+		_late = passengers.cached_late_by_flight()
 		if _late.is_empty():
 			_late_total = 0
 			_tightest_late_flight = ""
 		elif is_panel_visible():
-			var own_boundary := SecurityForecast._boundary_sim == null
-			if own_boundary:
-				SecurityForecast.begin_boundary(passengers)
-			var tightest := LateCount.tightest_overall(passengers)
-			if own_boundary:
-				SecurityForecast.end_boundary()
+			var tightest := passengers.cached_tightest_late()
 			_late_total = int(tightest.get("total", 0))
 			_tightest_late_flight = String(tightest.get("flight", ""))
 		else:
@@ -450,10 +451,15 @@ func _progress_counts() -> Dictionary:
 
 
 func _late_signature() -> Array:
+	var f_rev := int(flights._revision) if flights != null else 0
 	return [
 		passengers.get_instance_id(),
+		passengers.tick,
 		passengers.revision,
 		passengers.env_revision,
+		passengers._staff_duty_rev,
+		f_rev,
+		SecurityForecast.every_tick,
 		is_panel_visible(),
 	]
 

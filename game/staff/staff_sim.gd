@@ -636,6 +636,7 @@ func _work_jobs() -> void:
 	var unclaimed_sig := CleanerJobs.unclaimed_signature(self)
 	var new_unclaimed := unclaimed_sig != 0 and unclaimed_sig != _last_unclaimed_sig
 	_last_unclaimed_sig = unclaimed_sig
+	var sig_fresh := true
 	for m in _members:
 		if m.role != StaffMember.Role.CLEANER:
 			continue
@@ -647,16 +648,19 @@ func _work_jobs() -> void:
 				continue
 			if m.bag_carry != StaffMember.BagCarry.NONE:
 				_finish_disposal(m)
+				sig_fresh = false
 				continue
 			_finish_job(m)
+			sig_fresh = false
 		if m.state != StaffMember.State.IDLE:
 			continue
 		if new_unclaimed:
 			m.search_failed = false
 		if not (m.search_failed and not StaffPosts.on_beat(m, sim.tick)):
-			var pick := CleanerJobs.nearest(self, m)
+			var pick := CleanerJobs.nearest(self, m, sig_fresh, unclaimed_sig)
 			if not pick.is_empty():
 				_take_job(m, pick["job"], pick["bin"], pick["path"])
+				sig_fresh = false
 				continue
 			m.search_failed = true
 		if m.is_moving():
@@ -1295,7 +1299,9 @@ func staff_path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
 		var cached: Array[Vector2i] = _staff_path_cache[key]
 		return cached.duplicate()
 	if _staff_path_cache.size() >= MAX_PATH_CACHE:
-		_staff_path_cache.clear()
+		var keys := _staff_path_cache.keys()
+		for i in keys.size() >> 1:
+			_staff_path_cache.erase(keys[i])
 	var way := sim.grid.find_staff_path(from, to)
 	_staff_path_cache[key] = way.duplicate()
 	return way
