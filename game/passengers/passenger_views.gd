@@ -1446,6 +1446,7 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 	var fade: ClipCrossfade = node.get_meta(&"crossfade")
 	if fade.get_index() != 0:
 		fade.get_parent().move_child(fade, 0)
+	var seat_clip := seat_pose in [StageKinds.Pose.SITTING_DOWN, StageKinds.Pose.STANDING_UP]
 	if changed:
 		node.set_meta(&"clip", clip)
 		if was != "":
@@ -1456,12 +1457,13 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 		if (flags & 16) != 0:
 			var length := player.get_animation(clip).length
 			player.seek(fposmod(ActivityPoses.wash_seconds(sim, p), length), true)
-	var seat_clip := seat_pose in [StageKinds.Pose.SITTING_DOWN, StageKinds.Pose.STANDING_UP]
+		elif not seat_clip:
+			player.seek(0.0, true)
 	if seat_clip and (flags & 1) == 0:
 		var at := maxi(ActivityPoses.clip_ticks(sim, p) - int(info[6]), 0) * SimClock.STEP * base
 		if changed:
 			player.seek(at, true)
-		elif activity != ActivityPoses.Kind.NONE and player.current_animation == clip:
+		elif player.current_animation == clip:
 			var slack := (
 				(SEEK_SLACK_TICKS + (clock.speed_multiplier() if clock != null else 1.0))
 				* SimClock.STEP

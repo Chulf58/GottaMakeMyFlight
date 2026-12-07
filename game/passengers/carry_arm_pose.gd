@@ -70,21 +70,49 @@ const LOOP_THUMB_DEGREES: Array[float] = [-90.0, -90.0]
 ## from 3.3 to 3.4 cm unbent to 1.6 cm (male, -60) and 1.1 cm (female, -40).
 const LOOP_FOLD_DEGREES: Array[float] = [-60.0, -40.0]
 
+## Maximum vertical height above the passenger's feet (body.global_position.y)
+## for a non-stall hard case hand-carry reach or check-in suitcase handoff so
+## arms stay at waist/counter height and never lift bags overhead.
+const MAX_CASE_CARRY_HEIGHT_M := 1.12
+const MAX_CHECKED_HANDOFF_HEIGHT_M := 1.10
+
 
 ## Aims each hand of `body` at its target for the hand-led moves of its bags
 ## now (CarryLeadArms.apply()).
 static func lead_arms(props: CarryOnProps, held: Dictionary, body: Node3D, now: float) -> void:
+	var max_case_y := body.global_position.y + MAX_CASE_CARRY_HEIGHT_M
+	var in_stall := bool(held.get("in_stall", false))
 	var plans := []
 	for bag: Dictionary in held["bags"]:
 		if CarryPlace.leading(bag, now) and bag.has("lead"):
-			plans.append(bag["lead"])
+			var plan: Dictionary = bag["lead"]
+			if (
+				not in_stall
+				and int(bag.get("kind", -1)) == SecurityLooks.Kind.CASE
+				and CarryLead.end_of(bag["home"], bag["carry"]) == CarryLead.End.HELD
+			):
+				var targets: Array = (plan["targets"] as Array).duplicate()
+				var clamped := false
+				for side in 2:
+					var pt := targets[side] as Vector3
+					if pt.y > max_case_y:
+						targets[side] = Vector3(pt.x, max_case_y, pt.z)
+						clamped = true
+				if clamped:
+					plan = plan.duplicate()
+					plan["targets"] = targets
+			plans.append(plan)
 	var checked_hand: int = held.get("checked_hand", -1)
 	var checked_reach: float = held.get("checked_reach", 0.0)
 	if checked_hand >= 0 and checked_reach > 0.0:
 		var weights := [0.0, 0.0]
 		var targets := [Vector3.ZERO, Vector3.ZERO]
 		weights[checked_hand] = checked_reach
-		targets[checked_hand] = held.get("checked_target", Vector3.ZERO)
+		var chk_target: Vector3 = held.get("checked_target", Vector3.ZERO)
+		var max_chk_y := body.global_position.y + MAX_CHECKED_HANDOFF_HEIGHT_M
+		if chk_target.y > max_chk_y:
+			chk_target.y = max_chk_y
+		targets[checked_hand] = chk_target
 		(
 			plans
 			. append(
