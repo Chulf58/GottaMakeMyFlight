@@ -145,7 +145,10 @@ func test_large_offer_full_pipeline_from_draw_to_settlement() -> void:
 			break
 	assert_dict(large_offer).is_not_empty()
 
+	var prev_baggage := desk.baggage
+	desk.baggage = null
 	assert_bool(desk.board.accept(large_offer["id"], flights)).is_true()
+	desk.baggage = prev_baggage
 	var contract := flights.contract_of(large_offer["id"])
 	assert_str(contract["plane_size"]).is_equal(PlaneClasses.LARGE)
 	assert_str(contract["gate"]).is_equal("A")

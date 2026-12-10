@@ -211,7 +211,8 @@ func test_a_save_whose_gate_shrank_below_a_contract_is_refused_while_staged() ->
 		)
 	)
 	assert_bool(_mode.grid.apply(BuildEdit.remove_floor(_medium_cell)).ok).is_true()
-	var board := (_main.get_node("OfferDesk") as OfferDesk).board
+	var desk := _main.get_node("OfferDesk") as OfferDesk
+	var board := desk.board
 	var taken := ""
 	# A new game's runway is small (Runway R9); this case is about the gate's class.
 	_flights.runway.size = PlaneClasses.MEDIUM
@@ -240,7 +241,10 @@ func test_a_save_whose_gate_shrank_below_a_contract_is_refused_while_staged() ->
 		)
 	assert_str(taken).is_not_empty()
 	assert_bool(board.from_snapshot(offers)).is_true()
+	var prev_baggage := desk.baggage
+	desk.baggage = null
 	assert_bool(board.accept(taken, _flights)).is_true()
+	desk.baggage = prev_baggage
 	assert_str(_flights.contract_of(taken)["gate"]).is_equal("A")
 	var wide := _taken()
 	var narrow := wide.duplicate(true)

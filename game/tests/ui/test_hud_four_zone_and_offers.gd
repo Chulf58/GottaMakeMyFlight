@@ -788,7 +788,9 @@ func test_day1_offer_panel_auto_pops_once_and_gates_stretch_card() -> void:
 	assert_bool(panel.is_open()).is_false()
 
 	# Non-fitting stretch offer (runway too small) disables Accept + shows yellow chip;
-	# upgrading runway re-enables Accept and removes the chip.
+	# upgrading runway re-enables Accept and removes the chip (isolated from baggage gate).
+	var prev_baggage := desk.baggage
+	desk.baggage = null
 	var records := TestOfferBoard.day_records(0, [600, 900, 1200])
 	records[1]["plane_size"] = PlaneClasses.MEDIUM
 	records[1]["booked_passengers"] = 30
@@ -808,6 +810,7 @@ func test_day1_offer_panel_auto_pops_once_and_gates_stretch_card() -> void:
 	await _settle()
 	assert_bool(stretch_btn.disabled).is_false()
 	assert_bool(chip.visible).is_false()
+	desk.baggage = prev_baggage
 
 	# Also verify stretch card disables Accept and displays the yellow blocker chip.
 	panel.accept_button("O0N1").pressed.emit()

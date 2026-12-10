@@ -221,11 +221,18 @@ const PEAK_OFFER_CHANCE := 0.65
 const PEAK_FARE_BONUS_PERCENT := 15
 const PEAK_WAVE_MORNING := "morning"
 const PEAK_WAVE_EVENING := "evening"
+const NEEDS_BAG_ROOM_TEXT := "Needs Bag Room & belt"
+const NEEDS_BAGGAGE_CLAIM_TEXT := "Needs Baggage Claim"
+const NEEDS_RAMP_AGENT_TEXT := "Needs Ramp Agent"
 ## With flights to fit to, a day's first FIT_OFFERS offers depart at distinct
 ## slots the gates and runway have room for when free slots allow (decision
 ## airline-offers-pick-1-of-3-side-by-side-spin-away-discard).
 const FIT_OFFERS := 3
 
+## Optional live baggage-readiness callback set by OfferDesk. Returns {} when
+## unwired (unit tests without BaggageSim), or
+## {"bag_room_ok": bool, "claim_ok": bool, "ramp_ok": bool}.
+var baggage_source: Callable
 ## Offers in the order they were drawn.
 var _offers: Array[Dictionary] = []
 ## Dedicated one-off same-day charters in the order they were drawn.
@@ -241,6 +248,11 @@ var _showcase: Dictionary = {}
 ## True while from_snapshot() emits `changed`, so listeners do not treat a load
 ## as a player action that triggers a refill.
 var _loading := false
+
+
+## True when contracts of `plane_size` require working baggage service.
+static func requires_baggage(plane_size: String) -> bool:
+	return plane_size != PlaneClasses.SMALL
 
 
 ## The [lowest, highest] base fee per passenger drawn for `plane_size` at `tier`.
@@ -639,34 +651,74 @@ func expire_charters(now: int, day: int) -> bool:
 	return any
 
 
+## Current baggage-readiness status from `baggage_source`, or {} when unwired.
+func current_baggage_status() -> Dictionary:
+	if not baggage_source.is_valid():
+		return {}
+	return baggage_source.call()
+
+
+## Missing baggage requirement labels for `offer`, or empty when small, ready,
+## or baggage gating is unwired.
+func missing_baggage_tags(offer: Dictionary) -> PackedStringArray:
+	var missing := PackedStringArray()
+	if not requires_baggage(String(offer.get("plane_size", ""))):
+		return missing
+	var status := current_baggage_status()
+	if status.is_empty():
+		return missing
+	if not bool(status.get("bag_room_ok", false)):
+		missing.append(TranslationServer.translate(NEEDS_BAG_ROOM_TEXT))
+	if not bool(status.get("claim_ok", false)):
+		missing.append(TranslationServer.translate(NEEDS_BAGGAGE_CLAIM_TEXT))
+	if not bool(status.get("ramp_ok", false)):
+		missing.append(TranslationServer.translate(NEEDS_RAMP_AGENT_TEXT))
+	return missing
+
+
+## Non-empty refusal reason when `offer` requires baggage service that is not ready.
+func baggage_problem(offer: Dictionary) -> String:
+	var missing := missing_baggage_tags(offer)
+	if missing.is_empty():
+		return ""
+	return ", ".join(missing)
+
+
 ## Turns an open offer or charter into a contract in `sim`. False (with an error)
-## for an unknown or settled offer, or when the sim refuses the terms; a refused
-## offer stays open. Accepting a daily offer immediately closes out any other
-## open daily offers from the same day as DECLINED (1 pick per day).
+## for an unknown or settled offer, or when the sim or baggage gate refuses the
+## terms; a refused offer stays open. Accepting a daily offer immediately closes
+## out any other open daily offers from the same day as DECLINED (1 pick per day).
 func accept(id: String, sim: FlightSim) -> bool:
 	var index := _index_of(id)
 	if index >= 0:
-		if _offers[index]["status"] != OPEN:
-			push_error("OfferBoard.accept: '%s' is not an open offer" % id)
-			return false
-		if not sim.accept_contract(terms_of(_offers[index])):
-			return false
-		_offers[index]["status"] = ACCEPTED
-		var accepted_day: int = _offers[index]["day"]
-		for i in _offers.size():
-			if i != index and _offers[i]["day"] == accepted_day and _offers[i]["status"] == OPEN:
-				_offers[i]["status"] = DECLINED
-		QuitLog.note("offer_accepted")
-		changed.emit()
-		return true
+		return _accept_daily(index, id, sim)
 	var charter_index := _charter_index_of(id)
 	if charter_index < 0 or _charters[charter_index]["status"] != OPEN:
 		push_error("OfferBoard.accept: '%s' is not an open offer" % id)
 		return false
-	if not sim.accept_contract(terms_of(_charters[charter_index])):
+	if (
+		baggage_problem(_charters[charter_index]) != ""
+		or not sim.accept_contract(terms_of(_charters[charter_index]))
+	):
 		return false
 	_charters[charter_index]["status"] = ACCEPTED
 	QuitLog.note("charter_accepted")
+	changed.emit()
+	return true
+
+
+func _accept_daily(index: int, id: String, sim: FlightSim) -> bool:
+	if _offers[index]["status"] != OPEN:
+		push_error("OfferBoard.accept: '%s' is not an open offer" % id)
+		return false
+	if baggage_problem(_offers[index]) != "" or not sim.accept_contract(terms_of(_offers[index])):
+		return false
+	_offers[index]["status"] = ACCEPTED
+	var accepted_day: int = _offers[index]["day"]
+	for i in _offers.size():
+		if i != index and _offers[i]["day"] == accepted_day and _offers[i]["status"] == OPEN:
+			_offers[i]["status"] = DECLINED
+	QuitLog.note("offer_accepted")
 	changed.emit()
 	return true
 
