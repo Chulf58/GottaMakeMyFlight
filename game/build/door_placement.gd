@@ -163,7 +163,7 @@ static func outside_door_problem(grid: BuildGrid, anchor: Vector2i, facing: int)
 
 ## Placement check for a 2x1 Roll-Up Bay Door: both footprint cells must sit on an
 ## exterior terminal wall facing open, unobstructed apron (never landside road or an
-## interior courtyard) with NONE or PLAIN walls along both back edges.
+## interior courtyard) with NONE, PLAIN, or GLASS walls along both back edges.
 static func bay_door_problem(grid: BuildGrid, anchor: Vector2i, facing: int) -> BuildResult:
 	if grid == null:
 		return BuildResult.refused(BuildResult.Reason.NO_FLOOR)
@@ -192,7 +192,7 @@ static func bay_door_problem(grid: BuildGrid, anchor: Vector2i, facing: int) -> 
 		match grid.wall_kind(cell, side):
 			BuildGrid.WallKind.NONE:
 				continue
-			BuildGrid.WallKind.PLAIN:
+			BuildGrid.WallKind.PLAIN, BuildGrid.WallKind.GLASS:
 				var wall_check := grid.validate(BuildEdit.remove_wall(cell, side))
 				if not wall_check.ok:
 					return wall_check
@@ -348,8 +348,9 @@ static func auto_facing(grid: BuildGrid, def_id: StringName, point: Vector3, fal
 
 
 ## The edits that carry out an edit check() accepted, in order. An entrance, exit,
-## or bay door with plain wall(s) on its back edge(s) first removes those walls, which
-## cannot make the door's own placement invalid. Removing one puts the plain walls back
+## or bay door with plain wall(s) (or glass wall(s) for a bay door) on its back
+## edge(s) first removes those walls, which cannot make the door's own placement
+## invalid. Removing one puts the plain walls back
 ## (decision removing-an-exit-or-entrance-door-puts-the-plain-wall-back), so the
 ## terminal stays enclosed; the wall is bought at its price, like any other. Any
 ## other edit is itself.
@@ -364,9 +365,11 @@ static func edits_for(grid: BuildGrid, edit: BuildEdit) -> Array[BuildEdit]:
 		return plan
 	if edit.kind != BuildEdit.Kind.PLACE_OBJECT or not BuildCatalog.is_any_door(edit.def_id):
 		return plan
+	var is_bay := BuildCatalog.is_bay_door(edit.def_id)
 	var remove_walls: Array[BuildEdit] = []
 	for edge: Array in door_edges(edit.def_id, edit.cell, edit.facing):
-		if grid.wall_kind(edge[0], edge[1]) == BuildGrid.WallKind.PLAIN:
+		var kind := grid.wall_kind(edge[0], edge[1])
+		if kind == BuildGrid.WallKind.PLAIN or (is_bay and kind == BuildGrid.WallKind.GLASS):
 			remove_walls.append(BuildEdit.remove_wall(edge[0], edge[1]))
 	for i in range(remove_walls.size() - 1, -1, -1):
 		plan.push_front(remove_walls[i])

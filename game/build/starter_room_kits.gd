@@ -385,8 +385,10 @@ static func plan(
 		for edge: Array in bay["edges"]:
 			var key := _edge_key(edge[0], edge[1])
 			bay_keys[key] = true
-			if grid != null and grid.wall_kind(edge[0], edge[1]) == BuildGrid.WallKind.PLAIN:
-				edits.append(BuildEdit.remove_wall(edge[0], edge[1]))
+			if grid != null:
+				var kind := grid.wall_kind(edge[0], edge[1])
+				if kind == BuildGrid.WallKind.PLAIN or kind == BuildGrid.WallKind.GLASS:
+					edits.append(BuildEdit.remove_wall(edge[0], edge[1]))
 	for edge in RoomTool.perimeter_edges(rect):
 		var cell: Vector2i = edge[0]
 		var side: int = edge[1]

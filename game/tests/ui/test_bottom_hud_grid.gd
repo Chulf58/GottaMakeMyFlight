@@ -399,7 +399,7 @@ func test_status_card_moves_above_tray_on_open_and_drops_back_on_close() -> void
 		float(VIEW.y) - (BuildMenu.MARGIN + BuildMenu.BAR_H + BuildMenu.GAP)
 	)
 	assert_float(_menu.stack_top()).is_equal(float(VIEW.y) - closed_rect.position.y)
-	_mode.set_tool(BuildMode.Tool.FLOOR)
+	_mode.set_tool(BuildMode.Tool.INFO_DESK)
 	await _settle()
 	assert_bool(_menu.is_tray_open()).is_true()
 	assert_float(_menu.tray_height()).is_equal(BuildMenu.TRAY_H)
@@ -414,7 +414,7 @@ func test_status_card_moves_above_tray_on_open_and_drops_back_on_close() -> void
 	assert_float(_menu.status_card().get_global_rect().end.y).is_equal(
 		_menu.tray().get_global_rect().position.y - float(HudLayout.GAP)
 	)
-	_mode.set_tool(BuildMode.Tool.FLOOR)
+	_mode.set_tool(BuildMode.Tool.INFO_DESK)
 	await _settle()
 	assert_float(_menu.tray_height()).is_equal(BuildMenu.TRAY_H)
 	assert_float(_menu.tray().size.y).is_equal(BuildMenu.TRAY_H)
