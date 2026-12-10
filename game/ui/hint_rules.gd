@@ -211,6 +211,7 @@ static func read_world(sim: PassengerSim, hiring_roles: Array) -> Dictionary:
 		"arches": sim.layout.security_lanes.arches.size(),
 		"gate_desks": sim.layout.gate_desks.size(),
 		"seats": sim.layout.seats.size(),
+		"seatless_gates": GateCapacity.seatless_gates(sim),
 		"shortage_roles": _shortage_roles(sim),
 		"hiring_roles": hiring_roles,
 		"max_toilet_need": toilet,

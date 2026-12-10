@@ -130,6 +130,8 @@ var _shown_revision := -1
 ## The no-route cause read at _scanned_tick; -1 means none kept.
 var _route_causes: Array[Dictionary] = []
 var _gate_causes: Array[Dictionary] = []
+var _gate_seat_causes: Array[Dictionary] = []
+var _gate_seating_key: Array = []
 var _staff_causes: Array[Dictionary] = []
 var _ramp_causes: Array[Dictionary] = []
 var _security_causes: Array[Dictionary] = []
@@ -203,6 +205,8 @@ func reset() -> void:
 	_late_key = []
 	_late_causes.clear()
 	_late_flight = ""
+	_gate_seat_causes.clear()
+	_gate_seating_key = []
 	_security_causes.clear()
 	_security_key = []
 	_scanned_tick = -1
@@ -218,13 +222,23 @@ func refresh() -> void:
 		return
 	_dirty.refresh()
 	var tick_advanced := sim.tick != _scanned_tick
+	var seat_key := [
+		sim.get_instance_id(),
+		sim.env_revision,
+		TranslationServer.get_locale(),
+	]
 	if tick_advanced:
 		_scanned_tick = sim.tick
 		scans += 1
 		_route_causes = AlertSources.no_route(sim)
 		_gate_causes = AlertSources.gate_full(sim)
+		_gate_seat_causes = AlertSources.gate_seating(sim)
+		_gate_seating_key = seat_key
 		_staff_causes = AlertSources.closed_stations(sim)
 		_ramp_causes = AlertSources.ramp(sim, baggage, ramp_dispatch)
+	elif seat_key != _gate_seating_key:
+		_gate_seating_key = seat_key
+		_gate_seat_causes = AlertSources.gate_seating(sim)
 	var resolved_flights := flights if flights != null else sim.flights
 	var sec_key := [
 		sim.get_instance_id(),
@@ -244,6 +258,7 @@ func refresh() -> void:
 	causes.append_array(AlertSources.queue_full(sim))
 	causes.append_array(_route_causes)
 	causes.append_array(_gate_causes)
+	causes.append_array(_gate_seat_causes)
 	causes.append_array(_staff_causes)
 	causes.append_array(_ramp_causes)
 	causes.append_array(_security_causes)
@@ -617,6 +632,10 @@ func _sync_cards() -> void:
 		var detail := card.find_child("Detail", true, false) as Label
 		if alert.get("subtle", false):
 			title.theme_type_variation = &"HudCardName"
+		elif alert.get("amber", false):
+			title.theme_type_variation = &"HudAttentionText"
+		else:
+			title.theme_type_variation = &"HudProblemText"
 		if title.text != alert["title"] or detail.text != alert["detail"]:
 			_heights.erase(card.get_instance_id())
 		title.text = alert["title"]
@@ -893,6 +912,7 @@ func _retranslate() -> void:
 				(child as Control).tooltip_text = tr("Click to look at it")
 	_heights.clear()
 	_security_key = []
+	_gate_seating_key = []
 	_layout_dirty = true
 	if sim != null:
 		_scanned_tick = -1

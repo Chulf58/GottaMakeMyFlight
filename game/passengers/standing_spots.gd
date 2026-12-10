@@ -155,6 +155,48 @@ static func lattice_in(c: int) -> Array[int]:
 	return out
 
 
+## Walkable passenger-side cells of gate desk `desk` (front cells first,
+## else any passable cardinal neighbour of its footprint).
+static func desk_passenger_cells(grid: BuildGrid, desk: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var record := grid.get_object(desk)
+	if record.is_empty():
+		return out
+	var footprint := GateDesks.desk_footprint(grid, desk)
+	var facing := int(record.get("facing", 0))
+	var front := BuildObjectDef.rotate_offset(Vector2i(0, 1), facing)
+	var front_side := BuildGrid.SIDE_STEP.find(front)
+	for cell in footprint:
+		var adj := cell + front
+		if (
+			not footprint.has(adj)
+			and grid.in_bounds(adj)
+			and grid.is_passenger_cell(adj)
+			and _open_desk_edge(grid, cell, front_side)
+			and not out.has(adj)
+		):
+			out.append(adj)
+	if not out.is_empty():
+		return out
+	for cell in footprint:
+		for side in BuildGrid.SIDE_STEP.size():
+			var adj := cell + BuildGrid.SIDE_STEP[side]
+			if (
+				not footprint.has(adj)
+				and grid.in_bounds(adj)
+				and grid.is_passenger_cell(adj)
+				and _open_desk_edge(grid, cell, side)
+				and not out.has(adj)
+			):
+				out.append(adj)
+	return out
+
+
+static func _open_desk_edge(grid: BuildGrid, cell: Vector2i, side: int) -> bool:
+	var kind := grid.wall_kind(cell, side)
+	return kind == BuildGrid.WallKind.NONE or kind == BuildGrid.WallKind.DOOR
+
+
 ## Derives the spots from the sim's grid and layout, and the route regions
 ## claims are filtered by. Claims are kept; the sim drops the ones whose spot
 ## is gone (drop_invalid()).
@@ -170,9 +212,14 @@ func rebuild(sim: PassengerSim) -> void:
 	for seat in layout.seats:
 		if not seeds.has(seat["front"]):
 			seeds.append(seat["front"])
-	if seeds.is_empty():
-		for door in layout.exits:
-			seeds.append(layout.door_cell(grid, door))
+	for door in layout.exits:
+		var door_cell := layout.door_cell(grid, door)
+		if not seeds.has(door_cell):
+			seeds.append(door_cell)
+	for desk: int in layout.gate_desk_ids.values():
+		for cell in desk_passenger_cells(grid, desk):
+			if not seeds.has(cell):
+				seeds.append(cell)
 	var components := _doorless_components(grid)
 	var trusted := _trusted_components(sim, components)
 	var depth := _walk_airside(grid, seeds, -1, components, trusted)
@@ -535,6 +582,9 @@ static func _trusted_components(sim: PassengerSim, components: Dictionary) -> Di
 		anchors.append(seat["front"])
 	for door in layout.exits:
 		anchors.append(layout.door_cell(grid, door))
+	for desk: int in layout.gate_desk_ids.values():
+		for cell in desk_passenger_cells(grid, desk):
+			anchors.append(cell)
 	# A scanner trusts its exit side only when it separates an unsafe entry
 	# side from a different exit side: one in the entrance hall, or inside an
 	# isolated landside lobby, trusts nothing.

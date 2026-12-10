@@ -121,6 +121,8 @@ func test_with_bs_seats_taken_a_b_passenger_stands_near_b_not_on_a_free_a_seat()
 	for p in filler:
 		_settle(p)
 	var seated_at_b := filler.filter(func(p: Passenger) -> bool: return p.seat_object == _row_b)
+	while _world.clock.tick < 2450:
+		_world.step()
 	var extra := _at_gate(FLIGHT_B)
 	_settle(extra)
 	var near := _steps_from_b(extra)
@@ -137,12 +139,16 @@ func test_with_bs_seats_taken_a_b_passenger_stands_near_b_not_on_a_free_a_seat()
 
 
 func test_standing_lowers_mood_against_a_seated_control() -> void:
+	while _world.clock.tick < 2000:
+		_world.step()
 	var seated: Array[Passenger] = []
 	for i in 3:
 		seated.append(_at_gate(FLIGHT_B))
 	for p in seated:
 		_settle(p)
-	var standing := _at_gate(FLIGHT_B)
+	while _world.clock.tick < 2450:
+		_world.step()
+	var standing := _at_gate(FLIGHT_B, EXIT_B + Vector2i(-4, 6))
 	_settle(standing)
 	assert_int(standing.stage).is_equal(Passenger.Stage.STANDING)
 	for p in seated + [standing]:

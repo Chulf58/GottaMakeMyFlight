@@ -200,7 +200,7 @@ func wants_relief(p: Passenger) -> bool:
 ## always drop in; extended-reach detours and gate waiters only do so for the
 ## spontaneous GATE_BROWSE_PERCENT cohort.
 func wants_browse(p: Passenger) -> bool:
-	if BoredomSim.is_bored(p) or not _may_start(p):
+	if BoredomSim.is_bored(p) or PassengerSim.is_annoyed(p) or not _may_start(p):
 		return false
 	var walking := (
 		p.is_moving()
@@ -232,6 +232,8 @@ func plan_visit(p: Passenger, browsing := false) -> Dictionary:
 	if not CafeSim.START_STAGES.has(p.stage):
 		return {}
 	if StageKinds.visit_facility(_sim, p) != StageKinds.Facility.NONE:
+		return {}
+	if browsing and PassengerSim.is_annoyed(p):
 		return {}
 	refresh()
 	var wish := WishTable.NONE if browsing else wish_of(p)

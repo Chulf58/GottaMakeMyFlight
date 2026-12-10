@@ -98,6 +98,8 @@ extends RefCounted
 ## claim_carousel, has_claimed_bag, and CLAIMED_BAG thoughts; v44 refused.
 ## 46: Starter Bus Stop pickup stages (TO_BUS_PICKUP, WAIT_BUS_PICKUP) and
 ## wants_bus_pickup; v45 refused.
+## 47: NO_SEATS and ANNOYED thoughts and expanded MARK_COUNT = 7
+## (PassengerThoughts); v46 refused.
 
 
 ## JSON-safe state for a save (PassengerSim.to_snapshot()). Reads only: it

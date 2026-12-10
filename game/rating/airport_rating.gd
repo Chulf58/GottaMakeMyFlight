@@ -44,6 +44,8 @@ signal changed
 
 ## 2: the incident adjustments ("adjustments"); version 1 is refused.
 const SAVE_VERSION := 3
+## Cozy extra rating mood drag for passengers who finish while Annoyed (< 35 mood).
+const ANNOYED_RATING_PENALTY := 12
 
 @export var clock: SimClock
 @export var flights: FlightSim
@@ -366,6 +368,12 @@ func _on_doors_closed(flight_id: String) -> void:
 	note_doors_closed(flight_id, clock.tick)
 
 
+## Mood fed into the 3-day rating for a finished passenger: annoyed passengers
+## (< PassengerSim.ANNOYED_MOOD) carry a gentle extra drag.
+static func effective_mood(mood: int) -> int:
+	return maxi(mood - ANNOYED_RATING_PENALTY, 0) if mood < PassengerSim.ANNOYED_MOOD else mood
+
+
 func _on_outcome(id: int, made: bool) -> void:
 	var p := passengers.get_passenger(id)
 	if p == null:
@@ -373,14 +381,14 @@ func _on_outcome(id: int, made: bool) -> void:
 		return
 	if p.is_arriving():
 		return
-	record_passenger(passengers.tick, made, p.mood)
+	record_passenger(passengers.tick, made, effective_mood(p.mood))
 
 
 func _on_arrival_finished(id: int) -> void:
 	var p := passengers.get_passenger(id)
 	if p == null or not p.is_arriving():
 		return
-	record_arrival_mood(passengers.tick, p.mood)
+	record_arrival_mood(passengers.tick, effective_mood(p.mood))
 
 
 func _on_arrival_missed(_flight_id: String) -> void:

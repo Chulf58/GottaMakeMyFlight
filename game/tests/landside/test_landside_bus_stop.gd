@@ -217,7 +217,7 @@ func test_arriving_bus_pickup_waiters_collected_while_curb_berths_blocked() -> v
 func test_save_game_v57_round_trip_with_active_bus_stop_and_views_interpolation() -> void:
 	assert_int(SaveGame.SAVE_VERSION).is_equal(57)
 	assert_int(LandsideSnapshot.SAVE_VERSION).is_equal(15)
-	assert_int(PassengerSim.SAVE_VERSION).is_equal(46)
+	assert_int(PassengerSim.SAVE_VERSION).is_equal(47)
 
 	_main = SaveTestKit.boot(self, 77057)
 	SaveTestKit.start_airport(_main)

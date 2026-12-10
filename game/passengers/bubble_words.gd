@@ -48,4 +48,5 @@ class Words:
 			tr("Oversized shampoo!", "speech bubble"),
 			tr("Too much liquid!", "speech bubble"),
 			tr("Forgot my water bottle!", "speech bubble"),
+			tr("Annoyed", "speech bubble"),
 		]

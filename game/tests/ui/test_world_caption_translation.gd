@@ -169,6 +169,7 @@ func test_every_speech_bubble_text_has_a_translation() -> void:
 		"Oversized shampoo!",
 		"Too much liquid!",
 		"Forgot my water bottle!",
+		"Annoyed",
 	]
 	assert_array(BubbleWords.msgids()).contains_exactly_in_any_order(sim_texts)
 	assert_str(BubbleWords.say("")).is_equal("")

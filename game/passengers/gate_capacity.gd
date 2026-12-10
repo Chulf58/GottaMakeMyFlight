@@ -28,6 +28,9 @@ extends RefCounted
 ## a copy (copy()), every competing station at once, whenever the free room
 ## could run out before the passenger it forecasts is cleared (scarce()).
 
+const DISTANT_MIN_SIT_TICKS := 40
+const DISTANT_RETURN_MARGIN_TICKS := 60
+
 ## Passenger id -> the key of the gate seat reserved for it (TerminalLayout).
 var seats := {}
 ## A copy for SecurityForecast holds its own claims and its sim.
@@ -143,7 +146,8 @@ func reserve(host: Object, p: Passenger, from: Vector2i) -> bool:
 	var held := {}
 	for key: String in seats.values():
 		held[key] = true
-	var free := []
+	var free_near := []
+	var free_distant := []
 	for seat in sim.layout.seats:
 		if taken.has(seat["key"]) or held.has(seat["key"]):
 			continue
@@ -154,10 +158,20 @@ func reserve(host: Object, p: Passenger, from: Vector2i) -> bool:
 			continue
 		var reach := GateReach.cells_from(seat["cell"], near)
 		if near.is_empty() or reach <= GateReach.NEAR_CELLS:
-			free.append([reach, Passenger.octile_mm(from, seat["front"]), free.size(), seat["key"]])
-	if not free.is_empty():
-		free.sort()
-		seats[p.id] = free[0][3]
+			free_near.append(
+				[reach, Passenger.octile_mm(from, seat["front"]), free_near.size(), seat["key"]]
+			)
+		elif can_borrow_distant(sim, p, from, seat, host.tick):
+			free_distant.append(
+				[Passenger.octile_mm(from, seat["front"]), reach, free_distant.size(), seat["key"]]
+			)
+	if not free_near.is_empty():
+		free_near.sort()
+		seats[p.id] = free_near[0][3]
+		return true
+	if not free_distant.is_empty():
+		free_distant.sort()
+		seats[p.id] = free_distant[0][3]
 		return true
 	var roller := ParkRecovery.has_roller(p)
 	var open := spots.first_free(from, near, roller)
@@ -237,6 +251,14 @@ func on_cleared(sim: PassengerSim, p: Passenger) -> void:
 	if sim.tick < p.boarding_tick:
 		var seat := _reserved_seat(sim, p)
 		if not seat.is_empty():
+			if (
+				is_distant_seat(sim, p, seat["cell"])
+				and not can_borrow_distant(sim, p, p.at, seat, sim.tick)
+			):
+				seats.erase(p.id)
+				p.stage_tick = sim.tick
+				to_spot(sim, p)
+				return
 			# Round the other chair fronts, in at its own (GateRowWalk).
 			var to_seat: Array[Vector2i] = [p.at]
 			if p.at != seat["front"]:
@@ -250,6 +272,8 @@ func on_cleared(sim: PassengerSim, p: Passenger) -> void:
 			if not to_spot.is_empty():
 				sim.standing.claim(p.id, spot, ParkRecovery.has_roller(p))
 				p.set_path(to_spot)
+				if not PassengerGates.gate_cells(sim, p).is_empty() or sim.layout.seats.is_empty():
+					PassengerThoughts.no_seats(p, sim.tick)
 				return
 	seats.erase(p.id)
 	sim.standing.unreserve(p.id)
@@ -507,7 +531,8 @@ static func claim_seat(sim: PassengerSim, p: Passenger) -> bool:
 	var held := {}
 	for key: String in sim.gates.seats.values():
 		held[key] = true
-	var free: Array = []
+	var free_near: Array = []
+	var free_distant: Array = []
 	for seat in sim.layout.seats:
 		if sim._seat_claims.has(seat["key"]) or held.has(seat["key"]):
 			continue
@@ -515,11 +540,25 @@ static func claim_seat(sim: PassengerSim, p: Passenger) -> bool:
 			continue
 		var reach := GateReach.cells_from(seat["cell"], near)
 		if near.is_empty() or reach <= GateReach.NEAR_CELLS:
-			free.append([reach, Passenger.octile_mm(p.at, seat["front"]), free.size(), seat])
-	free.sort()
-	for i in mini(free.size(), PassengerSim.SEAT_TRIES):
-		var seat: Dictionary = free[i][3]
+			free_near.append(
+				[reach, Passenger.octile_mm(p.at, seat["front"]), free_near.size(), seat]
+			)
+		elif can_borrow_distant(sim, p, p.at, seat, sim.tick):
+			free_distant.append(
+				[Passenger.octile_mm(p.at, seat["front"]), reach, free_distant.size(), seat]
+			)
+	free_near.sort()
+	for i in mini(free_near.size(), PassengerSim.SEAT_TRIES):
+		var seat: Dictionary = free_near[i][3]
 		# Round the other chair fronts, in at its own (GateRowWalk).
+		var path := GateRowWalk.path(sim, p.at, seat["front"], seat["cell"])
+		if path.is_empty():
+			continue
+		_take_seat(sim, p, seat, path)
+		return true
+	free_distant.sort()
+	for i in mini(free_distant.size(), PassengerSim.SEAT_TRIES):
+		var seat: Dictionary = free_distant[i][3]
 		var path := GateRowWalk.path(sim, p.at, seat["front"], seat["cell"])
 		if path.is_empty():
 			continue
@@ -533,11 +572,14 @@ static func claim_seat(sim: PassengerSim, p: Passenger) -> bool:
 static func _claim_spot(sim: PassengerSim, p: Passenger) -> int:
 	var tries := 0
 	var roller := ParkRecovery.has_roller(p)
-	for spot in sim.standing.free_nearest(p.at, PassengerGates.gate_cells(sim, p), roller):
+	var near := PassengerGates.gate_cells(sim, p)
+	for spot in sim.standing.free_nearest(p.at, near, roller):
 		var path := _path(sim, p.at, sim.standing.cell_of(spot))
 		if not path.is_empty():
 			sim.standing.claim(p.id, spot, roller)
 			p.set_path(path)
+			if not near.is_empty() or sim.layout.seats.is_empty():
+				PassengerThoughts.no_seats(p, sim.tick)
 			return spot
 		tries += 1
 		if tries >= StandingSpots.TRIES:
@@ -554,6 +596,157 @@ static func _take_seat(sim: PassengerSim, p: Passenger, seat: Dictionary, path: 
 	var cells: Array[Vector2i] = []
 	cells.assign(path)
 	p.set_path(cells)
+	if is_distant_seat(sim, p, seat["cell"]):
+		PassengerThoughts.no_seats(p, sim.tick)
+
+
+static func nearby_seat_count_for_cells(sim: PassengerSim, anchors: Array[Vector2i]) -> int:
+	if sim == null or sim.layout == null or anchors.is_empty():
+		return 0
+	var count := 0
+	for seat in sim.layout.seats:
+		if GateReach.cells_from(seat["cell"], anchors) <= GateReach.NEAR_CELLS:
+			count += 1
+	return count
+
+
+static func nearby_seat_count_for_desk(sim: PassengerSim, desk_id: int) -> int:
+	if sim == null or sim.grid == null:
+		return 0
+	return nearby_seat_count_for_cells(sim, GateDesks.desk_footprint(sim.grid, desk_id))
+
+
+static func nearby_seat_count_for_gate(sim: PassengerSim, gate: String) -> int:
+	if sim == null or sim.layout == null or not sim.layout.by_gate:
+		return 0
+	var anchors: Array[Vector2i] = []
+	anchors.assign(sim.layout.gate_desks.get(gate, []))
+	return nearby_seat_count_for_cells(sim, anchors)
+
+
+static func free_nearby_seat_count_for_gate(sim: PassengerSim, gate: String) -> int:
+	if sim == null or sim.layout == null or not sim.layout.by_gate:
+		return 0
+	var anchors: Array[Vector2i] = []
+	anchors.assign(sim.layout.gate_desks.get(gate, []))
+	if anchors.is_empty():
+		return 0
+	var held := {}
+	for key: String in sim.gates.seats.values():
+		held[key] = true
+	var count := 0
+	for seat in sim.layout.seats:
+		if GateReach.cells_from(seat["cell"], anchors) > GateReach.NEAR_CELLS:
+			continue
+		if sim._seat_claims.has(seat["key"]) or held.has(seat["key"]):
+			continue
+		count += 1
+	return count
+
+
+static func seatless_gates(sim: PassengerSim) -> Array[String]:
+	var out: Array[String] = []
+	if sim == null or sim.layout == null or not sim.layout.by_gate:
+		return out
+	var gates: Array[String] = []
+	for gate: String in sim.layout.gate_desks:
+		gates.append(gate)
+	gates.sort()
+	for gate in gates:
+		if nearby_seat_count_for_gate(sim, gate) == 0:
+			out.append(gate)
+	return out
+
+
+static func is_distant_seat(sim: PassengerSim, p: Passenger, seat_cell: Vector2i) -> bool:
+	if seat_cell == Passenger.NO_CELL:
+		return false
+	var near := PassengerGates.gate_cells(sim, p)
+	return not near.is_empty() and GateReach.cells_from(seat_cell, near) > GateReach.NEAR_CELLS
+
+
+static func should_leave_distant_seat(sim: PassengerSim, p: Passenger) -> bool:
+	if p.seat_object == 0 or not is_distant_seat(sim, p, p.seat_cell):
+		return false
+	var wake_tick := p.boarding_tick - distant_return_ticks(sim, p, p.seat_front)
+	return sim.tick >= wake_tick
+
+
+static func can_borrow_distant(
+	sim: PassengerSim, p: Passenger, from: Vector2i, seat: Dictionary, current_tick: int
+) -> bool:
+	var seat_front: Vector2i = seat["front"]
+	var to_seat := _walk_ticks_between(sim, from, seat_front)
+	var wake_tick := p.boarding_tick - distant_return_ticks(sim, p, seat_front)
+	return current_tick + to_seat + PassengerSim.SIT_DOWN_TICKS + DISTANT_MIN_SIT_TICKS < wake_tick
+
+
+static func distant_return_ticks(sim: PassengerSim, p: Passenger, seat_front: Vector2i) -> int:
+	var target := _own_gate_cell(sim, p, seat_front)
+	if target == Passenger.NO_CELL:
+		return 0
+	return (
+		ParkRecovery.stand_up_ticks(p)
+		+ _walk_ticks_between(sim, seat_front, target)
+		+ DISTANT_RETURN_MARGIN_TICKS
+	)
+
+
+static func _own_gate_cell(sim: PassengerSim, p: Passenger, from: Vector2i) -> Vector2i:
+	if not sim.layout.by_gate:
+		return Passenger.NO_CELL
+	var gate := sim.flights.flight_gate(p.flight_id)
+	var desk := int(sim.layout.gate_desk_ids.get(gate, 0))
+	var primary: Array[Vector2i] = []
+	if desk != 0:
+		primary = StandingSpots.desk_passenger_cells(sim.grid, desk)
+	var doors: Array[Vector2i] = []
+	for exit_id: int in sim.layout.exit_gates:
+		if sim.layout.exit_gates[exit_id] == gate:
+			var door := sim.layout.door_cell(sim.grid, exit_id)
+			if (
+				sim.grid.in_bounds(door)
+				and sim.grid.is_passenger_cell(door)
+				and not doors.has(door)
+			):
+				doors.append(door)
+	var best := _best_routable_cell(sim, from, primary)
+	if best == Passenger.NO_CELL:
+		best = _best_routable_cell(sim, from, doors)
+	if best != Passenger.NO_CELL:
+		return best
+	var fallback := primary if not primary.is_empty() else doors
+	var best_mm := 1 << 60
+	for cell in fallback:
+		var mm := Passenger.octile_mm(from, cell)
+		if mm < best_mm:
+			best_mm = mm
+			best = cell
+	return best
+
+
+static func _best_routable_cell(
+	sim: PassengerSim, from: Vector2i, cells: Array[Vector2i]
+) -> Vector2i:
+	var best := Passenger.NO_CELL
+	var best_mm := JourneyForecast.NEVER_MM
+	for cell in cells:
+		if sim.routes == null:
+			return cell
+		var mm := sim.routes.walk_mm(from, cell)
+		if mm < best_mm:
+			best_mm = mm
+			best = cell
+	return best
+
+
+static func _walk_ticks_between(sim: PassengerSim, from: Vector2i, to: Vector2i) -> int:
+	if from == to:
+		return 0
+	var mm := sim.routes.walk_mm(from, to) if sim.routes != null else JourneyForecast.NEVER_MM
+	if mm >= JourneyForecast.NEVER_MM:
+		mm = Passenger.octile_mm(from, to)
+	return JourneyForecast.walk_ticks(mm)
 
 
 ## A path from `from` to `to`, [from] when they are one cell.

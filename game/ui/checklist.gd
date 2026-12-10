@@ -199,7 +199,20 @@ static func gap_lines(world: Dictionary, seats: int, lock_texts: Dictionary) -> 
 			)
 		else:
 			out.append(line(_gap_text(cause), false, why, action))
-	if seats == 0:
+	var seatless: Array = world.get("seatless_gates", [])
+	if not seatless.is_empty():
+		for gate in seatless:
+			out.append(
+				line(
+					TranslationServer.translate("Place seats near Gate {gate}").format(
+						{"gate": String(gate)}
+					),
+					false,
+					TranslationServer.translate("Keeps waiting passengers comfortable."),
+					{"kind": "tool", "tool": BuildMode.Tool.SEATS}
+				)
+			)
+	elif seats == 0:
 		out.append(
 			line(
 				TranslationServer.translate("Place Seats near the gate (Operations)"),

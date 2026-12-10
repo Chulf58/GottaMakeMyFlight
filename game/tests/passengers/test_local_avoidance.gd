@@ -565,7 +565,7 @@ func test_exclusions_return_zero() -> void:
 
 
 func test_snap_parity_and_save_version_45() -> void:
-	assert_int(PassengerSim.SAVE_VERSION).is_equal(46)
+	assert_int(PassengerSim.SAVE_VERSION).is_equal(47)
 	var land := LandsideTestWorld.make(null, [], 127)
 	_extra_worlds.append(land)
 	var views := PassengerTestWorld.views()

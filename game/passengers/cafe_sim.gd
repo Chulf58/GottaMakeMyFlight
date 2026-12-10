@@ -314,6 +314,8 @@ func plan_visit(p: Passenger, browsing := false) -> Dictionary:
 		or StageKinds.visit_facility(_sim, p) != StageKinds.Facility.NONE
 	):
 		return {}
+	if browsing and PassengerSim.is_annoyed(p):
+		return {}
 	refresh()
 	# The nearest venue whose whole visit fits: a restaurant that would not
 	# fit does not stop a guest from taking a stall or cafe further away.
@@ -343,7 +345,7 @@ func wants_food(p: Passenger) -> bool:
 ## may always drop in; extended-reach detours and gate waiters only do so for
 ## the spontaneous GATE_BROWSE_PERCENT cohort.
 func wants_browse(p: Passenger) -> bool:
-	if p.hunger >= HUNGRY_AT or not _may_start(p):
+	if p.hunger >= HUNGRY_AT or PassengerSim.is_annoyed(p) or not _may_start(p):
 		return false
 	var walking := (
 		p.is_moving()
