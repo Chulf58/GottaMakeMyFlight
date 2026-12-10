@@ -10149,3 +10149,239 @@ msgstr ""
 #: ui/alert_sources.gd
 msgid "Place a One-Way Exit door on the divider wall for deboarding passengers"
 msgstr ""
+
+#: build/build_words.gd
+msgctxt "door tool, mid-sentence"
+msgid "double entrance"
+msgstr ""
+
+#: build/build_words.gd
+msgctxt "item name, mid-sentence"
+msgid "double entrance"
+msgstr ""
+
+#: economy/offer_board.gd
+msgid "Needs Bag Room & belt"
+msgstr ""
+
+#: economy/offer_board.gd
+msgid "Needs Baggage Claim"
+msgstr ""
+
+#: economy/offer_board.gd
+msgid "Needs Ramp Agent"
+msgstr ""
+
+#: passengers/bubble_words.gd
+msgctxt "speech bubble"
+msgid "Annoyed"
+msgstr ""
+
+#: passengers/passenger_thoughts.gd
+msgid "Getting pretty annoyed with this wait"
+msgstr ""
+
+#: passengers/passenger_thoughts.gd
+msgid "My suitcase never came out!"
+msgstr ""
+
+#: passengers/passenger_thoughts.gd
+msgid "No seats near my gate"
+msgstr ""
+
+#: passengers/passenger_thoughts.gd
+msgid "Overweight bag at check-in..."
+msgstr ""
+
+#: passengers/passenger_thoughts.gd
+msgid "Passport mix-up at the counter..."
+msgstr ""
+
+#: passengers/passenger_thoughts.gd
+msgid "Seat dispute slowing down check-in..."
+msgstr ""
+
+#: ui/alert_sources.gd
+msgid "Gate {gate} needs seats"
+msgstr ""
+
+#: ui/alert_sources.gd
+msgid "{count} passenger has no seats near Gate {gate} · place Seats"
+msgid_plural "{count} passengers have no seats near Gate {gate} · place Seats"
+msgstr[0] ""
+msgstr[1] ""
+
+#: ui/alert_sources.gd
+msgid "{count} passenger waiting without a seat at Gate {gate} · add Seats"
+msgid_plural "{count} passengers waiting without a seat at Gate {gate} · add Seats"
+msgstr[0] ""
+msgstr[1] ""
+
+#: ui/alert_stack.gd
+msgid "Click to hire a ramp agent"
+msgstr ""
+
+#: ui/build_menu_catalog.gd
+msgctxt "build menu"
+msgid "Double entrance"
+msgstr ""
+
+#: ui/built_item_card.gd
+msgid "Seats nearby: {count}"
+msgstr ""
+
+#: ui/checklist.gd
+msgid "Place seats near Gate {gate}"
+msgstr ""
+
+#: ui/credits_dialog.gd
+msgid "Credits"
+msgstr ""
+
+#: ui/credits_dialog.gd
+msgid "Credits & Licenses"
+msgstr ""
+
+#: ui/credits_dialog.gd
+msgid "Licenses"
+msgstr ""
+
+#: ui/display_words.gd
+msgctxt "item name"
+msgid "Double entrance"
+msgstr ""
+
+#: ui/flight_planner.gd
+msgid "Click a flight to move it or end its contract, or drag it to another gate. Active flights move from tomorrow."
+msgstr ""
+
+#: ui/flight_planner.gd
+msgid "Current future gate (tomorrow+)"
+msgstr ""
+
+#: ui/flight_planner.gd
+msgid "Move future days to:"
+msgstr ""
+
+#: ui/flight_planner.gd
+#: ui/planner_drag.gd
+msgid "Today's flight is active at {today}; future days use {future}."
+msgstr ""
+
+#: ui/flight_planner.gd
+msgid "Tomorrow → Gate {gate}"
+msgstr ""
+
+#: ui/flight_planner.gd
+msgid "Tomorrow → Remote {stand}"
+msgstr ""
+
+#: ui/flight_planner.gd
+msgid "Tomorrow → Remote {stand} (Bus {bus})"
+msgstr ""
+
+#: ui/flight_planner.gd
+msgid "→ Gate {gate} tomorrow"
+msgstr ""
+
+#: ui/flight_planner.gd
+msgid "→ Remote {stand} (Bus {bus}) tomorrow"
+msgstr ""
+
+#: ui/flight_planner.gd
+msgid "→ Remote {stand} tomorrow"
+msgstr ""
+
+#: ui/flight_planner.gd
+msgid "→ {gate}"
+msgstr ""
+
+#: ui/flight_planner.gd
+#: ui/planner_drag.gd
+msgctxt "remote stand name"
+msgid "Remote {gate}"
+msgstr ""
+
+#: ui/flight_result_panel.gd
+msgid "Bags missed: {count}"
+msgstr ""
+
+#: ui/flight_result_panel.gd
+msgid "Bags missed: {count} ({cause})"
+msgstr ""
+
+#: ui/flight_result_panel.gd
+msgid "Belt broken"
+msgstr ""
+
+#: ui/flight_result_panel.gd
+msgid "No ramp agent"
+msgstr ""
+
+#: ui/flight_result_panel.gd
+msgid "Too slow"
+msgstr ""
+
+#: ui/game_menu.gd
+msgid "Could not start the hitch log in {path}"
+msgstr ""
+
+#: ui/game_menu.gd
+msgid "Hitch log"
+msgstr ""
+
+#: ui/game_menu.gd
+msgid "Records subsystem timings whenever a frame takes longer than 33 ms, never what you click or type. The file stays on this computer and nothing is sent."
+msgstr ""
+
+#: ui/game_menu.gd
+msgid "Weather"
+msgstr ""
+
+#: ui/item_info.gd
+msgid "A wide sliding glass entrance. Passengers come in here from the road and car parks."
+msgstr ""
+
+#: ui/item_info.gd
+msgid "Place it on a 2-tile outer edge of the terminal, facing in."
+msgstr ""
+
+#: ui/item_info.gd
+msgid "Replaces plain or glass outer walls. Keep the spots in front clear."
+msgstr ""
+
+#: ui/mood_overlay.gd
+msgid "green fine, amber low, red annoyed (<35) or waiting long"
+msgstr ""
+
+#: ui/mood_overlay.gd
+msgid "{count} passenger annoyed"
+msgid_plural "{count} passengers annoyed"
+msgstr[0] ""
+msgstr[1] ""
+
+#: ui/passenger_inspect.gd
+msgid "Annoyed"
+msgstr ""
+
+#: ui/passenger_inspect.gd
+msgid "Mood: {mood}% (Annoyed)"
+msgstr ""
+
+#: ui/room_panel.gd
+msgid "Bag carts {count}"
+msgstr ""
+
+#: ui/room_panel.gd
+msgid "Needs a baggage cart"
+msgstr ""
+
+#: ui/stage_words.gd
+msgctxt "passenger activity"
+msgid "Waiting for bus"
+msgstr ""
+
+#: ui/stage_words.gd
+msgctxt "passenger activity"
+msgid "Walking to bus stop"
+msgstr ""
