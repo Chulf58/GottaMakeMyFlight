@@ -134,6 +134,22 @@ func test_a_jammed_curb_delays_passengers_against_an_uncongested_control() -> vo
 	var control := LandsideTestWorld.make(null, [], 5)
 	var jammed := LandsideTestWorld.make(LandsideTestWorld.with_berths(1), [], 5)
 	for world in [control, jammed]:
+		(
+			assert_bool(
+				(
+					world
+					. world
+					. grid
+					. apply(
+						BuildEdit.place_object(
+							&"checkin_desk", Vector2i(8, 11) + LandKit.FIRST_SITE, 0
+						)
+					)
+					. ok
+				)
+			)
+			. is_true()
+		)
 		world.schedule(64)
 		var doors: int = world.world.flights.doors_close_tick(PassengerTestWorld.FLIGHT)
 		while world.released.size() < 64 and world.sim.tick < doors:

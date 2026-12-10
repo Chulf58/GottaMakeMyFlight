@@ -461,3 +461,20 @@ static func arms_off(props: CarryOnProps, body: Node3D) -> void:
 	var stoop: CarryStoop = rig["stoop"]
 	for list: Array in [stoop.targets, stoop.sides, stoop.weights, stoop.keeps, stoop.drops]:
 		list.clear()
+
+
+## Widens a 0.55x two-bag shoulder tote's strap arch smoothly as CarryPlace
+## eases clear -> 0.0 onto the shoulder before k = 1.0 so Arm.L clears it.
+static func fit_pickup_strap(
+	props: CarryOnProps, bag: Dictionary, node: Node3D, scale_by: float, now: float
+) -> void:
+	if (
+		scale_by >= 0.999
+		or not CarryPlace.leading(bag, now)
+		or int(bag.get("was", -1)) / 4 == SecurityLooks.Home.HAND
+	):
+		return
+	var share := smoothstep(0.82, 0.98, CarryPlace.progress_of(bag, now))
+	if share > 0.0:
+		var len_now := props._reach_of(node, SecurityLooks.Kind.SHOULDER)
+		props._set_reach(node, SecurityLooks.Kind.SHOULDER, len_now, scale_by, 0.0, share)
