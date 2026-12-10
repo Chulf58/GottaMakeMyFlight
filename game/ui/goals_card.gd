@@ -3,7 +3,8 @@ extends PanelContainer
 ## LeftColumn card displaying the 3 active Airport Goals with live progress
 ## counters and cash rewards. Yields while the airport is closed or while
 ## ChecklistCard (StaffPanel) is visible, and auto-collapses to a 1-line header
-## pill whenever DeparturesBoard is open on compact viewports (<= 620 px high).
+## pill whenever DeparturesBoard is open on compact viewports (<= 620 px high)
+## or when LeftColumn.column_room() cannot fit its expanded height.
 
 const COMPACT_VIEWPORT_H := 620.0
 const FADED_ALPHA := HudLayout.GHOST_FADED_ALPHA
@@ -36,6 +37,10 @@ var _manual_collapsed := false
 var _auto_collapsed := false
 var _auto_override := false
 var _last_departures_open := false
+var _last_compact := false
+var _expanded_h := 0.0
+var _chrome_h := 0.0
+var _row_heights: Dictionary = {}
 var _goals_dirty := true
 var _rows_dirty := true
 var _header_dirty := true
@@ -108,6 +113,7 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	LeftColumn.follow(self)
 	sync()
 	_sync_compact_size()
 	LeftColumn.follow(self)
@@ -174,6 +180,8 @@ func sync() -> void:
 		_goals_dirty = false
 		if _cached_entries != _rendered_entries:
 			_rows_dirty = true
+			if _cached_entries.size() != _rendered_entries.size() and _chrome_h > 0.0:
+				_expanded_h = _estimated_expanded_height(_cached_entries)
 
 	var opened := flights != null and flights.opened_tick >= 0
 	var checklist_up := staff_panel != null and staff_panel.is_checklist_visible()
@@ -183,14 +191,38 @@ func sync() -> void:
 	if not should_show:
 		return
 
+	if not is_collapsed() and not _rows_dirty and not _has_unlaid_autowrap():
+		var expanded := get_combined_minimum_size().y
+		if expanded > 0.0:
+			_expanded_h = expanded
+			_chrome_h = maxf(0.0, expanded - _rows.get_combined_minimum_size().y)
+			for i in mini(_rendered_entries.size(), _rows.get_child_count()):
+				var row := _rows.get_child(i) as Control
+				if row != null:
+					_row_heights[str(_rendered_entries[i]["id"])] = (
+						row.get_combined_minimum_size().y
+					)
+
 	var vp := get_viewport()
 	var viewport_h := vp.get_visible_rect().size.y if vp != null else 864.0
 	var departures_open := departures_board != null and departures_board.is_panel_visible()
-	if departures_open != _last_departures_open:
+	var compact_viewport := departures_open and viewport_h <= COMPACT_VIEWPORT_H
+	var tight := false
+	if (_rows_dirty or _has_unlaid_autowrap()) and is_inside_tree():
+		tight = _last_compact and not compact_viewport
+	elif vp != null and is_inside_tree() and _expanded_h > 0.0:
+		var tree := get_tree()
+		var card_y := LeftColumn.natural_card_top(tree)
+		var avail_h := LeftColumn.column_room(
+			tree, card_y, vp.get_visible_rect().size, _build_menu()
+		)
+		tight = avail_h < _expanded_h
+	var compact := compact_viewport or tight
+	if departures_open != _last_departures_open or compact != _last_compact:
 		_last_departures_open = departures_open
+		_last_compact = compact
 		_auto_override = false
 		_header_dirty = true
-	var compact := departures_open and viewport_h <= COMPACT_VIEWPORT_H
 	var next_auto := compact and not _auto_override
 	if next_auto != _auto_collapsed:
 		_auto_collapsed = next_auto
@@ -236,6 +268,29 @@ func _sync_compact_size() -> void:
 		_syncing_size = true
 		reset_size()
 		_syncing_size = false
+
+
+func _build_menu() -> BuildMenu:
+	if departures_board != null and departures_board.menu != null:
+		return departures_board.menu
+	return get_node_or_null("../../BuildMenu") as BuildMenu
+
+
+func _estimated_expanded_height(entries: Array[Dictionary]) -> float:
+	if entries.is_empty():
+		return 0.0
+	if _chrome_h <= 0.0:
+		return _expanded_h
+	var fallback := 44.0
+	if not _row_heights.is_empty():
+		var total := 0.0
+		for h: float in _row_heights.values():
+			total += h
+		fallback = total / float(_row_heights.size())
+	var rows_h := float(maxi(0, entries.size() - 1)) * float(_rows.get_theme_constant("separation"))
+	for entry in entries:
+		rows_h += float(_row_heights.get(str(entry["id"]), fallback))
+	return _chrome_h + rows_h
 
 
 func _has_unlaid_autowrap() -> bool:
