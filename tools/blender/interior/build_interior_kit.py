@@ -51,6 +51,7 @@ POST_HALF = 0.08
 POST_INSET_HALF = 0.075
 DOOR_W = 0.8
 DOOR_H = 2.2
+DOUBLE_DOOR_W = 1.70
 
 # Material name -> (atlas png, columns, rows). Glass uses its own gradient texture.
 ATLASES = {
@@ -343,6 +344,71 @@ def build_wall_door(root, c):
         box("Door_Leaf_%s_Glass" % side, (-lw + st, -0.008, z0 + 0.08), (lw - st, 0.008, z1 - st), "glass", leaf, c)
 
 
+def build_double_entrance_door(root, c):
+    """Build a 2x1 automatic telescoping sliding glass entrance door (2.0 m wall, 1.70 m clear opening)."""
+    hw = DOUBLE_DOOR_W / 2.0  # 0.85 m -> 1.70 m clear opening
+    frame_outer = hw + 0.04  # 0.89 m -> 0.11 m outer wall jambs to [-1.0, +1.0]
+
+    # Outer wall piers matching neighboring build_wall shells seamlessly on [-1.0, +1.0].
+    for side, x0, x1 in (("L", -1.0, -frame_outer), ("R", frame_outer, 1.0)):
+        box("Entrance_Skirting_" + side, (x0, -TRIM_T / 2.0, 0.0), (x1, TRIM_T / 2.0, SKIRTING_H), "trim", root, c)
+        box("Entrance_Wainscot_" + side, (x0, -WAINSCOT_T / 2.0, SKIRTING_H), (x1, WAINSCOT_T / 2.0, WAINSCOT_TOP), "wood", root, c)
+        box("Entrance_Rail_" + side, (x0, -TRIM_T / 2.0, WAINSCOT_TOP), (x1, TRIM_T / 2.0, WAINSCOT_RAIL_TOP), "trim", root, c)
+        box("Entrance_Jamb_" + side, (x0, -WALL_T / 2.0, WAINSCOT_RAIL_TOP), (x1, WALL_T / 2.0, DOOR_H + 0.04), "wall", root, c)
+
+    box("Entrance_Lintel", (-1.0, -WALL_T / 2.0, DOOR_H + 0.04), (1.0, WALL_T / 2.0, WALL_H - 0.06), "wall", root, c)
+    box("Entrance_Cap", (-1.0, -TRIM_T / 2.0, WALL_H - 0.06), (1.0, TRIM_T / 2.0, WALL_H), "trim", root, c)
+
+    # Dark-slate outer structural frame + brushed aluminum inner reveal framing the 1.70 m x 2.20 m opening.
+    for side, s in (("L", -1.0), ("R", 1.0)):
+        fx0, fx1 = sorted((s * (hw + 0.014), s * frame_outer))
+        rx0, rx1 = sorted((s * hw, s * (hw + 0.014)))
+        box("Door_Frame_" + side, (fx0, -0.080, 0.0), (fx1, 0.080, DOOR_H + 0.04), "frame", root, c, bevel=0.004)
+        box("Door_Reveal_" + side, (rx0, -0.078, 0.008), (rx1, 0.078, DOOR_H + 0.014), "metal", root, c)
+    box("Door_Frame_Top", (-frame_outer, -0.080, DOOR_H + 0.014), (frame_outer, 0.080, DOOR_H + 0.04), "frame", root, c, bevel=0.004)
+    box("Door_Reveal_Top", (-hw, -0.078, DOOR_H), (hw, 0.078, DOOR_H + 0.014), "metal", root, c)
+
+    # Flush metallic threshold + low-profile exterior/interior entrance mats (<= 7 mm so feet never clip).
+    box("Door_Threshold", (-hw, -0.080, 0.0), (hw, 0.080, 0.008), "metal", root, c)
+    box("Entrance_Mat_Ext", (-0.82, 0.080, 0.0), (0.82, 0.21, 0.005), "dark", root, c)
+    box("Entrance_Mat_Stripe", (-0.80, 0.19, 0.005), (0.80, 0.21, 0.007), "blue", root, c)
+    box("Entrance_Mat_Int", (-0.82, -0.18, 0.0), (0.82, -0.080, 0.005), "dark", root, c)
+
+    # Exterior street-side (+Y Blender / -Z Godot) transom canopy & overhead automatic motion-sensor bar.
+    box("Entrance_Canopy_Deck", (-0.90, 0.06, 2.26), (0.90, 0.34, 2.38), "frame", root, c, bevel=0.015)
+    box("Entrance_Canopy_Fascia", (-0.88, 0.32, 2.28), (0.88, 0.355, 2.36), "metal", root, c)
+    box("Entrance_Canopy_Stripe", (-0.82, 0.355, 2.30), (0.82, 0.365, 2.34), "blue", root, c)
+    for side, s in (("L", -1.0), ("R", 1.0)):
+        bx0, bx1 = sorted((s * 0.74, s * 0.78))
+        box("Entrance_Canopy_Bracket_" + side, (bx0, 0.06, 2.38), (bx1, 0.28, 2.44), "metal", root, c)
+    box("Entrance_Sensor_Ext", (-0.20, 0.10, 2.205), (0.20, 0.17, 2.26), "dark", root, c, bevel=0.004)
+    box("Entrance_Sensor_Ext_Lens", (-0.12, 0.17, 2.22), (0.12, 0.176, 2.245), "lamp_green", root, c)
+
+    # Interior (-Y Blender / +Z Godot) sliding track housing & sensor bar (clears |y| <= 0.08 walls/posts).
+    box("Door_Track", (-1.29, -0.168, 2.24), (1.29, -0.085, 2.36), "frame", root, c, bevel=0.01)
+    box("Door_Track_Stripe", (-0.90, -0.172, 2.28), (0.90, -0.168, 2.32), "blue", root, c)
+    box("Entrance_Sensor_Int", (-0.20, -0.176, 2.205), (0.20, -0.155, 2.26), "dark", root, c, bevel=0.004)
+    box("Entrance_Sensor_Int_Lens", (-0.12, -0.181, 2.22), (0.12, -0.176, 2.245), "lamp_green", root, c)
+
+    # Two wide 2-stage telescoping sliding glass leaves parked clear of [-0.85, +0.85] on the interior track.
+    for side, sign in (("L", -1.0), ("R", 1.0)):
+        leaf = bpy.data.objects.new("Door_Leaf_" + side, None)
+        c.objects.link(leaf)
+        leaf.parent = root
+        leaf.empty_display_size = 0.2
+        leaf.location = (sign * 1.07, -0.130, 0.0)
+        lw = 0.22
+        z0, z1, st = 0.02, DOOR_H + 0.03, 0.036
+        for stage, (y0, y1, bar_pal) in (("Back", (-0.002, 0.022, "metal")), ("Front", (-0.032, -0.008, "blue"))):
+            ym = (y0 + y1) / 2.0
+            box("Door_Leaf_%s_%s_StileA" % (side, stage), (-lw, y0, z0), (-lw + st, y1, z1), "metal", leaf, c)
+            box("Door_Leaf_%s_%s_StileB" % (side, stage), (lw - st, y0, z0), (lw, y1, z1), "metal", leaf, c)
+            box("Door_Leaf_%s_%s_RailLow" % (side, stage), (-lw + st, y0, z0), (lw - st, y1, z0 + 0.10), "metal", leaf, c)
+            box("Door_Leaf_%s_%s_RailTop" % (side, stage), (-lw + st, y0, z1 - 0.05), (lw - st, y1, z1), "metal", leaf, c)
+            box("Door_Leaf_%s_%s_CrashBar" % (side, stage), (-lw + st, y0 - 0.002, 1.00), (lw - st, y1 + 0.002, 1.05), bar_pal, leaf, c)
+            box("Door_Leaf_%s_%s_Glass" % (side, stage), (-lw + st, ym - 0.007, z0 + 0.10), (lw - st, ym + 0.007, z1 - 0.05), "glass", leaf, c)
+
+
 def build_checkin_desk(root, c):
     # Left cell (x < 0): the counter the passenger stands in front of (interaction cell).
     box("Desk_ToeKick", (-0.88, -0.33, 0), (-0.06, 0.38, 0.08), "dark", root, c)
@@ -466,6 +532,7 @@ PIECES = {
     "wall_post": (build_wall_post, "edge", (-0.08, -0.08, 0.0), (0.08, 0.08, WALL_H + 0.04)),
     "wall_glass": (build_wall_glass, "edge", (-0.5, -0.07, 0.0), (0.5, 0.07, WALL_H)),
     "wall_door": (build_wall_door, "edge", (-0.86, -0.15, 0.0), (0.86, 0.075, WALL_H)),
+    "double_entrance_door": (build_double_entrance_door, "edge", (-1.29, -0.181, 0.0), (1.29, 0.365, WALL_H)),
     "checkin_desk": (build_checkin_desk, (2, 1), (-0.92, -0.42, 0.0), (0.92, 0.50, 1.78)),
     "security_scanner": (
         build_security_scanner, (1, 2), (-SCANNER_OUTER, -0.92, 0.0), (SCANNER_OUTER, 0.92, 2.42),
@@ -478,11 +545,15 @@ KEEP_SEPARATE = ("Door_Leaf_", "Screen_Face", "Sign_Face")
 # Required nodes in each written file, beyond <Piece>_ROOT and <Piece>_Body.
 EXTRA_NODES = {
     "wall_door": ["Door_Leaf_L", "Door_Leaf_L_Mesh", "Door_Leaf_R", "Door_Leaf_R_Mesh"],
+    "double_entrance_door": ["Door_Leaf_L", "Door_Leaf_L_Mesh", "Door_Leaf_R", "Door_Leaf_R_Mesh"],
     "checkin_desk": ["Sign_Face"],
     "info_screen": ["Screen_Face", "Screen_Face_Mesh"],
 }
 # Godot-frame translations of the animated nodes (open-parked door leaves).
 NODE_TRANSLATIONS = {"Door_Leaf_L": (-0.61, 0.0, 0.12), "Door_Leaf_R": (0.61, 0.0, 0.12)}
+PIECE_NODE_TRANSLATIONS = {
+    "double_entrance_door": {"Door_Leaf_L": (-1.07, 0.0, 0.13), "Door_Leaf_R": (1.07, 0.0, 0.13)},
+}
 
 
 def join_static(root, c, piece):
@@ -596,7 +667,8 @@ def verify_written(piece, out):
     root_node = by_name.get(piece_title(piece) + "_ROOT", {})
     if any(abs(a) > 1e-6 for a in root_node.get("translation", [0, 0, 0])) or "rotation" in root_node:
         fail("%s: root node is not at the origin unrotated: %s" % (piece, root_node))
-    for name, t in NODE_TRANSLATIONS.items():
+    translations = PIECE_NODE_TRANSLATIONS.get(piece, NODE_TRANSLATIONS)
+    for name, t in translations.items():
         if name in by_name and max(abs(a - b) for a, b in zip(by_name[name].get("translation", [0, 0, 0]), t)) > 1e-4:
             fail("%s: %s translation %s, expected %s" % (piece, name, by_name[name].get("translation"), t))
     bad = [m for m in mats if m not in ATLASES]
