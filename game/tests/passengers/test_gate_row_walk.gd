@@ -79,19 +79,42 @@ func test_a_guest_turns_in_square_at_its_own_front() -> void:
 
 
 func test_no_cost_along_a_walled_outer_row() -> void:
-	var grid := _world.sim.grid
+	var grid := BuildGrid.new()
+	ReferenceTerminal.build(grid)
+	var door_id := grid.object_at(ReferenceTerminal.AIRSIDE_EXIT_CELL)
+	assert_bool(grid.apply(BuildEdit.remove_object(door_id)).ok).is_true()
+	(
+		assert_bool(
+			(
+				grid
+				. apply(
+					BuildEdit.place_wall(
+						Vector2i(
+							ReferenceTerminal.AIRSIDE_EXIT_CELL.x, ReferenceTerminal.DIVIDER_Y
+						),
+						BuildGrid.Side.NORTH
+					)
+				)
+				. ok
+			)
+		)
+		. is_true()
+	)
+	var walled := PassengerTestWorld.make(grid, FlightSim.schedule_starts(0))
+	walled.run_to(10)
 	# Control: the outer row in front of these fronts runs along a wall.
 	for x in range(WALLED_START.x + 1, WALLED_FRONT.x + 1):
 		var outer := Vector2i(x, WALLED_FRONT.y) - SEAT_STEP
 		assert_int(grid.wall_kind(outer, BuildGrid.Side.SOUTH)).is_not_equal(
 			BuildGrid.WallKind.NONE
 		)
-	var fronts := GateRowWalk.costly_fronts(_world.sim, WALLED_FRONT)
+	var fronts := GateRowWalk.costly_fronts(walled.sim, WALLED_FRONT)
 	for x in range(WALLED_START.x + 1, WALLED_FRONT.x):
 		assert_bool(Vector2i(x, WALLED_FRONT.y) in fronts).is_false()
 	var plain := grid.find_path(WALLED_START, WALLED_FRONT)
-	var walk := GateRowWalk.path(_world.sim, WALLED_START, WALLED_FRONT, WALLED_FRONT + SEAT_STEP)
+	var walk := GateRowWalk.path(walled.sim, WALLED_START, WALLED_FRONT, WALLED_FRONT + SEAT_STEP)
 	assert_array(walk).is_equal(plain)
+	walled.free_all()
 
 
 func test_the_cost_is_off_for_the_seats_own_front() -> void:

@@ -2014,14 +2014,19 @@ func _push_attach_pose(
 		"active": true,
 	}
 	var next_pos := cur_pos.move_toward(target_pos, max_catchup_m)
-	var cart_xf := shuttle.pose_at(int(_tick()), grid)
+	var bag_sim := _baggage()
+	var cur_tick := bag_sim.tick if bag_sim != null else int(_tick())
+	var cart_xf := shuttle.pose_at(cur_tick, grid)
 	var cleared := _clamp_clear_of_cart(next_pos, cart_xf, 0.38)
-	if (
-		cleared != next_pos
-		and cleared.distance_to(cur_pos) <= 0.95
-		and not BaggageShuttle.segment_hits_wall(grid, cur_pos, cleared, false)
-	):
-		next_pos = cleared
+	if cleared != next_pos and not BaggageShuttle.segment_hits_wall(grid, cur_pos, cleared, false):
+		if cleared.distance_to(cur_pos) <= 0.95:
+			next_pos = cleared
+		else:
+			var step_cleared := _clamp_clear_of_cart(
+				cur_pos.move_toward(cleared, max_catchup_m), cart_xf, 0.38
+			)
+			if not BaggageShuttle.segment_hits_wall(grid, cur_pos, step_cleared, false):
+				next_pos = step_cleared
 	next_pos.y = BaggageShuttle.ground_y(grid, next_pos)
 	var dir := Vector2(next_pos.x - cur_pos.x, next_pos.z - cur_pos.z)
 	var yaw := atan2(dir.x, dir.y) if dir.length_squared() > 1e-5 else float(target_pose["yaw"])
@@ -2086,13 +2091,18 @@ func _shuttle_pose(m: StaffMember, snap := false) -> Dictionary:
 		or shuttle.phase == BaggageShuttle.Phase.UNLOADING
 		or shuttle.phase == BaggageShuttle.Phase.RETURNING
 	)
-	var same_phase := int(app.get("phase", -1)) == shuttle.phase
+	var prev_phase := int(app.get("phase", -1))
+	var same_phase := prev_phase == shuttle.phase
+	var unloading_to_returning := (
+		prev_phase == BaggageShuttle.Phase.UNLOADING
+		and shuttle.phase == BaggageShuttle.Phase.RETURNING
+	)
 	var max_track := 3.5 if shuttle.phase == BaggageShuttle.Phase.OUTBOUND else 0.95
 	if (
 		push_phase
 		and not hits_wall
 		and tracking
-		and same_phase
+		and (same_phase or unloading_to_returning)
 		and cur_pos.distance_to(target_pos) <= max_track
 	):
 		_set_ramp_tracking(m.id, shuttle)

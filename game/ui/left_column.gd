@@ -132,6 +132,22 @@ static func card_top(tree: SceneTree) -> float:
 	return list.global_position.y + list.get_combined_minimum_size().y + HudLayout.GAP
 
 
+## The y a card would take if any clipped DeparturesPanel were at its full
+## unclipped height, so tight-room checks do not flip while the list yields.
+static func natural_card_top(tree: SceneTree) -> float:
+	var top := card_top(tree)
+	if tree == null:
+		return top
+	var list := tree.get_first_node_in_group(LIST_GROUP) as Control
+	if list == null or not list.is_visible_in_tree():
+		return top
+	var scroll := list.find_child("RowsScroll", true, false) as Control
+	var rows := list.find_child("Rows", true, false) as Control
+	if scroll != null and rows != null:
+		top += maxf(0.0, rows.get_combined_minimum_size().y - scroll.custom_minimum_size.y)
+	return top
+
+
 ## The y a first-time hint card takes now: under any visible checklist card
 ## (CARD_GROUP), or at card_top() when none is showing.
 static func hint_top(tree: SceneTree) -> float:
@@ -179,6 +195,43 @@ static func room_below(top: float, layer: Vector2, bar_width: float) -> float:
 	return maxf(0.0, bottom - top)
 
 
+## The height a card at `top` may take in `layer` while clearing BottomDocks,
+## any bottom-left floor card, and any open BuildMenu tray/status or bottom stack
+## overlapping the column horizontally.
+static func column_room(
+	tree: SceneTree, top: float, layer: Vector2, menu: BuildMenu = null
+) -> float:
+	var bar_w := (
+		menu.bar().get_combined_minimum_size().x * menu.scale.x
+		if menu != null and is_instance_valid(menu) and menu.bar() != null
+		else 0.0
+	)
+	var floor_y := top + room_below(top, layer, bar_w)
+	var col_left := float(HudLayout.MARGIN)
+	var col_right := col_left + float(HudLayout.LIST_W) + float(HudLayout.GAP)
+	if menu != null and is_instance_valid(menu):
+		var controls: Array[Control] = []
+		if menu.is_tray_open() and menu.tray() != null:
+			controls.append(menu.tray())
+		if menu.status_card() != null:
+			controls.append(menu.status_card())
+		for ctrl in controls:
+			if not ctrl.is_visible_in_tree():
+				continue
+			var rect := ctrl.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, ctrl.size)
+			if rect.end.x > col_left and rect.position.x < col_right:
+				floor_y = minf(floor_y, rect.position.y - float(HudLayout.GAP))
+	if tree != null:
+		for node in tree.get_nodes_in_group(BottomDocks.BOTTOM_STACK_GROUP):
+			var ctrl := node as Control
+			if ctrl == null or not ctrl.is_visible_in_tree():
+				continue
+			var rect := ctrl.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, ctrl.size)
+			if rect.end.x > col_left and rect.position.x < col_right:
+				floor_y = minf(floor_y, rect.position.y - float(HudLayout.GAP))
+	return maxf(0.0, floor_y - top)
+
+
 ## The height the departures list may take: the room under the toggles, less what
 ## the cards under it need while showing and the gaps between.
 static func list_room(tree: SceneTree, layer: Vector2, bar_width: float) -> float:
@@ -198,7 +251,13 @@ static func list_room(tree: SceneTree, layer: Vector2, bar_width: float) -> floa
 	var need := card_need + hint_need
 	if card_need > 0.0 and hint_need > 0.0:
 		need += HudLayout.GAP
-	var room := room_below(list_top(tree), layer, bar_width)
+	var list_node := tree.get_first_node_in_group(LIST_GROUP)
+	var board := list_node.get_parent() as DeparturesBoard if list_node != null else null
+	var menu := board.menu if board != null else null
+	var top := list_top(tree)
+	var room := (
+		column_room(tree, top, layer, menu) if menu != null else room_below(top, layer, bar_width)
+	)
 	if need > 0.0:
 		room -= need + HudLayout.GAP
 	return maxf(0.0, room)

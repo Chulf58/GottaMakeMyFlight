@@ -72,7 +72,7 @@ func test_one_bag_lies_still_at_every_gate_chair_and_facing() -> void:
 			for anchor in [Vector2i(11, 3), Vector2i(14, 3), Vector2i(11, 6), Vector2i(14, 6)]:
 				var id := grid.object_at(anchor + at)
 				assert_bool(grid.apply(BuildEdit.remove_object(id)).ok).is_true()
-			var row := PassengerTestWorld.place(grid, &"seat_row", Vector2i(13, 5) + at, facing)
+			var row := PassengerTestWorld.place(grid, &"seat_row", Vector2i(10, 5) + at, facing)
 			_world = PassengerTestWorld.make(grid, FlightSim.schedule_starts(0))
 			_world.run_to(10)
 			_attach_views()
@@ -85,11 +85,10 @@ func test_one_bag_lies_still_at_every_gate_chair_and_facing() -> void:
 				. override_failure_message("no seat %d of the row facing %d" % [index, facing])
 				. is_false()
 			)
-			if seat.is_empty():
-				continue
-			var got := await _gate_sit(seat)
-			_check("gate facing %d chair %d" % [facing, index], got, 1)
-			runs += 1
+			if not seat.is_empty():
+				var got := await _gate_sit(seat)
+				_check("gate facing %d chair %d" % [facing, index], got, 1)
+				runs += 1
 			after_test()
 	assert_int(runs).is_equal(12)
 

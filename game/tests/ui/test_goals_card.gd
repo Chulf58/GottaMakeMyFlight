@@ -222,14 +222,82 @@ func test_compact_viewport_auto_collapse_and_zero_overlaps_across_layouts() -> v
 		assert_bool(card_rect.intersects(depart_panel.get_global_rect())).is_false()
 		assert_bool(card_rect.intersects(bar.get_global_rect())).is_false()
 		assert_bool(card_rect.intersects(build_menu.tray().get_global_rect())).is_false()
+		assert_bool(card.is_auto_collapsed()).is_equal(layout == Vector2i(1280, 720))
 		runway_card.open()
 		await _settle()
 		var sheet := _main.find_child("RunwaySheet", true, false) as Control
 		assert_bool(card_rect.intersects(sheet.get_global_rect())).is_false()
 		runway_card.close()
+		if layout == Vector2i(1280, 720):
+			card.toggle_button().pressed.emit()
+			await _settle()
+			assert_bool(card.is_collapsed()).is_false()
 		build_menu.press_category(0)
+		await _settle()
+		assert_bool(card.is_auto_collapsed()).is_false()
+		assert_bool(card.is_collapsed()).is_false()
 		board.set_shown(false)
 		await _settle()
+
+
+func test_goal_count_change_in_tight_layout_neither_flickers_nor_wipes_manual_expand() -> void:
+	await _prepare_open_without_checklist()
+	var card := _hud.find_child("AirportGoalsCard", false, false) as AirportGoalsCard
+	var board := _hud.find_child("DeparturesBoard", false, false) as DeparturesBoard
+	var build_menu := _main.get_node("BuildMenu") as BuildMenu
+	var goals := _main.get_node("AirportGoals") as AirportGoals
+	var flights := _main.get_node("FlightSim") as FlightSim
+	var contract_terms := TestFlightContracts.terms("EXTRA1", 900)
+	contract_terms["plane_size"] = PlaneClasses.SMALL
+	contract_terms["booked_passengers"] = 6
+	contract_terms["destination"] = "Paris"
+	assert_bool(flights.accept_contract(contract_terms)).is_true()
+	board.refresh()
+	_port.size = Vector2i(1280, 720)
+	board.set_shown(true)
+	build_menu.press_category(0)
+	await _settle()
+	assert_bool(card.is_auto_collapsed()).is_true()
+	assert_bool(card.is_collapsed()).is_true()
+
+	# Shrink active goals 3 -> 2 while auto-collapsed: 2 rows still exceed room, never flickers open.
+	var snap := goals.to_snapshot()
+	var orig_ids := (snap["active_ids"] as Array).duplicate()
+	assert_int(orig_ids.size()).is_equal(3)
+	snap["active_ids"] = orig_ids.slice(0, 2)
+	assert_bool(goals.from_snapshot(snap)).is_true()
+	assert_bool(card.is_collapsed()).is_true()
+	assert_bool(card.rows_container().visible).is_false()
+	await _settle(1)
+	assert_bool(card.is_collapsed()).is_true()
+	assert_bool(card.rows_container().visible).is_false()
+	await _settle(2)
+	assert_bool(card.is_collapsed()).is_true()
+
+	# Restore 3 goals, manually expand, then shrink 3 -> 2: manual expand survives.
+	snap["active_ids"] = orig_ids
+	assert_bool(goals.from_snapshot(snap)).is_true()
+	await _settle()
+	card.toggle_button().pressed.emit()
+	await _settle()
+	assert_bool(card.is_collapsed()).is_false()
+	assert_bool(card._auto_override).is_true()
+
+	snap["active_ids"] = orig_ids.slice(0, 2)
+	assert_bool(goals.from_snapshot(snap)).is_true()
+	await _settle(1)
+	assert_bool(card._auto_override).is_true()
+	assert_bool(card.is_collapsed()).is_false()
+	await _settle(2)
+	assert_bool(card._auto_override).is_true()
+	assert_bool(card.is_collapsed()).is_false()
+
+	snap["active_ids"] = orig_ids
+	assert_bool(goals.from_snapshot(snap)).is_true()
+	build_menu.press_category(0)
+	board.set_shown(false)
+	_port.size = LAYOUTS[1]
+	await _settle()
 
 
 func test_first_show_and_row_updates_keep_compact_height() -> void:
