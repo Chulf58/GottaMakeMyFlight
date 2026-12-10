@@ -33,6 +33,7 @@ enum Kind {
 	CURB_TIMEOUT,
 	CLAIMED_BAG,
 	BAG_LOST,
+	SLOW_CHECKIN,
 }
 
 ## The most thoughts a passenger keeps; a new one drops the oldest.
@@ -68,6 +69,13 @@ const AT_FACILITY := [
 	Kind.SECURITY_ALARM,
 	Kind.SECURITY_LIQUIDS,
 	Kind.FAST_TRACK,
+	Kind.SLOW_CHECKIN,
+]
+
+const SLOW_CHECKIN_THOUGHTS: Array[String] = [
+	"Overweight bag at check-in...",
+	"Passport mix-up at the counter...",
+	"Seat dispute slowing down check-in...",
 ]
 
 const _KIND := 0
@@ -207,6 +215,10 @@ static func text_of(kind: Kind, value: int) -> String:
 			return TranslationServer.translate("Got my suitcase!")
 		Kind.BAG_LOST:
 			return TranslationServer.translate("My suitcase never came out!")
+		Kind.SLOW_CHECKIN:
+			if value >= 0 and value < SLOW_CHECKIN_THOUGHTS.size():
+				return TranslationServer.translate(SLOW_CHECKIN_THOUGHTS[value])
+			return TranslationServer.translate(SLOW_CHECKIN_THOUGHTS[0])
 	return TranslationServer.translate("Nice decor here")
 
 
@@ -228,6 +240,8 @@ static func sound(kind: int, facility: int, value: int) -> bool:
 		return false
 	if kind == Kind.SECURITY_ALARM or kind == Kind.SECURITY_LIQUIDS:
 		return SecuritySearchReasons.thought_msgid(kind == Kind.SECURITY_ALARM, value) != ""
+	if kind == Kind.SLOW_CHECKIN:
+		return value >= 0 and value < SLOW_CHECKIN_THOUGHTS.size()
 	return value >= 0 if kind == Kind.LONG_QUEUE else value == 0
 
 
@@ -308,4 +322,7 @@ class Words:
 			tr("Gave up waiting for a taxi"),
 			tr("Got my suitcase!"),
 			tr("My suitcase never came out!"),
+			tr("Overweight bag at check-in..."),
+			tr("Passport mix-up at the counter..."),
+			tr("Seat dispute slowing down check-in..."),
 		]

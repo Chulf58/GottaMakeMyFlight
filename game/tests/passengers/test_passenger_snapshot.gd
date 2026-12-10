@@ -68,10 +68,10 @@ func test_mid_queue_save_load_plays_out_identically_through_doors_close() -> voi
 	assert_int(_a.sim.pending_spawns()).is_greater(0)
 	_b = _load(_save(_a))
 	assert_str(_b.signature()).is_equal(_a.signature())
-	var doors := _a.flights.doors_close_tick(PassengerTestWorld.FLIGHT)
+	var pushback := _a.flights.state_start(PassengerTestWorld.FLIGHT, FlightSim.State.PUSHBACK)
 	var differing := 0
 	var first_bad := -1
-	while _a.clock.tick <= doors:
+	while _a.clock.tick <= pushback:
 		_a.step()
 		_b.step()
 		if _a.signature() != _b.signature():

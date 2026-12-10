@@ -18,6 +18,10 @@ extends RefCounted
 ## walk (estimate()): a lane admits about every 29 ticks, unpack included
 ## (TestSecurityTierBalance's stream).
 const LANE_ARCH_TICKS := 20
+const SLOW_CHECKIN_SALT := 0x6C8B4F02
+const SLOW_CHECKIN_ONE_IN := 9
+const SWITCH_MARGIN_TICKS := 40
+const SWITCH_CHECK_TICKS := 10
 
 
 ## Passengers in front of a newcomer to `station`: its lane, holding area and
@@ -109,8 +113,37 @@ static func step(sim: PassengerSim, station: int) -> void:
 	if front.at != cells[0] or front.is_moving():
 		return
 	q["serving"] = front.id
-	front.service_end = sim.tick + _checkin_ticks(sim, station)
+	var mult := slow_checkin_multiplier(front.id)
+	front.service_end = sim.tick + _checkin_ticks(sim, station) * mult
+	if mult > 1:
+		PassengerThoughts.record(
+			front,
+			PassengerThoughts.Kind.SLOW_CHECKIN,
+			sim.tick,
+			front.at,
+			station,
+			slow_checkin_reason(front.id)
+		)
 	sim._set_stage(front, Passenger.Stage.CHECKIN)
+
+
+static func slow_checkin_multiplier(passenger_id: int) -> int:
+	var h := _checkin_hash(passenger_id)
+	if posmod(h, SLOW_CHECKIN_ONE_IN) != 0:
+		return 1
+	@warning_ignore("integer_division")
+	var q := h / SLOW_CHECKIN_ONE_IN
+	return 3 if posmod(q, 2) == 0 else 4
+
+
+static func slow_checkin_reason(passenger_id: int) -> int:
+	@warning_ignore("integer_division")
+	var q := _checkin_hash(passenger_id) / (SLOW_CHECKIN_ONE_IN * 2)
+	return posmod(q, PassengerThoughts.SLOW_CHECKIN_THOUGHTS.size())
+
+
+static func _checkin_hash(passenger_id: int) -> int:
+	return WishTable._mix(WishTable._mix(passenger_id) ^ SLOW_CHECKIN_SALT)
 
 
 static func _checkin_ticks(sim: PassengerSim, station: int) -> int:
@@ -198,6 +231,8 @@ static func seek(sim: PassengerSim, p: Passenger) -> void:
 		if p.stuck == Passenger.Stuck.NONE or sim._retry_now(p) or _room_now(sim, p):
 			choose(sim, p)
 		return
+	if p.stage == Passenger.Stage.TO_CHECKIN and _due_switch_check(sim, p):
+		_maybe_switch_checkin(sim, p)
 	# A committed walker is sent and joined by the line's pass (arrive()).
 
 
@@ -423,7 +458,15 @@ static func _joined(sim: PassengerSim, p: Passenger) -> void:
 ## under the QueueRipple rule, and no further than the cell behind the member
 ## ahead (QueueRipple.target_index()).
 static func queue_move(sim: PassengerSim, p: Passenger) -> void:
-	var members := StationQueue.members(sim._queue(p.station))
+	var q := sim._queue(p.station)
+	if (
+		p.stage == Passenger.Stage.CHECKIN_QUEUE
+		and q["serving"] != p.id
+		and _due_switch_check(sim, p)
+	):
+		if _maybe_switch_checkin(sim, p):
+			return
+	var members := StationQueue.members(q)
 	var index := members.find(p.id)
 	if index < 0 or p.is_moving() or not QueueRipple.sim_may_step(sim, p):
 		return
@@ -435,6 +478,84 @@ static func queue_move(sim: PassengerSim, p: Passenger) -> void:
 			requeue(sim, p)
 		else:
 			p.set_path(path)
+
+
+static func _due_switch_check(sim: PassengerSim, p: Passenger) -> bool:
+	return (
+		sim.layout.desks.size() >= 2
+		and posmod(sim.tick, SWITCH_CHECK_TICKS) == posmod(p.id, SWITCH_CHECK_TICKS)
+	)
+
+
+## Moves a walking or waiting (behind front) check-in passenger directly to
+## another open desk when its ETA beats the current desk by at least
+## SWITCH_MARGIN_TICKS. Preserves stage_tick (wait_key) and keeps moving steps
+## continuous without dropping through QUEUE_FULL.
+static func _maybe_switch_checkin(sim: PassengerSim, p: Passenger) -> bool:
+	if p.station == 0:
+		return false
+	if p.stage == Passenger.Stage.CHECKIN_QUEUE:
+		var q := sim._queue(p.station)
+		if q["serving"] == p.id or StationQueue.members(q).find(p.id) <= 0:
+			return false
+	elif p.stage != Passenger.Stage.TO_CHECKIN:
+		return false
+	var current_eta := wait_ticks(sim, p)
+	var moving := p.is_moving()
+	if p.stage == Passenger.Stage.TO_CHECKIN and moving:
+		current_eta += p.pace_ticks(p.remaining_mm())
+	var from_cell := p.path[p.path_index + 1] if moving else p.at
+	var step_mm := Passenger.segment_mm(p.at, from_cell) - p.seg_mm if moving else 0
+	var ordered := sim.layout.desks.duplicate()
+	ordered.sort()
+	var best := 0
+	var best_eta := 0
+	var best_path: Array[Vector2i] = []
+	for station: int in ordered:
+		if station == p.station or not sim._is_open(station) or not sim.layout.is_usable(station):
+			continue
+		var held := sim.entrance.claims_on(sim, station)
+		if held > 0:
+			continue
+		if p.stage == Passenger.Stage.CHECKIN_QUEUE and sim._incoming.get(station, 0) > 0:
+			continue
+		var line := sim.layout.line_of(station)
+		var at := slot(sim, station)
+		if at + held >= line.size():
+			continue
+		var path := StationQueue.set_off(
+			sim.grid, sim._queue(station), line, sim._by_id, from_cell, at
+		)
+		if path.is_empty():
+			continue
+		var station_eta := eta(sim, station, step_mm + Passenger.path_mm(path), p)
+		if best == 0 or station_eta < best_eta:
+			best = station
+			best_eta = station_eta
+			best_path = path
+	if best == 0 or best_eta + SWITCH_MARGIN_TICKS > current_eta:
+		return false
+	var old_station := p.station
+	var saved_stage_tick := p.stage_tick
+	sim._leave_station(p)
+	if sim._claims.get(old_station, 0) == p.id:
+		sim._claims.erase(old_station)
+	p.stuck = Passenger.Stuck.NONE
+	if p.stage != Passenger.Stage.TO_CHECKIN:
+		sim._set_stage(p, Passenger.Stage.TO_CHECKIN)
+		p.stage_tick = saved_stage_tick
+	else:
+		sim.mark_changed()
+	p.station = best
+	sim._incoming[best] = sim._incoming.get(best, 0) + 1
+	if moving:
+		var full_path: Array[Vector2i] = []
+		full_path.assign(p.path.slice(0, p.path_index + 1))
+		full_path.append_array(best_path)
+		StationQueue.keep_step(p, full_path)
+	else:
+		p.set_path(best_path)
+	return true
 
 
 ## A queued passenger with no way back to its lane cell would hold up the
