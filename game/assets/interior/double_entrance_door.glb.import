@@ -1,0 +1,10 @@
+[remap]
+
+importer="scene"
+importer_version=1
+type="PackedScene"
+
+[params]
+
+import_script/path="res://assets/toon_post_import.gd"
+gltf/embedded_image_handling=0
