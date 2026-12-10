@@ -149,26 +149,34 @@ func _place() -> void:
 	var tree := get_tree() if is_inside_tree() else null
 	var vp := get_viewport()
 	var view := vp.get_visible_rect().size if vp != null else Vector2(1280.0, 720.0)
+	var parent_layer := get_parent() as CanvasLayer
+	var layer_scale := (
+		Vector2(maxf(parent_layer.scale.x, 0.001), maxf(parent_layer.scale.y, 0.001))
+		if parent_layer != null
+		else Vector2.ONE
+	)
 	var panel_style := get_theme_stylebox("panel")
 	var chrome_y := panel_style.get_minimum_size().y if panel_style != null else 0.0
 	var content_h := _lines.get_combined_minimum_size().y
 	var natural_size := Vector2(WIDTH, chrome_y + content_h)
+	var screen_natural_size := natural_size * layer_scale
 	var clearance := BottomDocks.menu_clearance(get_parent() as BuildMenu, view)
 	var placement := BottomDocks.right_corner_placement(
 		tree,
 		view,
-		natural_size,
+		screen_natural_size,
 		clearance["bar_w"],
 		clearance["tray_open"],
 		clearance["stack_top"],
 		self
 	)
 	var avail_h: float = placement["avail_h"]
-	var constrained := visible and natural_size.y > avail_h + 0.5
+	var constrained := visible and screen_natural_size.y > avail_h + 0.5
 	var wanted_mode := (
 		ScrollContainer.SCROLL_MODE_AUTO if constrained else ScrollContainer.SCROLL_MODE_DISABLED
 	)
-	var wanted_scroll_h := maxf(0.0, avail_h - chrome_y) if constrained else 0.0
+	var avail_local_h := avail_h / layer_scale.y
+	var wanted_scroll_h := maxf(0.0, avail_local_h - chrome_y) if constrained else 0.0
 	var scroll_changed := (
 		_scroll.vertical_scroll_mode != wanted_mode
 		or not is_equal_approx(_scroll.custom_minimum_size.y, wanted_scroll_h)
@@ -180,8 +188,13 @@ func _place() -> void:
 		reset_size()
 	var min_sz := get_combined_minimum_size()
 	var placed_size := Vector2(maxf(size.x, WIDTH), maxf(size.y, min_sz.y))
-	var target := BottomDocks.right_corner_place_sized(
-		view, placed_size, placement["floor_y"], placement["left_of_rail"]
+	var screen_target := BottomDocks.right_corner_place_sized(
+		view, placed_size * layer_scale, placement["floor_y"], placement["left_of_rail"]
+	)
+	var target := (
+		(screen_target - parent_layer.offset) / layer_scale
+		if parent_layer != null
+		else screen_target
 	)
 	if not position.is_equal_approx(target):
 		position = target

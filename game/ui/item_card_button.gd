@@ -211,6 +211,16 @@ func _place_card() -> void:
 	if popup == null or popup == get_window():
 		return
 	popup.reset_size()
+	var viewport := get_viewport()
+	if viewport != null and not popup.is_embedded():
+		var to_window := viewport.get_final_transform()
+		var scale := to_window.get_scale()
+		var safe_scale := Vector2(maxf(scale.x, 0.001), maxf(scale.y, 0.001))
+		var at := Vector2(card_screen_position(Vector2(popup.size) / safe_scale))
+		var host := get_window()
+		var origin := Vector2(host.position) if host != null else Vector2.ZERO
+		popup.position = Vector2i((origin + to_window * at).round())
+		return
 	popup.position = card_screen_position(Vector2(popup.size))
 
 

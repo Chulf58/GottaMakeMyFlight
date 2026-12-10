@@ -277,3 +277,53 @@ func test_ultrawide_canvas_items_stretch_places_tooltip_in_bottom_right() -> voi
 	assert_float(popup_r.end.x).is_equal_approx(layout.x - float(HudLayout.MARGIN), 1.5)
 	assert_float(popup_r.end.y).is_equal_approx(layout.y - float(HudLayout.MARGIN), 1.5)
 	assert_bool(Rect2(Vector2.ZERO, layout).encloses(popup_r)).is_true()
+
+
+func test_1080p_canvas_items_stretch_keeps_item_details_bottom_right() -> void:
+	var root := get_tree().root
+	_saved_root = {
+		"size": root.size,
+		"mode": root.content_scale_mode,
+		"aspect": root.content_scale_aspect,
+		"scale": root.content_scale_factor,
+	}
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	root.content_scale_factor = UI_SCALE
+	root.size = Vector2i(1920, 1080)
+
+	var mode: BuildMode = auto_free(BuildMode.new())
+	mode.grid_size = Vector2i(20, 20)
+	root.add_child(mode)
+	mode.set_process(false)
+	var menu: BuildMenu = auto_free(BuildMenu.new())
+	menu.build_mode = mode
+	root.add_child(menu)
+	mode.set_tool(BuildMode.Tool.NONE)
+	menu.press_category(1)
+	await await_idle_frame()
+	await await_idle_frame()
+
+	var card := menu.card(BuildMode.Tool.DESK) as ItemCardButton
+	var popup: PopupPanel = auto_free(PopupPanel.new())
+	root.add_child(popup)
+	popup.add_child(card._make_custom_tooltip(card.tooltip_text))
+	popup.popup(Rect2i(400, 300, 100, 100))
+	await await_idle_frame()
+	await await_idle_frame()
+
+	var layout := root.get_visible_rect().size
+	var popup_r := Rect2(Vector2(popup.position), Vector2(popup.size))
+	assert_float(popup_r.end.x).is_equal_approx(layout.x - float(HudLayout.MARGIN), 1.5)
+	assert_float(popup_r.end.y).is_equal_approx(layout.y - float(HudLayout.MARGIN), 1.5)
+	assert_float(popup_r.position.x).is_greater_equal(layout.x * 0.5)
+	assert_bool(Rect2(Vector2.ZERO, layout).encloses(popup_r)).is_true()
+
+	for menu_scale: float in [0.85, 1.25]:
+		menu.scale = Vector2.ONE * menu_scale
+		card._place_card()
+		await await_idle_frame()
+		var scaled_r := Rect2(Vector2(popup.position), Vector2(popup.size))
+		assert_float(scaled_r.end.x).is_equal_approx(layout.x - float(HudLayout.MARGIN), 1.5)
+		assert_float(scaled_r.position.x).is_greater_equal(layout.x * 0.5)
+		assert_bool(Rect2(Vector2.ZERO, layout).encloses(scaled_r)).is_true()
