@@ -117,6 +117,7 @@ var _only_need: int = MoodOverlay.NO_NEED
 var _hovered := 0
 var _wishes_on := false
 var _late_on := false
+var _annoyed_on := false
 ## Passenger id -> true for the passengers whose own wish bubble a count badge
 ## draws this frame (wish_clusters.mask()); rebuilt by _cluster_icons().
 var _wish_masked := {}
@@ -124,6 +125,7 @@ var _wish_masked := {}
 ## parented in _ready(), so a views node that never enters the tree leaves no
 ## orphan behind.
 var _late_marks: MultiMeshInstance3D
+var _annoyed_marks: MultiMeshInstance3D
 var _contact_shadows: MultiMeshInstance3D
 ## Free nodes per body (PassengerLooks.BODIES).
 var _pool: Array[Array] = []
@@ -266,6 +268,8 @@ func _ready() -> void:
 	add_child(_badge_root)
 	_late_marks = MoodOverlay.make_late_marks()
 	add_child(_late_marks)
+	_annoyed_marks = MoodOverlay.make_annoyed_marks()
+	add_child(_annoyed_marks)
 	_contact_shadows = ContactShadow.make_batch("ContactShadows")
 	add_child(_contact_shadows)
 	RenderingServer.frame_pre_draw.connect(_on_frame_pre_draw)
@@ -615,6 +619,7 @@ func draw() -> void:
 	_hovered = hover_target.hovered_passenger() if hover_target != null else 0
 	_wishes_on = all_bubbles or (mood_overlay != null and mood_overlay.shows_wishes())
 	_late_on = mood_overlay != null and mood_overlay.shows_late()
+	_annoyed_on = mood_overlay != null and mood_overlay.shows_annoyed()
 	var zoomed_in := NeedIcons.shown_at(camera)
 	var icons_shown := _only_need != MoodOverlay.NO_NEED and zoomed_in
 	var hidden_needs := 0
@@ -654,6 +659,7 @@ func draw() -> void:
 			RepackPose.tick_frame(node, now)
 	_sync_follow_anchor()
 	_draw_late_marks()
+	_draw_annoyed_marks()
 	layout_started.emit()
 	# The icons lift over a bubble only while it shows, so they are laid out
 	# after the declutter has set each bubble's visibility for this frame.
@@ -777,24 +783,32 @@ func _sync_security_views(alpha: float) -> void:
 ## none otherwise. The buffer only grows (growing clears it, so it grows before
 ## any disc is placed); the drawn count follows the frame.
 func _draw_late_marks() -> void:
-	if _late_marks == null:
+	_draw_mode_marks(_late_marks, _late_on, &"late")
+
+
+func _draw_annoyed_marks() -> void:
+	_draw_mode_marks(_annoyed_marks, _annoyed_on, &"annoyed")
+
+
+func _draw_mode_marks(marks_node: MultiMeshInstance3D, enabled: bool, meta_key: StringName) -> void:
+	if marks_node == null:
 		return
-	var multimesh := _late_marks.multimesh
-	if not _late_on:
+	var multimesh := marks_node.multimesh
+	if not enabled:
 		if multimesh.visible_instance_count != 0:
 			multimesh.visible_instance_count = 0
 		return
-	var late: Array[Node3D] = []
+	var marked: Array[Node3D] = []
 	for id in _nodes:
 		var node: Node3D = _nodes[id]
-		if node.visible and node.get_meta(&"late", false):
-			late.append(node)
-	if multimesh.instance_count < late.size():
-		multimesh.instance_count = maxi(late.size() * 2, 16)
-	for i in late.size():
-		var at := late[i].position + Vector3(0.0, LATE_MARK_LIFT_M, 0.0)
+		if node.visible and node.get_meta(meta_key, false):
+			marked.append(node)
+	if multimesh.instance_count < marked.size():
+		multimesh.instance_count = maxi(marked.size() * 2, 16)
+	for i in marked.size():
+		var at := marked[i].position + Vector3(0.0, LATE_MARK_LIFT_M, 0.0)
 		multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY, at))
-	multimesh.visible_instance_count = late.size()
+	multimesh.visible_instance_count = marked.size()
 
 
 ## Whether passenger `id` is focused this frame: hovered, or pinned or
@@ -1319,6 +1333,7 @@ func _release(id: int) -> void:
 		NeedIcons.layout(node, node.get_meta(&"_bubble") as Label3D, null, 0.0, false, 0, false)
 	node.remove_meta(&"_icons_drawn")
 	_sync_bubble_text(node.get_meta(&"_bubble") as Label3D, "")
+	node.set_meta(&"annoyed", false)
 	VipMarker.mark(node, false)
 	_pool[node.get_meta(&"body")].append(node)
 	_nodes.erase(id)
@@ -1626,10 +1641,12 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 	var f_rev := int(sim.flights._revision) if sim.flights != null else 0
 	var wish_state := sim.shops.visit_wish_state(p.id)
 	var wait_ent := sim.entrance.waiting(p.id) if p.stage == Passenger.Stage.SPAWNED else false
+	var annoyed := not p.is_done() and PassengerSim.is_annoyed(p)
 	var vis_key := [
 		p.stage,
 		p.stuck,
 		p.late,
+		annoyed,
 		p.missed_phase,
 		p.station,
 		p.security_phase,
@@ -1658,6 +1675,7 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 			_has_search_bubble = true
 		node.set_meta(&"speech", speech)
 		node.set_meta(&"late", late)
+		node.set_meta(&"annoyed", annoyed)
 		var wish := WishIconView.read(sim.shops, p)
 		NeedIcons.show_needs(node, NeedIcons.shown(p, wish[1] != WishTable.State.NONE, built))
 		WishIconView.show_wish(node, wish)

@@ -27,6 +27,7 @@ const QUEUE_CHECKIN := &"queue_full_checkin"
 const QUEUE_SECURITY := &"queue_full_security"
 const NO_ROUTE := &"no_route"
 const GATE_FULL := &"gate_full"
+const GATE_SEATING_PREFIX := "gate_seating_"
 const NO_STAFF := &"stations_no_staff"
 const STAFF_SPOT := &"staff_spot_unusable"
 const RAMP_BAGGAGE := &"ramp_baggage"
@@ -173,6 +174,90 @@ static func gate_full(sim: PassengerSim) -> Array[Dictionary]:
 			"clear_after": ROUTE_HOLD_TICKS,
 		}
 	]
+
+
+static func gate_seating_key(gate: String) -> StringName:
+	return StringName(GATE_SEATING_PREFIX + gate)
+
+
+## Per-gate amber alert when passengers stand or borrow distant seats because
+## Gate X has no free nearby seats.
+static func gate_seating(sim: PassengerSim) -> Array[Dictionary]:
+	if sim == null or sim.grid == null or sim.layout == null or not sim.layout.by_gate:
+		return []
+	if sim.flights == null:
+		return []
+	var gates: Array[String] = []
+	for gate: String in sim.layout.gate_desks:
+		gates.append(gate)
+	gates.sort()
+	if gates.is_empty():
+		return []
+	var affected := {}
+	for id in sim.passenger_ids():
+		var p := sim.get_passenger(id)
+		if p == null or p.is_done() or not p.is_departing():
+			continue
+		var gate := sim.flights.flight_gate(p.flight_id)
+		if not sim.layout.gate_desks.has(gate):
+			continue
+		var standing := (
+			p.stage == Passenger.Stage.STANDING
+			or (
+				p.stage == Passenger.Stage.TO_GATE
+				and p.seat_object == 0
+				and sim.standing.spot_of(p.id) != StandingSpots.NO_SPOT
+			)
+			or sim.standing.is_held(p)
+		)
+		var borrowing := (
+			p.seat_object != 0
+			and (
+				p.stage
+				in [Passenger.Stage.TO_GATE, Passenger.Stage.SITTING_DOWN, Passenger.Stage.SEATED]
+			)
+			and GateCapacity.is_distant_seat(sim, p, p.seat_cell)
+		)
+		if standing or borrowing:
+			affected[gate] = int(affected.get(gate, 0)) + 1
+	var out: Array[Dictionary] = []
+	for gate in gates:
+		var count := int(affected.get(gate, 0))
+		if count == 0 or GateCapacity.free_nearby_seat_count_for_gate(sim, gate) > 0:
+			continue
+		var desk := int(sim.layout.gate_desk_ids.get(gate, 0))
+		var targets: Array[Vector3] = []
+		if desk != 0 and not sim.grid.get_object(desk).is_empty():
+			targets.append(object_point(sim.grid, desk))
+		var nearby := GateCapacity.nearby_seat_count_for_gate(sim, gate)
+		var detail := (
+			(_translator.tr_n(
+				"{count} passenger has no seats near Gate {gate} · place Seats",
+				"{count} passengers have no seats near Gate {gate} · place Seats",
+				count
+			))
+			if nearby == 0
+			else (_translator.tr_n(
+				"{count} passenger waiting without a seat at Gate {gate} · add Seats",
+				"{count} passengers waiting without a seat at Gate {gate} · add Seats",
+				count
+			))
+		)
+		(
+			out
+			. append(
+				{
+					"key": gate_seating_key(gate),
+					"title": _translator.tr("Gate {gate} needs seats").format({"gate": gate}),
+					"detail": detail.format({"count": count, "gate": gate}),
+					"targets": targets,
+					"show_after": 0,
+					"clear_after": 0,
+					"amber": true,
+				}
+			)
+		)
+	return out
 
 
 ## The closed-station causes: none, one or both of NO_STAFF (desks, scanners

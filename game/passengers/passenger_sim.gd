@@ -42,7 +42,7 @@ signal stage_changed(id: int, stage: Passenger.Stage)
 signal checked_in(id: int, desk: int)
 
 ## The history of SAVE_VERSION is in PassengerSimSave.
-const SAVE_VERSION := 46
+const SAVE_VERSION := 47
 ## 1.96 m/s; the Toon walk clips cover 1.92-1.95 m/s.
 const WALK_MM := 98
 ## 3.5 m/s, a jog (user-ruled); the Toon run clips cover 4.17-5.30 m/s,
@@ -94,6 +94,8 @@ const SEAT_TRIES := 4
 const MOOD_MAX := 100
 ## A passenger standing at the gate loses a mood point every this many beats.
 const STANDING_MOOD_BEATS := 4
+## Mood strictly below this counts as Annoyed (cozy threshold).
+const ANNOYED_MOOD := 35
 ## Seated, the feet stand this far in front of the seat cell's centre.
 const SIT_FORWARD_M := 0.45
 const SHUFFLE_TICKS := 8
@@ -829,7 +831,14 @@ func bubble_text(p: Passenger) -> String:
 		return text
 	if p.late and not p.is_done():
 		return "I'm late!"
-	return SecuritySearchReasons.bubble_of(p)
+	var search := SecuritySearchReasons.bubble_of(p)
+	if search != "":
+		return search
+	return "Annoyed" if not p.is_done() and is_annoyed(p) else ""
+
+
+static func is_annoyed(p: Passenger) -> bool:
+	return p != null and p.mood < ANNOYED_MOOD
 
 
 ## The apron walk from an exit door to the door of a plane drawn with `model`
@@ -1251,6 +1260,8 @@ func _beat(p: Passenger) -> void:
 	):
 		change -= 1
 	p.mood = clampi(p.mood + change, 0, MOOD_MAX)
+	if is_annoyed(p):
+		PassengerThoughts.annoyed(p, tick)
 	PassengerThoughts.queued(p, tick)
 	decor.beat(p)
 	messes.beat(p)

@@ -34,6 +34,8 @@ enum Kind {
 	CLAIMED_BAG,
 	BAG_LOST,
 	SLOW_CHECKIN,
+	NO_SEATS,
+	ANNOYED,
 }
 
 ## The most thoughts a passenger keeps; a new one drops the oldest.
@@ -41,13 +43,15 @@ const CAP := 5
 ## Numbers per thought in Passenger.thoughts.
 const STRIDE := 6
 const NO_MARK := -1
-## Repeatable kinds stored in Passenger.thought_marks (0..4: MEAL..NICE_DECOR);
-## MADE_CLOSE_CALL is one-shot at finish, so v36 saves keep 5 marks.
-const MARK_COUNT := 5
+## Repeatable kinds stored in Passenger.thought_marks:
+## 0..4: MEAL..NICE_DECOR, 5: NO_SEATS, 6: ANNOYED.
+const MARK_COUNT := 7
 ## A wait in a check-in or security queue this long is a long queue.
 const LONG_QUEUE_TICKS := 10 * GameCalendar.TICKS_PER_MINUTE
 ## Nice decor is thought again only this long after the last time.
 const DECOR_REPEAT_TICKS := 120 * GameCalendar.TICKS_PER_MINUTE
+const NO_SEATS_REPEAT_TICKS := 120 * GameCalendar.TICKS_PER_MINUTE
+const ANNOYED_REPEAT_TICKS := 120 * GameCalendar.TICKS_PER_MINUTE
 const POSITIVE := [
 	Kind.MEAL,
 	Kind.TOILET_RELIEF,
@@ -136,6 +140,25 @@ static func decor(p: Passenger, tick: int, cell: Vector2i) -> void:
 		record(p, Kind.NICE_DECOR, tick, cell)
 
 
+## Records a missing-seats thought when a passenger has to stand or borrow a
+## distant seat because their gate has no free nearby seats.
+static func no_seats(p: Passenger, tick: int) -> void:
+	if p.at == Passenger.NO_CELL:
+		return
+	var last := mark_of(p, Kind.NO_SEATS)
+	if last == NO_MARK or tick - last >= NO_SEATS_REPEAT_TICKS:
+		record(p, Kind.NO_SEATS, tick, p.at)
+
+
+## Records an annoyed thought when mood drops below the annoyed threshold.
+static func annoyed(p: Passenger, tick: int) -> void:
+	if p.at == Passenger.NO_CELL:
+		return
+	var last := mark_of(p, Kind.ANNOYED)
+	if last == NO_MARK or tick - last >= ANNOYED_REPEAT_TICKS:
+		record(p, Kind.ANNOYED, tick, p.at)
+
+
 ## On entering a security alarm check or bag search: records one thought at
 ## `p`'s current cell and scanner station, with `value` = the deterministic
 ## comic reason index so the thought and speech bubble always match.
@@ -219,15 +242,31 @@ static func text_of(kind: Kind, value: int) -> String:
 			if value >= 0 and value < SLOW_CHECKIN_THOUGHTS.size():
 				return TranslationServer.translate(SLOW_CHECKIN_THOUGHTS[value])
 			return TranslationServer.translate(SLOW_CHECKIN_THOUGHTS[0])
+		Kind.NO_SEATS:
+			return TranslationServer.translate("No seats near my gate")
+		Kind.ANNOYED:
+			return TranslationServer.translate("Getting pretty annoyed with this wait")
 	return TranslationServer.translate("Nice decor here")
+
+
+## Slot in Passenger.thought_marks for repeatable `kind`, or -1 for un-marked kinds.
+static func _mark_slot(kind: int) -> int:
+	if kind >= 0 and kind < 5:
+		return kind
+	if kind == Kind.NO_SEATS:
+		return 5
+	if kind == Kind.ANNOYED:
+		return 6
+	return -1
 
 
 ## The tick `kind` was last thought (a queue: the tick that queue began), or
 ## NO_MARK.
 static func mark_of(p: Passenger, kind: Kind) -> int:
-	if kind >= MARK_COUNT or p.thought_marks.size() <= kind:
+	var slot := _mark_slot(kind)
+	if slot < 0 or p.thought_marks.size() <= slot:
 		return NO_MARK
-	return p.thought_marks[kind]
+	return p.thought_marks[slot]
 
 
 ## Whether a `kind` thought may carry `facility` and `value`: a facility kind
@@ -271,10 +310,11 @@ static func fill(p: Passenger, thoughts: Variant, marks: Variant, grid: BuildGri
 			return false
 		if not grid.in_bounds(cell):
 			return false
-		if kind < MARK_COUNT:
-			newest[kind] = int(list[start + _TICK])
-	for kind: int in newest:
-		if int(mark_list[kind]) != newest[kind]:
+		var slot := _mark_slot(kind)
+		if slot >= 0:
+			newest[slot] = int(list[start + _TICK])
+	for slot: int in newest:
+		if int(mark_list[slot]) != newest[slot]:
 			return false
 	p.thoughts = PackedInt64Array(list)
 	p.thought_marks = PackedInt64Array(mark_list)
@@ -297,8 +337,9 @@ static func _mark(p: Passenger, kind: Kind, tick: int) -> void:
 	if p.thought_marks.size() != MARK_COUNT:
 		p.thought_marks.resize(MARK_COUNT)
 		p.thought_marks.fill(NO_MARK)
-	if kind < MARK_COUNT:
-		p.thought_marks[kind] = tick
+	var slot := _mark_slot(kind)
+	if slot >= 0:
+		p.thought_marks[slot] = tick
 
 
 class Words:
@@ -325,4 +366,6 @@ class Words:
 			tr("Overweight bag at check-in..."),
 			tr("Passport mix-up at the counter..."),
 			tr("Seat dispute slowing down check-in..."),
+			tr("No seats near my gate"),
+			tr("Getting pretty annoyed with this wait"),
 		]

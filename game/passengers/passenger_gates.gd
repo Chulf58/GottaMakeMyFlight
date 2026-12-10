@@ -42,6 +42,11 @@ static func to_gate(sim: PassengerSim, p: Passenger) -> void:
 		GateCapacity.to_spot(sim, p)
 		return
 	if p.is_moving():
+		if GateCapacity.should_leave_distant_seat(sim, p):
+			sim._release_seat(p)
+			p.clear_path()
+			p.stage_tick = sim.tick
+			GateCapacity.to_spot(sim, p)
 		return
 	if p.at == p.seat_front:
 		if p.carry_on == 1:
@@ -129,6 +134,8 @@ static func step_waiting(sim: PassengerSim, p: Passenger) -> void:
 		if p.stage == Passenger.Stage.STANDING:
 			next = Passenger.Stage.TO_EXIT
 		sim._set_stage(p, next)
+	elif p.stage == Passenger.Stage.SEATED and GateCapacity.should_leave_distant_seat(sim, p):
+		sim._set_stage(p, Passenger.Stage.STANDING_UP)
 	elif p.stage == Passenger.Stage.STANDING:
 		GateCapacity.seat_from_spot(sim, p)
 

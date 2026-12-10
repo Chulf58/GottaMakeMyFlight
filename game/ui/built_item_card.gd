@@ -213,6 +213,12 @@ func _show() -> void:
 		var label: Label = _labels[field]
 		label.text = _static.get(field, _live.get(field, ""))
 		label.visible = label.text != ""
+		if field == "seats" and _static["kind"] == Kind.GATE_DESK:
+			label.theme_type_variation = (
+				&"HudAttentionText" if bool(_live.get("seats_warn", false)) else &""
+			)
+		elif field == "seats":
+			label.theme_type_variation = &""
 	var arch_id := _lane_arch_id()
 	if arch_id != 0 and sim.grid != null:
 		var enabled := sim.grid.is_object_fast_track(arch_id)
@@ -375,10 +381,13 @@ func _build_live() -> Dictionary:
 		Kind.ARCH:
 			out = _arch_live(_static["id"])
 		Kind.GATE_DESK:
+			var nearby := _gate_seats_nearby(_static["id"])
 			out = {
 				"status": _gate_status(_static["id"]),
 				"planes": _gate_planes(_static["id"]),
 				"shuttle": _gate_shuttle(_static["id"]),
+				"seats": tr("Seats nearby: {count}").format({"count": nearby}),
+				"seats_warn": nearby == 0,
 				"walk": _gate_walk(_static["id"]),
 				"staff": _gate_staff(_static["id"]),
 			}
@@ -733,6 +742,10 @@ func _next_scheduled_row(flights: FlightSim, sid: String) -> Dictionary:
 				continue
 			return row
 	return {}
+
+
+func _gate_seats_nearby(desk: int) -> int:
+	return GateCapacity.nearby_seat_count_for_desk(sim, desk)
 
 
 ## Staff and open/closed state for a gate desk; "" without a StaffSim.

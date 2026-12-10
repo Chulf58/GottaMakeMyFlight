@@ -99,13 +99,15 @@ func test_close_calls_and_thought_survive_snapshot_round_trip() -> void:
 	(legacy["flight_results"][0] as Dictionary).erase("close_calls")
 	assert_bool(_other.sim.from_snapshot(legacy)).is_true()
 	assert_int(_other.sim.flight_results[PassengerTestWorld.FLIGHT]["close_calls"]).is_equal(0)
-	# Pre-diff v36 5-mark thought_marks with an existing thought loads cleanly alongside close calls.
+	# Passenger thought_marks carries MARK_COUNT slots with an existing thought across load.
 	var p2_id := _world.sim.spawn_now(PassengerTestWorld.FLIGHT)
 	_world.run_to(55)
 	var p2 := _world.passenger(p2_id)
 	PassengerThoughts.record(p2, PassengerThoughts.Kind.MEAL, 52, p2.at, 1)
 	var v36_data: Dictionary = JSON.parse_string(JSON.stringify(_world.sim.to_snapshot()))
-	assert_int((v36_data["passengers"][1]["thought_marks"] as Array).size()).is_equal(5)
+	assert_int((v36_data["passengers"][1]["thought_marks"] as Array).size()).is_equal(
+		PassengerThoughts.MARK_COUNT
+	)
 	assert_bool(_other.sim.from_snapshot(v36_data)).is_true()
 	assert_int(PassengerThoughts.count(_other.passenger(p2_id))).is_equal(1)
 	# Bad flight_results / close_calls values are rejected cleanly without crashing.

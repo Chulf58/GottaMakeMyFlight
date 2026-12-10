@@ -65,6 +65,7 @@ var _root := VBoxContainer.new()
 var _passenger_rows := VBoxContainer.new()
 var _name := Button.new()
 var _vip := Label.new()
+var _annoyed := Label.new()
 var _trip := Label.new()
 var _bags := Label.new()
 var _stage := Label.new()
@@ -112,9 +113,13 @@ func _init() -> void:
 	_name.tooltip_text = tr("Follow this passenger")
 	_name.pressed.connect(press_name)
 	column.add_child(_name)
+	_annoyed.name = "AnnoyedBadge"
+	_annoyed.text = tr("Annoyed")
+	_annoyed.theme_type_variation = &"HudProblemText"
+	_annoyed.visible = false
 	_trip.name = "PassengerTrip"
 	_bags.name = "PassengerBags"
-	for label in [_vip, _trip, _bags, _stage, _flight]:
+	for label in [_vip, _annoyed, _trip, _bags, _stage, _flight]:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		column.add_child(label)
 	_init_needs_grid(column)
@@ -221,6 +226,7 @@ func _notification(what: int) -> void:
 
 func _retranslate() -> void:
 	_name.tooltip_text = tr("Follow this passenger")
+	_annoyed.text = tr("Annoyed")
 	for need in NEED_ORDER:
 		(_need_labels[need] as Label).text = _need_label_text(need)
 	for row in _rows:
@@ -327,6 +333,9 @@ func refresh() -> void:
 	_name.text = PassengerNames.name_of(p.id)
 	_vip.text = _vip_line(p)
 	_vip.visible = _vip.text != ""
+	var annoyed := not p.is_done() and PassengerSim.is_annoyed(p)
+	_annoyed.text = tr("Annoyed")
+	_annoyed.visible = annoyed
 	_trip.text = PassengerTrip.line(p)
 	_bags.text = PassengerBags.line(p, baggage)
 	_stage.text = PassengerHud.stage_text(sim, p)
@@ -503,7 +512,12 @@ func _need_tooltip(need: Need, p: Passenger, fill: float) -> String:
 	var tip := ""
 	match need:
 		Need.MOOD:
-			tip = tr("Mood: {mood}%").format({"mood": clampi(p.mood, 0, 100)})
+			var pct := clampi(p.mood, 0, 100)
+			tip = (
+				tr("Mood: {mood}% (Annoyed)").format({"mood": pct})
+				if PassengerSim.is_annoyed(p)
+				else tr("Mood: {mood}%").format({"mood": pct})
+			)
 		Need.FOOD:
 			tip = (
 				tr("Food: satisfied")

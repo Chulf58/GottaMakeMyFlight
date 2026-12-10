@@ -113,6 +113,7 @@ var _tint := MultiMeshInstance3D.new()
 var _layer := CanvasLayer.new()
 var _toggle := Button.new()
 var _legend := Label.new()
+var _annoyed_badge := Label.new()
 var _swatches := HFlowContainer.new()
 var _swatch_items: Array[Dictionary] = []
 var _mode_flow := HFlowContainer.new()
@@ -165,6 +166,7 @@ func _notification(what: int) -> void:
 func _retranslate() -> void:
 	_toggle.text = tr("Mood ({key})").format({"key": HOTKEY})
 	_legend.text = _legend_text(_mode)
+	_refresh_annoyed_badge()
 	for i in _mode_buttons.size():
 		_mode_buttons[i].text = _mode_caption(i)
 	_apply_swatches()
@@ -239,6 +241,10 @@ func shows_late() -> bool:
 	return _shown and _mode == Mode.LATE
 
 
+func shows_annoyed() -> bool:
+	return _shown and _mode == Mode.MOOD
+
+
 ## Picks what the tint shows and keeps the choice. The mode buttons come through
 ## here; it works with the overlay off too, so M reopens at the last mode.
 func set_mode(value: int) -> void:
@@ -270,6 +276,7 @@ func refresh() -> void:
 			_cells = prestige_cells(sim.grid)
 		_:
 			_cells = MoodTint.cells_for(sim, _mode)
+	_refresh_annoyed_badge()
 	_redraw()
 
 
@@ -328,6 +335,15 @@ static func prestige_cells(grid: BuildGrid) -> Dictionary:
 
 ## The Late mode's disc mesh, one instance per late passenger, none drawn yet.
 static func make_late_marks() -> MultiMeshInstance3D:
+	return _make_disc_marks("LateMarks", Color(0.96, 0.62, 0.18, 0.8))
+
+
+## The Mood mode's disc mesh under annoyed (< 35 mood) passengers.
+static func make_annoyed_marks() -> MultiMeshInstance3D:
+	return _make_disc_marks("AnnoyedMarks", Color(0.92, 0.36, 0.32, 0.8))
+
+
+static func _make_disc_marks(mark_name: String, color: Color) -> MultiMeshInstance3D:
 	var disc := CylinderMesh.new()
 	disc.top_radius = 0.42
 	disc.bottom_radius = 0.42
@@ -335,7 +351,7 @@ static func make_late_marks() -> MultiMeshInstance3D:
 	disc.radial_segments = 32
 	disc.rings = 1
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.96, 0.62, 0.18, 0.8)
+	material.albedo_color = color
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	disc.material = material
@@ -344,7 +360,7 @@ static func make_late_marks() -> MultiMeshInstance3D:
 	multimesh.mesh = disc
 	multimesh.visible_instance_count = 0
 	var marks := MultiMeshInstance3D.new()
-	marks.name = "LateMarks"
+	marks.name = mark_name
 	marks.multimesh = multimesh
 	marks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return marks
@@ -524,9 +540,14 @@ func _build_controls() -> Control:
 	_legend.text = _legend_text(_mode)
 	_legend.theme_type_variation = &"HudHint"
 	_legend.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_annoyed_badge.name = "MoodAnnoyedCount"
+	_annoyed_badge.theme_type_variation = &"HudProblemText"
+	_annoyed_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_annoyed_badge.visible = false
 	var card_body := VBoxContainer.new()
 	card_body.add_theme_constant_override("separation", 4)
 	card_body.add_child(_legend)
+	card_body.add_child(_annoyed_badge)
 	card_body.add_child(_build_swatches())
 	card_body.add_child(_build_mode_buttons())
 	_apply_swatches()
@@ -650,8 +671,23 @@ func _legend_text(target_mode: int) -> String:
 		Mode.PRESTIGE:
 			text = tr("room prestige level")
 		_:
-			text = tr("green fine, red waiting long or unhappy")
+			text = tr("green fine, amber low, red annoyed (<35) or waiting long")
 	return text
+
+
+func _refresh_annoyed_badge() -> void:
+	if not _shown or _mode != Mode.MOOD or sim == null:
+		_annoyed_badge.visible = false
+		return
+	var annoyed := 0
+	for id in sim.passenger_ids():
+		var p := sim.get_passenger(id)
+		if p != null and not p.is_done() and MoodTint.on_floor(p) and PassengerSim.is_annoyed(p):
+			annoyed += 1
+	_annoyed_badge.visible = annoyed > 0
+	if annoyed > 0:
+		var count_fmt := tr_n("{count} passenger annoyed", "{count} passengers annoyed", annoyed)
+		_annoyed_badge.text = count_fmt.format({"count": annoyed})
 
 
 ## The caption of the button for `target_mode` (Mode).
@@ -731,6 +767,7 @@ func _apply_swatches() -> void:
 
 func _apply_mode() -> void:
 	_legend.text = _legend_text(_mode)
+	_refresh_annoyed_badge()
 	_apply_swatches()
 	for i in _mode_buttons.size():
 		_mode_buttons[i].set_pressed_no_signal(i == _mode)
