@@ -63,8 +63,17 @@ const REQ_CHIP_BORDER := Color(0.76, 0.50, 0.10, 1.0)
 const HUB_CHIP_FILL := Color(0.98, 0.85, 0.36, 1.0)
 const HUB_CHIP_HOVER := Color(0.99, 0.90, 0.52, 1.0)
 const HUB_CHIP_BORDER := Color(0.74, 0.52, 0.08, 1.0)
-const PULSE_TINT := Color(1.16, 1.06, 0.72, 0.76)
-const PULSE_HALF_S := 0.7
+const PULSE_TINT := Color(1.0, 0.62, 0.34, 1.0)
+const PULSE_HALF_S := 0.45
+const PULSE_OVERLAY_SCALE := Vector2(1.08, 1.14)
+const PULSE_OVERLAY_MIN_ALPHA := 0.12
+const PULSE_GLOW_FILL := Color(1.0, 0.95, 0.58, 0.42)
+const PULSE_GLOW_BORDER := Color(0.98, 0.34, 0.18, 1.0)
+const WAITING_GLOW_FILL := Color(1.0, 0.92, 0.52, 0.18)
+const WAITING_GLOW_BORDER := Color(0.96, 0.56, 0.12, 0.95)
+const BADGE_BG := Color(0.94, 0.26, 0.20, 1.0)
+const BADGE_TEXT_COLOR := Color(0.99, 0.97, 0.92, 1.0)
+const BADGE_PULSE_SCALE := Vector2(1.22, 1.22)
 const AIRLINE_BADGES := {
 	"Gotta Air": {"code": "GA", "color": Color(0.96, 0.76, 0.28, 1.0)},
 	"Nordic Wing": {"code": "NW", "color": Color(0.46, 0.74, 0.94, 1.0)},
@@ -103,6 +112,9 @@ var pulsing := false
 var _backdrop_layer: CanvasLayer
 var _backdrop: ColorRect
 var _button: Button
+var _waiting_glow: Panel
+var _pulse_overlay: Panel
+var _attention_badge: PanelContainer
 var _sheet: PanelContainer
 var _subtitle: Label
 var _close_button: Button
@@ -558,6 +570,7 @@ func _show() -> void:
 	_stop_pulse()
 	_set_backdrop_visible(true)
 	_sheet.visible = true
+	_sync_waiting_cue()
 	_refresh_notes()
 	flights.check_planning_changed()
 	_refresh_fits()
@@ -596,6 +609,7 @@ func close() -> void:
 	_clear_refusals()
 	_say_idle()
 	_release_clock()
+	_sync_waiting_cue()
 
 
 ## Nothing is restored: with no hold left, the player's own pause applies.
@@ -633,6 +647,18 @@ func subtitle_label() -> Label:
 
 func toggle_button() -> Button:
 	return _button
+
+
+func pulse_overlay() -> Control:
+	return _pulse_overlay
+
+
+func waiting_glow() -> Control:
+	return _waiting_glow
+
+
+func attention_badge() -> Control:
+	return _attention_badge
 
 
 func pass_button() -> Button:
@@ -756,6 +782,7 @@ func message() -> String:
 ## Puts the button and the sheet back on the row for the viewport's layout width.
 func _place_row() -> void:
 	TopRow.place_in_slot(_button, TopRow.OFFERS_SLOT, self)
+	_sync_pulse_pivots()
 	TopRow.place_sheet(_sheet, self, WIDE_SHEET_W)
 	_fit_scroll_height()
 
@@ -792,9 +819,11 @@ func _build() -> void:
 	_button.theme = BuildMenu.HUD_THEME
 	TopRow.place_in_slot(_button, TopRow.OFFERS_SLOT, self)
 	_button.focus_mode = Control.FOCUS_NONE
+	_button.clip_contents = false
 	_button.theme_type_variation = &"HudButtonTeal"
 	_button.pressed.connect(_on_toggle)
 	add_child(_button)
+	_build_button_cues()
 	_sheet.name = "OfferSheet"
 	_sheet.theme = BuildMenu.HUD_THEME
 	_sheet.visible = false
@@ -999,11 +1028,12 @@ func _sync_open_state() -> void:
 		became_open
 		and desk != null
 		and not desk.board.is_loading()
-		and not desk.board.open_offers().is_empty()
+		and (not desk.board.open_offers().is_empty() or not desk.board.open_charters().is_empty())
 		and (_sheet == null or not _sheet.visible)
 	):
 		_known_offer_ids = _open_offer_id_set()
 		_notify_fresh_offers()
+	_sync_waiting_cue()
 
 
 func _on_airport_opened(tick: int) -> void:
@@ -1120,21 +1150,29 @@ func _sync_button_and_cues(charters: Array[Dictionary], offers: Array[Dictionary
 	_button.text = tr("Offers ({count})").format({"count": total})
 	_offers_waiting = total > 0
 	_style_button()
-	_sync_fresh_offer_cue(offers)
+	_sync_fresh_offer_cue(charters, offers)
+	_sync_waiting_cue()
 
 
 func _open_offer_id_set() -> Dictionary:
 	var ids := {}
 	if desk == null or desk.board == null:
 		return ids
+	for charter in desk.board.open_charters():
+		ids[String(charter["id"])] = true
 	for offer in desk.board.open_offers():
 		ids[String(offer["id"])] = true
 	return ids
 
 
-func _sync_fresh_offer_cue(offers: Array[Dictionary]) -> void:
+func _sync_fresh_offer_cue(charters: Array[Dictionary], offers: Array[Dictionary]) -> void:
 	var current_ids := {}
 	var has_new := false
+	for charter in charters:
+		var id := String(charter["id"])
+		current_ids[id] = true
+		if not _known_offer_ids.has(id):
+			has_new = true
 	for offer in offers:
 		var id := String(offer["id"])
 		current_ids[id] = true
@@ -1156,27 +1194,166 @@ func _notify_fresh_offers() -> void:
 	_play_offer_chime()
 
 
+func _build_button_cues() -> void:
+	_waiting_glow = Panel.new()
+	_waiting_glow.name = "OfferWaitingGlow"
+	_waiting_glow.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_waiting_glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_waiting_glow.visible = false
+	var wait_style := StyleBoxFlat.new()
+	wait_style.bg_color = WAITING_GLOW_FILL
+	wait_style.border_color = WAITING_GLOW_BORDER
+	wait_style.set_border_width_all(3)
+	wait_style.set_corner_radius_all(12)
+	_waiting_glow.add_theme_stylebox_override("panel", wait_style)
+	_button.add_child(_waiting_glow)
+
+	_pulse_overlay = Panel.new()
+	_pulse_overlay.name = "OfferPulseOverlay"
+	_pulse_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pulse_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pulse_overlay.visible = false
+	var pulse_style := StyleBoxFlat.new()
+	pulse_style.bg_color = PULSE_GLOW_FILL
+	pulse_style.border_color = PULSE_GLOW_BORDER
+	pulse_style.set_border_width_all(4)
+	pulse_style.set_corner_radius_all(12)
+	pulse_style.set_expand_margin_all(2.0)
+	_pulse_overlay.add_theme_stylebox_override("panel", pulse_style)
+	_button.add_child(_pulse_overlay)
+
+	_attention_badge = PanelContainer.new()
+	_attention_badge.name = "OfferAttentionBadge"
+	_attention_badge.anchor_left = 1.0
+	_attention_badge.anchor_right = 1.0
+	_attention_badge.anchor_top = 0.0
+	_attention_badge.anchor_bottom = 0.0
+	_attention_badge.offset_left = -16.0
+	_attention_badge.offset_right = 4.0
+	_attention_badge.offset_top = -6.0
+	_attention_badge.offset_bottom = 14.0
+	_attention_badge.custom_minimum_size = Vector2(20.0, 20.0)
+	_attention_badge.pivot_offset = Vector2(10.0, 10.0)
+	_attention_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_attention_badge.visible = false
+	var badge_style := StyleBoxFlat.new()
+	badge_style.bg_color = BADGE_BG
+	badge_style.border_color = BADGE_BORDER
+	badge_style.set_border_width_all(2)
+	badge_style.set_corner_radius_all(10)
+	badge_style.set_content_margin_all(0.0)
+	_attention_badge.add_theme_stylebox_override("panel", badge_style)
+	var badge_lbl := Label.new()
+	badge_lbl.name = "AttentionMark"
+	badge_lbl.text = "!"
+	badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge_lbl.add_theme_color_override("font_color", BADGE_TEXT_COLOR)
+	badge_lbl.add_theme_font_size_override("font_size", 13)
+	_attention_badge.add_child(badge_lbl)
+	_button.add_child(_attention_badge)
+	_sync_pulse_pivots()
+
+
+func _sync_pulse_pivots() -> void:
+	if _button == null:
+		return
+	var btn_size := _button.size
+	if btn_size.x <= 0.0 or btn_size.y <= 0.0:
+		btn_size = Vector2(HudLayout.TOGGLE_W, HudLayout.BUTTON_H)
+	_button.pivot_offset = btn_size * 0.5
+	if _pulse_overlay != null:
+		_pulse_overlay.pivot_offset = btn_size * 0.5
+
+
+func _sync_waiting_cue() -> void:
+	if _waiting_glow == null:
+		return
+	var open_now := flights != null and flights.opened_tick >= 0
+	var sheet_open := _sheet != null and _sheet.visible
+	_waiting_glow.visible = open_now and _offers_waiting and not pulsing and not sheet_open
+
+
 func _start_pulse() -> void:
 	if _button == null or not is_inside_tree():
 		return
 	pulsing = true
+	_sync_waiting_cue()
+	_sync_pulse_pivots()
+	if _pulse_overlay != null:
+		_pulse_overlay.visible = true
+	if _attention_badge != null:
+		_attention_badge.visible = true
 	if _pulse_tween != null and _pulse_tween.is_valid():
 		return
 	_button.modulate = Color.WHITE
+	_button.scale = Vector2.ONE
+	if _pulse_overlay != null:
+		_pulse_overlay.modulate = Color(1.0, 1.0, 1.0, PULSE_OVERLAY_MIN_ALPHA)
+		_pulse_overlay.scale = Vector2.ONE
+	if _attention_badge != null:
+		_attention_badge.scale = Vector2.ONE
 	_pulse_tween = create_tween()
+	_pulse_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
 	_pulse_tween.set_loops()
+	_pulse_tween.set_parallel(true)
 	(
 		_pulse_tween
 		. tween_property(_button, "modulate", PULSE_TINT, PULSE_HALF_S)
 		. set_trans(Tween.TRANS_SINE)
 		. set_ease(Tween.EASE_IN_OUT)
 	)
+	if _pulse_overlay != null:
+		(
+			_pulse_tween
+			. tween_property(_pulse_overlay, "modulate:a", 1.0, PULSE_HALF_S)
+			. set_trans(Tween.TRANS_SINE)
+			. set_ease(Tween.EASE_IN_OUT)
+		)
+		(
+			_pulse_tween
+			. tween_property(_pulse_overlay, "scale", PULSE_OVERLAY_SCALE, PULSE_HALF_S)
+			. set_trans(Tween.TRANS_SINE)
+			. set_ease(Tween.EASE_IN_OUT)
+		)
+	if _attention_badge != null:
+		(
+			_pulse_tween
+			. tween_property(_attention_badge, "scale", BADGE_PULSE_SCALE, PULSE_HALF_S)
+			. set_trans(Tween.TRANS_SINE)
+			. set_ease(Tween.EASE_IN_OUT)
+		)
 	(
 		_pulse_tween
 		. tween_property(_button, "modulate", Color.WHITE, PULSE_HALF_S)
+		. set_delay(PULSE_HALF_S)
 		. set_trans(Tween.TRANS_SINE)
 		. set_ease(Tween.EASE_IN_OUT)
 	)
+	if _pulse_overlay != null:
+		(
+			_pulse_tween
+			. tween_property(_pulse_overlay, "modulate:a", PULSE_OVERLAY_MIN_ALPHA, PULSE_HALF_S)
+			. set_delay(PULSE_HALF_S)
+			. set_trans(Tween.TRANS_SINE)
+			. set_ease(Tween.EASE_IN_OUT)
+		)
+		(
+			_pulse_tween
+			. tween_property(_pulse_overlay, "scale", Vector2.ONE, PULSE_HALF_S)
+			. set_delay(PULSE_HALF_S)
+			. set_trans(Tween.TRANS_SINE)
+			. set_ease(Tween.EASE_IN_OUT)
+		)
+	if _attention_badge != null:
+		(
+			_pulse_tween
+			. tween_property(_attention_badge, "scale", Vector2.ONE, PULSE_HALF_S)
+			. set_delay(PULSE_HALF_S)
+			. set_trans(Tween.TRANS_SINE)
+			. set_ease(Tween.EASE_IN_OUT)
+		)
 
 
 func _stop_pulse() -> void:
@@ -1186,6 +1363,15 @@ func _stop_pulse() -> void:
 		_pulse_tween = null
 	if _button != null:
 		_button.modulate = Color.WHITE
+		_button.scale = Vector2.ONE
+	if _pulse_overlay != null:
+		_pulse_overlay.visible = false
+		_pulse_overlay.modulate = Color.WHITE
+		_pulse_overlay.scale = Vector2.ONE
+	if _attention_badge != null:
+		_attention_badge.visible = false
+		_attention_badge.scale = Vector2.ONE
+	_sync_waiting_cue()
 
 
 func _play_offer_chime() -> void:
