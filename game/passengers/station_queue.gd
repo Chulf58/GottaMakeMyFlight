@@ -526,7 +526,7 @@ static func _head_for_tail(
 	var path: Array[Vector2i] = []
 	path.assign(w.path.slice(0, w.path_index + 1))
 	path.append_array(on)
-	_keep_step(w, path)
+	keep_step(w, path)
 
 
 ## A walker with a reservation but no claim follows on toward the tail and
@@ -777,7 +777,7 @@ static func turn_back(w: Passenger) -> void:
 static func _stop_after_step(w: Passenger) -> void:
 	var stop: Array[Vector2i] = []
 	stop.assign(w.path.slice(0, w.path_index + 2))
-	_keep_step(w, stop)
+	keep_step(w, stop)
 
 
 ## Stops walker `w` on the cell it has just reached, keeping the cells it
@@ -840,7 +840,7 @@ static func step_off(grid: BuildGrid, w: Passenger, line: Array, taken := {}) ->
 
 ## Gives walker `w` the new `path`, which starts with the cells it walked, and
 ## keeps it where it is along its step.
-static func _keep_step(w: Passenger, path: Array[Vector2i]) -> void:
+static func keep_step(w: Passenger, path: Array[Vector2i]) -> void:
 	var index := w.path_index
 	var walked := w.seg_mm
 	w.path = path
