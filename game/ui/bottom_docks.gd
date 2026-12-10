@@ -79,7 +79,7 @@ static func left_floor_y(tree: SceneTree, top_y: float, layer: Vector2, bar_widt
 		var card := node as Control
 		if card == null or not card.is_visible_in_tree():
 			continue
-		var rect := card.get_global_rect()
+		var rect := _screen_rect(card)
 		if rect.intersects(column):
 			floor_y = minf(floor_y, rect.position.y - HudLayout.GAP)
 	return floor_y
@@ -101,14 +101,14 @@ static func right_stop_y(
 		var stack_card := node as Control
 		if stack_card == null or not stack_card.is_visible_in_tree():
 			continue
-		var stack_rect := stack_card.get_global_rect()
+		var stack_rect := _screen_rect(stack_card)
 		if stack_rect.has_area() and stack_rect.intersects(rail_band):
 			stop = minf(stop, stack_rect.position.y - HudLayout.GROUP_GAP)
 	for node in tree.get_nodes_in_group(RIGHT_FLOOR_GROUP) if tree != null else []:
 		var card := node as Control
 		if card == null or not card.is_visible_in_tree():
 			continue
-		var rect := card.get_global_rect()
+		var rect := _screen_rect(card)
 		if rect.has_area() and rect.intersects(rail_band):
 			stop = minf(stop, rect.position.y - HudLayout.GROUP_GAP)
 	return stop
@@ -159,7 +159,7 @@ static func _centre_clearance_bottom(
 		var stack_card := node as Control
 		if stack_card == null or not stack_card.is_visible_in_tree():
 			continue
-		var stack_rect := stack_card.get_global_rect()
+		var stack_rect := _screen_rect(stack_card)
 		if stack_rect.has_area() and _rect_intrudes(stack_rect, band_start, band_end):
 			bottom_y = maxf(bottom_y, layer.y - stack_rect.position.y + float(HudLayout.GAP))
 	return bottom_y
@@ -187,10 +187,14 @@ static func _band_floor_bottom(
 			var other := node as Control
 			if other == null or other == ignore or not other.is_visible_in_tree():
 				continue
-			var rect := other.get_global_rect()
+			var rect := _screen_rect(other)
 			if rect.has_area() and rect.end.x > band_start and rect.position.x < band_end:
 				bottom_y = maxf(bottom_y, layer.y - rect.position.y + float(HudLayout.GAP))
 	return bottom_y
+
+
+static func _screen_rect(control: Control) -> Rect2:
+	return control.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, control.size)
 
 
 static func _centred_intrudes_band(
@@ -341,7 +345,7 @@ static func menu_clearance(
 		menu.stack_top() if (has_tray or has_status) else float(BuildMenu.MARGIN + BuildMenu.BAR_H)
 	)
 	var stack_top := unscaled_top
-	if not menu_scale.is_equal_approx(Vector2.ONE):
+	if (has_tray or has_status) and not menu_scale.is_equal_approx(Vector2.ONE):
 		var screen_y := (layer.y - unscaled_top) * menu_scale.y
 		stack_top = maxf(0.0, layer.y - screen_y)
 	return {"bar_w": bar_w, "tray_open": tray_open, "stack_top": stack_top}
