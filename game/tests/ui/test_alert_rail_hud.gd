@@ -23,8 +23,8 @@ func after() -> void:
 
 
 func before_test() -> void:
-	var grid := PassengerTestWorld.floored(Vector2i(8, 6))
-	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(0, 5), 3)
+	var grid := BuildGrid.new()
+	ReferenceTerminal.build(grid)
 	_world = PassengerTestWorld.make(grid, PassengerTestWorld.starts_with(10, 20))
 	_world.flights.open_airport()
 	_port = SubViewport.new()

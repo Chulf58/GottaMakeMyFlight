@@ -200,6 +200,11 @@ static func read_world(sim: PassengerSim, hiring_roles: Array) -> Dictionary:
 		if p != null:
 			toilet = maxi(toilet, p.toilet_need)
 			hunger = maxi(hunger, p.hunger)
+	var sec := (
+		AirportGate.security_status(sim.grid, sim.layout)
+		if sim.grid != null
+		else {"wall_ok": true, "exit_ok": true}
+	)
 	return {
 		"desks": sim.layout.desks.size(),
 		"scanners": sim.layout.scanners.size(),
@@ -217,6 +222,8 @@ static func read_world(sim: PassengerSim, hiring_roles: Array) -> Dictionary:
 		"mess_count":
 		(sim.messes.mess_count() + sim.messes.full_bins().size()) if sim.messes != null else 0,
 		"cleaners_hired": sim.staff.count(StaffMember.Role.CLEANER) if sim.staff != null else 0,
+		"security_wall_missing": not bool(sec["wall_ok"]),
+		"airside_exit_missing": not bool(sec["exit_ok"]),
 	}
 
 

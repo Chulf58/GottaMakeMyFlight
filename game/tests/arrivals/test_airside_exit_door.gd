@@ -2,7 +2,7 @@ class_name TestAirsideExitDoor
 extends GdUnitTestSuite
 ## Arrivals Slice A1: airside_exit_door placement, ARRIVING/staff-only passage,
 ## DEPARTING two-way blocking, and priority exit routing
-## (airside_exit_door -> divider door -> reverse security scanner).
+## (airside_exit_door -> divider door; no reverse scanner walk-out).
 
 var _worlds: Array[PassengerTestWorld] = []
 
@@ -33,8 +33,8 @@ func _placed_exit(grid: BuildGrid, cell: Vector2i, facing: int) -> bool:
 func test_airside_exit_requires_floor_on_both_sides_and_allows_staff_not_departing() -> void:
 	var grid := BuildGrid.new()
 	ReferenceTerminal.build(grid)
-	var air := Vector2i(13, 8)
-	var land := Vector2i(13, 9)
+	var air := Vector2i(12, 8)
+	var land := Vector2i(12, 9)
 	assert_bool(_placed_exit(grid, air, 2)).is_true()
 
 	# Outside terminal floor (y = 2 north edge) must refuse AIRSIDE_EXIT_NEEDS_FLOOR.
@@ -56,16 +56,15 @@ func test_airside_exit_requires_floor_on_both_sides_and_allows_staff_not_departi
 	# Even a cleared departing passenger cannot walk back out through airside_exit_door.
 	var layout := TerminalLayout.new()
 	layout.rebuild(grid)
-	assert_int(layout.airside_exits.size()).is_equal(1)
+	assert_int(layout.airside_exits.size()).is_equal(2)
 	assert_array(grid.find_path(air, ReferenceTerminal.ENTRANCE_CELL)).is_empty()
 	assert_array(grid.find_path(ReferenceTerminal.ENTRANCE_CELL, air)).is_empty()
 
 
-func test_arriving_exit_priority_prefers_airside_exit_then_divider_then_reverse_scanner() -> void:
-	# (a) airside_exit_door present -> uses it instead of reverse scanner.
+func test_arriving_exit_priority_prefers_airside_exit_then_divider_no_reverse_scanner() -> void:
+	# (a) airside_exit_door present -> uses ReferenceTerminal's airside_exit_door.
 	var grid_a := BuildGrid.new()
 	ReferenceTerminal.build(grid_a)
-	assert_bool(_placed_exit(grid_a, Vector2i(13, 8), 2)).is_true()
 	var w_a := PassengerTestWorld.make(grid_a, FlightSim.schedule_starts(0))
 	_worlds.append(w_a)
 	var p_a := PassengerArrivals.spawn(w_a.sim, PassengerTestWorld.FLIGHT, 0)
@@ -81,6 +80,10 @@ func test_arriving_exit_priority_prefers_airside_exit_then_divider_then_reverse_
 	# (b) No airside_exit_door, divider WallKind.DOOR present -> uses divider door.
 	var grid_b := BuildGrid.new()
 	ReferenceTerminal.build(grid_b)
+	var exit_b: int = ReferenceTerminal.object_ids(grid_b)["airside_exits"][0]
+	assert_bool(grid_b.apply(BuildEdit.remove_object(exit_b)).ok).is_true()
+	var gap_cell := Vector2i(ReferenceTerminal.AIRSIDE_EXIT_CELL.x, ReferenceTerminal.DIVIDER_Y)
+	assert_bool(grid_b.apply(BuildEdit.place_wall(gap_cell, BuildGrid.Side.NORTH)).ok).is_true()
 	(
 		assert_bool(grid_b.apply(BuildEdit.remove_wall(Vector2i(12, 9), BuildGrid.Side.NORTH)).ok)
 		. is_true()
@@ -110,9 +113,13 @@ func test_arriving_exit_priority_prefers_airside_exit_then_divider_then_reverse_
 	PassengerArrivals.advance(w_b.sim, p_b)
 	assert_bool(p_b.path.has(Vector2i(12, 9))).is_true()
 
-	# (c) Day-1 fallback: neither airside_exit_door nor divider door -> reverse scanner passage.
+	# (c) Neither airside_exit_door nor divider door -> banned from reverse scanner;
+	#     holds cleanly in TO_AIRSIDE_EXIT with NO_ROUTE.
 	var grid_c := BuildGrid.new()
 	ReferenceTerminal.build(grid_c)
+	var exit_c: int = ReferenceTerminal.object_ids(grid_c)["airside_exits"][0]
+	assert_bool(grid_c.apply(BuildEdit.remove_object(exit_c)).ok).is_true()
+	assert_bool(grid_c.apply(BuildEdit.place_wall(gap_cell, BuildGrid.Side.NORTH)).ok).is_true()
 	var w_c := PassengerTestWorld.make(grid_c, FlightSim.schedule_starts(0))
 	_worlds.append(w_c)
 	var scanner_xs := ReferenceTerminal.SCANNER_XS
@@ -120,7 +127,8 @@ func test_arriving_exit_priority_prefers_airside_exit_then_divider_then_reverse_
 	p_c.apron.clear()
 	p_c.apron_mm = 0
 	p_c.at = Vector2i(scanner_xs[0], 6)
+	p_c.clear_path()
 	w_c.sim._set_stage(p_c, Passenger.Stage.TO_AIRSIDE_EXIT)
 	PassengerArrivals.advance(w_c.sim, p_c)
-	var expected_land := Vector2i(scanner_xs[0], ReferenceTerminal.DIVIDER_Y + 1)
-	assert_bool(p_c.path.has(expected_land) or p_c.path.has(Vector2i(scanner_xs[0], 9))).is_true()
+	assert_bool(p_c.is_moving()).is_false()
+	assert_int(p_c.stuck).is_equal(Passenger.Stuck.NO_ROUTE)

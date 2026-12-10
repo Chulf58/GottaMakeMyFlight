@@ -22,6 +22,7 @@ const DIVIDER_Y := 9
 const AIRSIDE_MAX_Y := 8
 const ENTRANCE_CELL := Vector2i(18, 17)
 const EXIT_CELL := Vector2i(20, 2)
+const AIRSIDE_EXIT_CELL := Vector2i(13, 8)
 const SCANNER_XS: Array[int] = [17, 19]
 ## The gate desk the debug starter button adds (gate_desk_edit()), 3 cells
 ## south of the exit, beside the way to it. Not in edits(): the tests' layout
@@ -65,7 +66,7 @@ static func _edits() -> Array[BuildEdit]:
 			)
 		if x != ENTRANCE_CELL.x:
 			out.append(BuildEdit.place_wall(Vector2i(x, FLOOR_MAX.y), BuildGrid.Side.SOUTH))
-		if not SCANNER_XS.has(x):
+		if not SCANNER_XS.has(x) and x != AIRSIDE_EXIT_CELL.x:
 			out.append(BuildEdit.place_wall(Vector2i(x, DIVIDER_Y), BuildGrid.Side.NORTH))
 	for y in range(FLOOR_MIN.y, FLOOR_MAX.y + 1):
 		out.append(BuildEdit.place_wall(Vector2i(FLOOR_MIN.x, y), BuildGrid.Side.WEST))
@@ -78,6 +79,7 @@ static func _edits() -> Array[BuildEdit]:
 		out.append(BuildEdit.place_object(&"seat_row", anchor, 0))
 	out.append(BuildEdit.place_object(&"entrance_door", ENTRANCE_CELL, 2))
 	out.append(BuildEdit.place_object(&"exit_door", EXIT_CELL, 0))
+	out.append(BuildEdit.place_object(BuildCatalog.AIRSIDE_EXIT_ID, AIRSIDE_EXIT_CELL, 2))
 	return out
 
 
@@ -150,6 +152,7 @@ static func object_ids(grid: BuildGrid) -> Dictionary:
 		"seats": [],
 		"entrances": [],
 		"exits": [],
+		"airside_exits": [],
 		"belts": [],
 		"gate_desks": [],
 	}
@@ -160,6 +163,7 @@ static func object_ids(grid: BuildGrid) -> Dictionary:
 		&"seat_row": "seats",
 		&"entrance_door": "entrances",
 		&"exit_door": "exits",
+		BuildCatalog.AIRSIDE_EXIT_ID: "airside_exits",
 	}
 	var ids := grid.object_ids()
 	ids.sort()

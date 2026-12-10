@@ -331,11 +331,6 @@ func test_connect_gating_inbound_shuttle_claim_bonus_and_cart_chaining() -> void
 	var grid: BuildGrid = pax.grid
 	var offset: Vector2i = pax.site.starter_offset
 
-	var place_exit := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(13, 8) + offset, 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place_exit):
-		assert_bool(grid.apply(edit).ok).is_true()
 	var info := _build_claim_facility(grid, offset)
 
 	# Also connect outbound belt end in the SAME bag_room to test cart chaining!
@@ -463,11 +458,6 @@ func test_deleted_carousel_mid_flight_unblocks_waiting_passenger_cleanly() -> vo
 	var grid: BuildGrid = pax.grid
 	var offset: Vector2i = pax.site.starter_offset
 
-	var place_exit := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(13, 8) + offset, 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place_exit):
-		assert_bool(grid.apply(edit).ok).is_true()
 	var info := _build_claim_facility(grid, offset)
 	assert_int(staff.hire(StaffMember.Role.RAMP)).is_greater(0)
 
@@ -518,11 +508,6 @@ func test_save_v49_round_trip_v47_refusal_and_save_links_validation() -> void:
 	var grid: BuildGrid = pax.grid
 	var offset: Vector2i = pax.site.starter_offset
 
-	var place_exit := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(13, 8) + offset, 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place_exit):
-		assert_bool(grid.apply(edit).ok).is_true()
 	var info := _build_claim_facility(grid, offset)
 	assert_int(staff.hire(StaffMember.Role.RAMP)).is_greater(0)
 
@@ -601,11 +586,6 @@ func test_same_tick_save_on_inbound_bag_loss_and_needs_policy_isolation() -> voi
 	var grid: BuildGrid = pax.grid
 	var offset: Vector2i = pax.site.starter_offset
 
-	var place_exit := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(13, 8) + offset, 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place_exit):
-		assert_bool(grid.apply(edit).ok).is_true()
 	_build_claim_facility(grid, offset)
 	assert_int(staff.hire(StaffMember.Role.RAMP)).is_greater(0)
 
@@ -682,12 +662,6 @@ func test_adjacent_bag_room_end_directly_on_carousel_inlet_delivers_bags() -> vo
 	var staff: StaffSim = m.get_node("Staff")
 	var grid: BuildGrid = pax.grid
 	var offset: Vector2i = pax.site.starter_offset
-
-	var place_exit := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(13, 8) + offset, 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place_exit):
-		assert_bool(grid.apply(edit).ok).is_true()
 
 	# Place baggage_claim at (12..17, 14..17) with claim_carousel at (13, 14) -> inlet (15, 13),
 	# and place bag_room at (15..18, 12..13) with baggage_belt_end directly on (15, 13) facing South.

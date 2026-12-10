@@ -122,11 +122,6 @@ func _build_claim_and_outbound_in_main(m: Node) -> Dictionary:
 	var pax: PassengerSim = m.get_node("PassengerSim")
 	var grid: BuildGrid = pax.grid
 	var offset: Vector2i = pax.site.starter_offset
-	var place_exit := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(13, 8) + offset, 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place_exit):
-		assert_bool(grid.apply(edit).ok).is_true()
 
 	var wing := Rect2i(Vector2i(22, 11) + offset, Vector2i(4, 5))
 	var edits: Array[BuildEdit] = []

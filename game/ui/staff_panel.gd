@@ -1056,6 +1056,9 @@ func _on_graph_changed(_cells: Array[Vector2i]) -> void:
 	var grid := staff.sim.grid
 	if [grid.grid_id(), grid.enclosure_version()] != _enclosure_token:
 		_scan_gaps()
+	if gate != null and gate.is_open() and staff != null and staff.sim != null:
+		_gaps = _read_gaps()
+		_since_poll = 0.0
 	refresh()
 
 

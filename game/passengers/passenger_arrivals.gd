@@ -3,9 +3,9 @@ extends RefCounted
 ## Deboarding & landside exit lifecycle for arriving passengers (Arrivals A1).
 ## Spawns arriving passengers staggered across FlightSim.State.DEBOARDING,
 ## walks them up the jet bridge / reversed apron path into the terminal, routes
-## airside -> landside by priority (airside_exit_door -> divider door ->
-## reverse scanner), lets them take optional landside toilet/cafe/shop stops,
-## and walks them out the nearest entrance to the road.
+## airside -> landside by priority (airside_exit_door -> divider door), lets
+## them take optional landside toilet/cafe/shop stops, and walks them out the
+## nearest entrance to the road.
 
 const DEBOARD_FINISH_MARGIN_TICKS := 10
 const DEBOARD_HOLD_CAP_TICKS := 240
@@ -556,8 +556,6 @@ static func _plan_airside_exit(sim: PassengerSim, p: Passenger) -> void:
 	var best := _best_airside_exit_door_path(sim, p.at)
 	if best.is_empty():
 		best = _best_divider_door_path(sim, p.at)
-	if best.is_empty():
-		best = _best_reverse_scanner_path(sim, p.at)
 	if best.size() >= 2:
 		p.stuck = Passenger.Stuck.NONE
 		p.set_path(best)
@@ -1323,34 +1321,6 @@ static func _best_divider_door_path(sim: PassengerSim, from: Vector2i) -> Array[
 			if best.is_empty() or mm < best_mm:
 				best = full
 				best_mm = mm
-	return best
-
-
-static func _best_reverse_scanner_path(sim: PassengerSim, from: Vector2i) -> Array[Vector2i]:
-	var best: Array[Vector2i] = []
-	var best_mm := 0
-	for station in sim.layout.scanners:
-		var passage: Array = sim.layout.passages.get(station, [])
-		if passage.size() < 2:
-			continue
-		var air_cell: Vector2i = passage[passage.size() - 1]
-		var land_cell: Vector2i = passage[0]
-		if not _can_exit_from_landside(sim, land_cell):
-			continue
-		var to_exit: Array[Vector2i] = []
-		if from == air_cell:
-			to_exit = [air_cell]
-		else:
-			to_exit = sim.grid.find_path(from, air_cell)
-		if to_exit.is_empty():
-			continue
-		var full := to_exit.duplicate()
-		for idx in range(passage.size() - 2, -1, -1):
-			full.append(passage[idx])
-		var mm := Passenger.path_mm(full)
-		if best.is_empty() or mm < best_mm:
-			best = full
-			best_mm = mm
 	return best
 
 

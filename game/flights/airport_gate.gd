@@ -55,6 +55,8 @@ enum Blocker {
 	CHECKIN_CLOSED,
 	SECURITY_CLOSED,
 	NO_GATE_AGENT,
+	NO_SECURITY_WALL,
+	NO_AIRSIDE_EXIT,
 }
 
 ## In a scene the wired nodes; tests call bind(). Place this node after the
@@ -69,6 +71,8 @@ var opened_without_starter := false
 var _path_ok := false
 ## Whether passengers would have a working path if every station were staffed.
 var _route_ok := false
+var _wall_ok := false
+var _exit_ok := false
 var _path_dirty := true
 var _path_linked := true
 ## Whether open() has said that no starter slot is free, so it says it once.
@@ -97,6 +101,128 @@ func bind(with_flights: FlightSim, with_staff: StaffSim) -> void:
 	staff.sim.grid.graph_changed.connect(_on_graph_changed)
 
 
+## Returns {"wall_ok": bool, "exit_ok": bool} using a single GridPathing flood-fill.
+static func security_status(grid: BuildGrid, layout: TerminalLayout) -> Dictionary:
+	if grid == null or layout == null:
+		return {"wall_ok": false, "exit_ok": false}
+	var airside := GridPathing.airside_cells(grid)
+	var wall_ok := has_security_wall(grid, layout, airside)
+	var exit_ok := has_airside_exit(grid, layout, airside, wall_ok)
+	return {"wall_ok": wall_ok, "exit_ok": exit_ok}
+
+
+## True when a wall + scanner boundary separates all active exits (or airside
+## anchors if no exit remains) from landside entrances.
+static func has_security_wall(
+	grid: BuildGrid, layout: TerminalLayout, cached_airside := PackedByteArray()
+) -> bool:
+	if grid == null or layout == null or layout.passenger_entrances.is_empty():
+		return false
+	var airside := (
+		cached_airside if not cached_airside.is_empty() else GridPathing.airside_cells(grid)
+	)
+	if airside.is_empty():
+		return false
+	var w := grid.size.x
+	var exits := _active_exits(grid, layout)
+	if not exits.is_empty():
+		for door in exits:
+			var cell := layout.door_cell(grid, door)
+			if not grid.in_bounds(cell) or airside[cell.y * w + cell.x] == 0:
+				return false
+		return true
+	for flag in airside:
+		if flag != 0:
+			return true
+	return false
+
+
+## True when every active exit can reach at least one usable airside_exit_door
+## or divider door that bridges from secured airside into landside (or an open
+## airside_exit_door exists while the separating wall is still missing).
+static func has_airside_exit(
+	grid: BuildGrid,
+	layout: TerminalLayout,
+	cached_airside := PackedByteArray(),
+	known_wall_ok: Variant = null
+) -> bool:
+	if grid == null or layout == null:
+		return false
+	var airside := (
+		cached_airside if not cached_airside.is_empty() else GridPathing.airside_cells(grid)
+	)
+	var wall_ok := (
+		bool(known_wall_ok) if known_wall_ok != null else has_security_wall(grid, layout, airside)
+	)
+	if not wall_ok:
+		for door_id in layout.airside_exits:
+			if layout.is_airside_exit_open(grid, door_id):
+				return true
+		return false
+	if airside.is_empty():
+		return false
+	var w := grid.size.x
+	var bridge_air_cells: Array[Vector2i] = []
+	for door_id in layout.airside_exits:
+		if not layout.is_airside_exit_open(grid, door_id):
+			continue
+		var anchor := layout.door_cell(grid, door_id)
+		var land := anchor + layout.door_outward(grid, door_id)
+		if (
+			airside[anchor.y * w + anchor.x] != 0
+			and airside[land.y * w + land.x] == 0
+			and _can_reach_entrance(grid, layout, land)
+		):
+			bridge_air_cells.append(anchor)
+	for pair: Array in grid.divider_door_pairs():
+		var c0: Vector2i = pair[0]
+		var c1: Vector2i = pair[1]
+		if not grid.is_passenger_cell(c0) or not grid.is_passenger_cell(c1):
+			continue
+		var a0 := airside[c0.y * w + c0.x] != 0
+		var a1 := airside[c1.y * w + c1.x] != 0
+		if a0 == a1:
+			continue
+		var air_cell := c0 if a0 else c1
+		var land_cell := c1 if a0 else c0
+		if _can_reach_entrance(grid, layout, land_cell):
+			bridge_air_cells.append(air_cell)
+	if bridge_air_cells.is_empty():
+		return false
+	var exits := _active_exits(grid, layout)
+	if exits.is_empty():
+		return true
+	for door in exits:
+		var exit_cell := layout.door_cell(grid, door)
+		var reaches := false
+		for target in bridge_air_cells:
+			if exit_cell == target or not grid.find_path(exit_cell, target).is_empty():
+				reaches = true
+				break
+		if not reaches:
+			return false
+	return true
+
+
+static func _active_exits(grid: BuildGrid, layout: TerminalLayout) -> Array[int]:
+	var exits := layout.open_exits(grid)
+	if exits.is_empty():
+		exits = layout.physical_exits(grid)
+	if exits.is_empty():
+		exits = layout.exits
+	return exits
+
+
+static func _can_reach_entrance(grid: BuildGrid, layout: TerminalLayout, from: Vector2i) -> bool:
+	if layout.passenger_entrances.is_empty():
+		return grid.is_passenger_cell(from)
+	for door in layout.passenger_entrances:
+		var cell := layout.door_cell(grid, door)
+		if from == cell or not grid.find_path(from, cell).is_empty():
+			return true
+	return false
+
+
 func is_open() -> bool:
 	return flights.opened_tick >= 0
 
@@ -123,6 +249,11 @@ func unmet() -> Array[Blocker]:
 	var path := _path_blocker(no_gate)
 	if path != Blocker.NONE:
 		out.append(path)
+	if path != Blocker.NO_PATH:
+		if not _wall_ok:
+			out.append(Blocker.NO_SECURITY_WALL)
+		if not _exit_ok:
+			out.append(Blocker.NO_AIRSIDE_EXIT)
 	var desks := staff.sim.layout.desks
 	if not _any_open(desks):
 		out.append(Blocker.CHECKIN_CLOSED if _player_closed(desks) else Blocker.NO_CHECKIN)
@@ -152,6 +283,9 @@ func _path_blocker(no_gate := false) -> Blocker:
 			_path_ok
 			or RepairPlan.has_working_path(staff.sim.grid, staff.sim.layout, false, linked_exits)
 		)
+		var sec := security_status(staff.sim.grid, staff.sim.layout)
+		_wall_ok = bool(sec["wall_ok"])
+		_exit_ok = bool(sec["exit_ok"])
 		_path_dirty = false
 	if not _route_ok:
 		return Blocker.NO_PATH

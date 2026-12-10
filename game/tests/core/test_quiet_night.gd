@@ -280,9 +280,6 @@ func test_arriving_passenger_in_terminal_blocks_quiet_night_until_exit() -> void
 	var off := SITE.starter_offset
 	StarterShell.place(grid, off)
 	ReferenceTerminal.fill_interior(grid, off)
-	var place_exit := BuildEdit.place_object(BuildCatalog.AIRSIDE_EXIT_ID, off + Vector2i(13, 8), 2)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place_exit):
-		assert_bool(grid.apply(edit).ok).is_true()
 	var evening: Array[int] = [0, 1, 2, 3, 4, 5, 10, 20, 30, 40, 50, 60]
 	var world := PassengerTestWorld.make(grid, evening, 7)
 	world.sim.site = SITE

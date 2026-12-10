@@ -194,7 +194,7 @@ func test_the_debug_fill_adds_the_interior_to_the_shell() -> void:
 	assert_int((kinds["seats"] as Array).size()).is_equal(4)
 	assert_int((kinds["entrances"] as Array).size()).is_equal(1)
 	assert_int((kinds["exits"] as Array).size()).is_equal(1)
-	assert_int(_count_divider(grid)).is_equal(16 - ReferenceTerminal.SCANNER_XS.size())
+	assert_int(_count_divider(grid)).is_equal(16 - ReferenceTerminal.SCANNER_XS.size() - 1)
 
 
 func test_the_shell_and_the_fill_make_the_reference_terminal() -> void:

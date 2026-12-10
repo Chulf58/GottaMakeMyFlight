@@ -33,6 +33,8 @@ const SECURITY := "Security scanner and an officer"
 const GATE := "Place Gate Desk (Operations)"
 const GATE_AGENT := "Gate desk and an agent"
 const SEATS := "Place Seats near the gate (Operations)"
+const SECURITY_WALL := "Build a wall to separate airside"
+const AIRSIDE_EXIT := "Place a One-Way Exit door for arrivals"
 ## What a not-done check-in line (key "checkin") or security line ("security")
 ## says, by what is missing.
 const NEXT := {
@@ -133,6 +135,10 @@ static func opening_lines(unmet: Array, counts: Dictionary) -> Array[Dictionary]
 				)
 			)
 		)
+	if unmet.has(BLOCKER.NO_SECURITY_WALL):
+		out.append(_security_wall_line())
+	if unmet.has(BLOCKER.NO_AIRSIDE_EXIT):
+		out.append(_airside_exit_line())
 	if unmet.has(BLOCKER.NO_GATE_AGENT) and not unmet.has(BLOCKER.NO_GATE):
 		var walking := int(counts.get("gate_staying", 0)) > 0
 		var msg := (
@@ -173,6 +179,10 @@ static func opening_lines(unmet: Array, counts: Dictionary) -> Array[Dictionary]
 ## the unlock instead of asking for something the player cannot build.
 static func gap_lines(world: Dictionary, seats: int, lock_texts: Dictionary) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
+	if bool(world.get("security_wall_missing", false)):
+		out.append(_security_wall_line())
+	if bool(world.get("airside_exit_missing", false)):
+		out.append(_airside_exit_line())
 	for cause in HintRules.causes(world):
 		# The gate desk and seats hints have no gap line: the opening lines and
 		# the seats gap below cover them.
@@ -199,6 +209,26 @@ static func gap_lines(world: Dictionary, seats: int, lock_texts: Dictionary) -> 
 			)
 		)
 	return out
+
+
+static func _security_wall_line() -> Dictionary:
+	return line(
+		TranslationServer.translate("Build a wall to separate airside"),
+		false,
+		TranslationServer.translate("Keeps unscreened passengers out of the gate area."),
+		{"kind": "tool", "tool": BuildMode.Tool.WALL}
+	)
+
+
+static func _airside_exit_line() -> Dictionary:
+	return line(
+		TranslationServer.translate("Place a One-Way Exit door for arrivals"),
+		false,
+		TranslationServer.translate(
+			"Lets deboarding passengers leave airside without walking back through security."
+		),
+		{"kind": "tool", "tool": BuildMode.Tool.AIRSIDE_EXIT}
+	)
 
 
 ## Diagnoses which leg is missing when NO_PATH blocks opening so the checklist
