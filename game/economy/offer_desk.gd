@@ -48,6 +48,8 @@ const SHOWCASE_BONUS := 1500
 var runway: Runway
 ## Optional wallet override (resolved via sibling Finances in main.tscn when unset).
 var wallet: Wallet
+## Optional staff override (resolved via baggage.passengers.staff or sibling Staff when unset).
+var staff: StaffSim
 
 var board := OfferBoard.new()
 
@@ -55,6 +57,10 @@ var _day := -1
 var _bound: SimClock
 var _bound_gate: AirportGate
 var _was_open := false
+
+
+func _init() -> void:
+	board.baggage_source = baggage_status
 
 
 func _ready() -> void:
@@ -432,6 +438,47 @@ func live_needs() -> Dictionary:
 				live[OfferTraits.NEEDS_SHOPS] = true
 				break
 	return live
+
+
+## Live baggage readiness for Medium/Large contract gating (decision
+## baggage-required-for-medium-and-large-airline-contracts): empty dictionary
+## when `baggage` or its grid is unset so bare unit tests stay unaffected.
+func baggage_status() -> Dictionary:
+	if baggage == null or baggage.grid == null:
+		return {}
+	var grid := baggage.grid
+	var routes := (
+		BagRoutes.build(grid) if baggage.routes_stale or baggage.routes == null else baggage.routes
+	)
+	var bag_room_ok := false
+	for room_id in grid.room_ids():
+		if (
+			RoomRules.bag_room_dispatch_ready(grid, room_id)
+			and routes.connected_desk_count(room_id) > 0
+		):
+			bag_room_ok = true
+			break
+	var claim_ok := routes.has_connected_baggage_claim()
+	var staff_sim := resolve_staff()
+	var ramp_ok := staff_sim != null and staff_sim.count(StaffMember.Role.RAMP) >= 1
+	return {
+		"bag_room_ok": bag_room_ok,
+		"claim_ok": claim_ok,
+		"ramp_ok": ramp_ok,
+	}
+
+
+func resolve_staff() -> StaffSim:
+	if staff != null:
+		return staff
+	if baggage != null and baggage.passengers != null and baggage.passengers.staff != null:
+		return baggage.passengers.staff
+	for host in [self, flights, baggage]:
+		if host != null and host.get_parent() != null:
+			var node := host.get_parent().get_node_or_null("Staff") as StaffSim
+			if node != null:
+				return node
+	return null
 
 
 ## The airline tier the rating has unlocked, 0 with no rating.

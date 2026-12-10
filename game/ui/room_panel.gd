@@ -222,6 +222,7 @@ func _on_staff_changed() -> void:
 
 func _show_bag_room(status: RoomRules.RoomStatus, id: int) -> void:
 	var belt_ends: int = status.pieces.get(BELT_END, 0)
+	var carts: int = status.pieces.get(CART, 0)
 	var connected := BagRoutes.build(_build_mode.grid).connected_desk_count(id)
 	if belt_ends == 0:
 		_line(tr("Needs a belt dragged inside"), &"HudAttentionText")
@@ -236,12 +237,14 @@ func _show_bag_room(status: RoomRules.RoomStatus, id: int) -> void:
 		_line(tr("Waiting for belt from check-in desk"), &"HudAttentionText")
 	else:
 		_line(DisplayWords.ready(), &"HudGoodText")
-		if status.pieces.get(CART, 0) > 0:
-			var s := _resolve_staff()
-			if s != null and s.count(StaffMember.Role.RAMP) == 0:
-				_line(tr("Needs a Ramp Agent (Staff)"), &"HudAttentionText")
+	if carts == 0:
+		_line(tr("Needs a baggage cart"), &"HudAttentionText")
+	var s := _resolve_staff()
+	if s != null and s.count(StaffMember.Role.RAMP) == 0:
+		_line(tr("Needs a Ramp Agent (Staff)"), &"HudAttentionText")
 	_line(tr("Belt ends {count}").format({"count": belt_ends}))
 	_line(tr("Desks connected: {count}").format({"count": connected}))
+	_line(tr("Bag carts {count}").format({"count": carts}))
 
 
 func _show_baggage_claim(status: RoomRules.RoomStatus, id: int) -> void:

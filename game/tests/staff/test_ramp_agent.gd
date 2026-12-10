@@ -547,7 +547,8 @@ func test_unstaffed_pushback_save_load_restores_alert_without_double_charge_and_
 	while flights.opened_tick < 0 and clock.tick < 5000:
 		SaveTestKit.step(main)
 	flights.runway.size = PlaneClasses.MEDIUM
-	var board := (main.get_node("OfferDesk") as OfferDesk).board
+	var desk := main.get_node("OfferDesk") as OfferDesk
+	var board := desk.board
 	var offers := board.to_snapshot()
 	var chosen_id := ""
 	for offer: Dictionary in offers["offers"]:
@@ -562,7 +563,10 @@ func test_unstaffed_pushback_save_load_restores_alert_without_double_charge_and_
 			chosen_id = String(offer["id"])
 			break
 	assert_bool(board.from_snapshot(offers)).is_true()
+	var prev_baggage := desk.baggage
+	desk.baggage = null
 	assert_bool(board.accept(chosen_id, flights)).is_true()
+	desk.baggage = prev_baggage
 	var fid := FlightTimetable.occurrence_id(
 		chosen_id, int(flights.contract_of(chosen_id)["first_day"])
 	)

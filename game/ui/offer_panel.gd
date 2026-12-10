@@ -160,6 +160,8 @@ var _earnings_labels: Dictionary = {}
 var _trait_rows: Dictionary = {}
 var _peak_chips: Dictionary = {}
 var _noted_tick := -1
+var _watched_grid: BuildGrid
+var _watched_staff: StaffSim
 ## The sheet's hold on the clock, from open() until it closes, the player
 ## resumes or picks another speed, or a load drops it.
 var _hold := ClockHolds.NONE
@@ -453,12 +455,14 @@ func _ready() -> void:
 		save_game.loaded.connect(_on_loaded)
 	_was_airport_open = flights.opened_tick >= 0
 	_known_offer_ids = _open_offer_id_set()
+	_sync_baggage_watchers()
 	_refresh()
 	_refresh_warning()
 	_sync_open_state()
 
 
 func _exit_tree() -> void:
+	_disconnect_baggage_watchers()
 	_stop_pulse()
 	_animating_discard = false
 	_close_after_discard = false
@@ -570,6 +574,7 @@ func _show() -> void:
 	_stop_pulse()
 	_set_backdrop_visible(true)
 	_sheet.visible = true
+	_sync_baggage_watchers()
 	_sync_waiting_cue()
 	_refresh_notes()
 	flights.check_planning_changed()
@@ -1436,16 +1441,68 @@ func _set_fit(label: Label, offer: Dictionary) -> void:
 	label.add_theme_font_size_override(
 		"font_size", BuildMenu.HUD_THEME.get_font_size("font_size", &"HudSmall")
 	)
+	var missing_bags := desk.board.missing_baggage_tags(offer)
+	var can_accept := fits and missing_bags.is_empty()
+	var req_parts := PackedStringArray()
+	if not fits:
+		req_parts.append(reason)
+	req_parts.append_array(missing_bags)
+	var chip_text := " · ".join(req_parts)
 	var chip := _req_chips.get(id) as PanelContainer
 	if chip != null:
-		chip.visible = not fits
+		chip.visible = not can_accept
 		var chip_lbl := chip.get_node_or_null("RequirementLabel") as Label
 		if chip_lbl != null:
-			chip_lbl.text = reason
+			chip_lbl.text = chip_text
 	var accept := _accept_buttons.get(id) as Button
 	if accept != null:
-		accept.disabled = not fits
-		accept.tooltip_text = "" if fits else reason
+		accept.disabled = not can_accept
+		accept.tooltip_text = "" if can_accept else chip_text
+
+
+func _sync_baggage_watchers() -> void:
+	var grid: BuildGrid = desk.baggage.grid if desk != null and desk.baggage != null else null
+	if grid != _watched_grid:
+		if is_instance_valid(_watched_grid):
+			if _watched_grid.edit_applied.is_connected(_on_baggage_source_changed):
+				_watched_grid.edit_applied.disconnect(_on_baggage_source_changed)
+			if _watched_grid.graph_changed.is_connected(_on_baggage_source_changed):
+				_watched_grid.graph_changed.disconnect(_on_baggage_source_changed)
+		_watched_grid = grid
+		if _watched_grid != null:
+			_watched_grid.edit_applied.connect(_on_baggage_source_changed)
+			_watched_grid.graph_changed.connect(_on_baggage_source_changed)
+	var staff_sim: StaffSim = desk.resolve_staff() if desk != null else null
+	if staff_sim != _watched_staff:
+		if is_instance_valid(_watched_staff):
+			if _watched_staff.staff_changed.is_connected(_on_staff_changed):
+				_watched_staff.staff_changed.disconnect(_on_staff_changed)
+		_watched_staff = staff_sim
+		if _watched_staff != null:
+			_watched_staff.staff_changed.connect(_on_staff_changed)
+
+
+func _disconnect_baggage_watchers() -> void:
+	if is_instance_valid(_watched_grid):
+		if _watched_grid.edit_applied.is_connected(_on_baggage_source_changed):
+			_watched_grid.edit_applied.disconnect(_on_baggage_source_changed)
+		if _watched_grid.graph_changed.is_connected(_on_baggage_source_changed):
+			_watched_grid.graph_changed.disconnect(_on_baggage_source_changed)
+	_watched_grid = null
+	if is_instance_valid(_watched_staff):
+		if _watched_staff.staff_changed.is_connected(_on_staff_changed):
+			_watched_staff.staff_changed.disconnect(_on_staff_changed)
+	_watched_staff = null
+
+
+func _on_baggage_source_changed(_a: Variant = null, _b: Variant = null) -> void:
+	if is_inside_tree() and _sheet != null and _sheet.visible and not _animating_discard:
+		_refresh_fits()
+
+
+func _on_staff_changed() -> void:
+	if is_inside_tree() and _sheet != null and _sheet.visible and not _animating_discard:
+		_refresh_fits()
 
 
 ## Posts or drops the airlines' warning card from the rating, and words the
@@ -1882,6 +1939,8 @@ func _on_accept(id: String) -> void:
 	if offer.is_empty():
 		return
 	var problem := flights.accept_problem(OfferBoard.terms_of(offer))
+	if problem == "":
+		problem = desk.board.baggage_problem(offer)
 	if problem != "":
 		_refuse(
 			id,

@@ -237,7 +237,10 @@ func _accept_offer(
 			entry[FlightContract.TRAITS_KEY] = OfferTraits.frozen({})
 			break
 	assert_bool(board.from_snapshot(snap)).is_true()
+	var prev_baggage := desk.baggage
+	desk.baggage = null
 	assert_bool(board.accept(target_id, _flights)).is_true()
+	desk.baggage = prev_baggage
 	return _flights.contract_of(target_id)
 
 
