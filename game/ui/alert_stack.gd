@@ -48,6 +48,8 @@ signal late_card_pressed(flight_id: String)
 signal charter_card_pressed
 ## The subtle airline-offers opportunity card was clicked; opens OfferPanel.
 signal offers_card_pressed
+## A ramp-agent shortage alert was clicked; opens StaffPanel on Role.RAMP.
+signal staff_card_pressed(role: StaffMember.Role)
 ## A cause transitioned from inactive to active on the board.
 signal alert_raised(key: StringName)
 ## reset() has dropped every card and notice; a poster of notices posts again.
@@ -434,13 +436,8 @@ func press_card(key: StringName) -> bool:
 			sig.emit()
 			return true
 		return false
-	if key == LateCount.ALERT_KEY:
-		var flight_id := _late_flight if _late_flight != "" else String(alert.get("flight", ""))
-		if flight_id != "" and late_card_pressed.get_connections().size() > 0:
-			late_card_pressed.emit(flight_id)
-			if not targets.is_empty():
-				jumped.emit(targets[0])
-			return true
+	if _try_panel_card(key, alert, targets):
+		return true
 	if targets.is_empty():
 		return false
 	var clicks: int = _clicks.get(key, 0)
@@ -450,6 +447,23 @@ func press_card(key: StringName) -> bool:
 		camera.glide_to(target, minf(camera.distance, JUMP_DISTANCE))
 	jumped.emit(target)
 	return true
+
+
+func _try_panel_card(key: StringName, alert: Dictionary, targets: Array) -> bool:
+	if key == AlertSources.RAMP_BAGGAGE or key == AlertSources.RAMP_PUSHBACK:
+		if staff_card_pressed.get_connections().size() > 0:
+			staff_card_pressed.emit(StaffMember.Role.RAMP)
+			if not targets.is_empty():
+				jumped.emit(targets[0])
+			return true
+	if key == LateCount.ALERT_KEY:
+		var flight_id := _late_flight if _late_flight != "" else String(alert.get("flight", ""))
+		if flight_id != "" and late_card_pressed.get_connections().size() > 0:
+			late_card_pressed.emit(flight_id)
+			if not targets.is_empty():
+				jumped.emit(targets[0])
+			return true
+	return false
 
 
 func cards_on() -> bool:
@@ -615,6 +629,8 @@ func _new_card(key: StringName) -> PanelContainer:
 		card.tooltip_text = tr("Click to follow the tightest running-late passenger")
 	elif key == AlertSources.CHARTER_GAP or key == AlertSources.OFFERS_AVAILABLE:
 		card.tooltip_text = tr("Click to open Airline Contracts")
+	elif key == AlertSources.RAMP_BAGGAGE or key == AlertSources.RAMP_PUSHBACK:
+		card.tooltip_text = tr("Click to hire a ramp agent")
 	else:
 		card.tooltip_text = tr("Click to look at it")
 	card.gui_input.connect(_on_card_input.bind(key))
@@ -851,6 +867,8 @@ func _retranslate() -> void:
 				)
 			elif meta_key == AlertSources.CHARTER_GAP or meta_key == AlertSources.OFFERS_AVAILABLE:
 				(child as Control).tooltip_text = tr("Click to open Airline Contracts")
+			elif meta_key == AlertSources.RAMP_BAGGAGE or meta_key == AlertSources.RAMP_PUSHBACK:
+				(child as Control).tooltip_text = tr("Click to hire a ramp agent")
 			else:
 				(child as Control).tooltip_text = tr("Click to look at it")
 	_heights.clear()

@@ -258,6 +258,7 @@ func _ready() -> void:
 	_alerts.charter_card_pressed.connect(_open_offers_panel)
 	_alerts.offers_unseen = _has_unseen_offers
 	_alerts.offers_card_pressed.connect(_open_offers_panel)
+	_alerts.staff_card_pressed.connect(_open_staff_panel)
 	_alerts.settings_path = alert_settings_path
 	add_child(_alerts)
 	_pa_ticker.bottom_provider = _pa_bottom
@@ -651,6 +652,19 @@ func _resolve_offer_panel() -> OfferPanel:
 func _has_unseen_offers() -> bool:
 	var panel := _resolve_offer_panel()
 	return panel != null and panel.has_unseen_offers()
+
+
+func _open_staff_panel(role: StaffMember.Role = StaffMember.Role.RAMP) -> void:
+	var parent := get_parent()
+	var menu := parent.get_node_or_null("BuildMenu") as BuildMenu if parent != null else null
+	var panel := parent.get_node_or_null("StaffPanel") as StaffPanel if parent != null else null
+	if menu != null and not menu.staff_open:
+		menu.press_staff()
+	if panel != null:
+		panel.select_role(role)
+		if menu == null:
+			panel.card().visible = true
+			panel.refresh()
 
 
 func _open_offers_panel() -> void:
