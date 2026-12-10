@@ -650,6 +650,10 @@ func draw() -> void:
 		var target_speed := 0.0 if paused else base * speed_mult
 		if player.speed_scale != target_speed:
 			player.speed_scale = target_speed
+		if node.get_meta(&"_clip_unapplied", false):
+			node.remove_meta(&"_clip_unapplied")
+			if paused and player.current_animation == node.get_meta(&"clip", ""):
+				player.seek(0.0, true)
 		var fade: ClipCrossfade = node.get_meta(&"crossfade")
 		if fade.blending():
 			fade.ease_to(now, CROSSFADE_SECONDS)
@@ -1361,6 +1365,7 @@ func _release(id: int) -> void:
 	node.remove_meta(&"_act_dressed")
 	node.remove_meta(&"_vis_key")
 	node.remove_meta(&"_turn_steady")
+	node.remove_meta(&"_clip_unapplied")
 	if _checked_bags != null:
 		_checked_bags.release(id)
 	need_clusters.forget(id)
@@ -1614,6 +1619,7 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 		fade.get_parent().move_child(fade, 0)
 	var seat_clip := seat_pose in [StageKinds.Pose.SITTING_DOWN, StageKinds.Pose.STANDING_UP]
 	if changed:
+		node.remove_meta(&"_clip_unapplied")
 		node.set_meta(&"clip", clip)
 		if was != "":
 			fade.begin(tick_now)
@@ -1624,7 +1630,10 @@ func _apply_pose_visuals(node: Node3D, p: Passenger, info: Array, built: Diction
 			var length := player.get_animation(clip).length
 			player.seek(fposmod(ActivityPoses.wash_seconds(sim, p), length), true)
 		elif not (seat_clip and (flags & 1) == 0):
-			player.seek(0.0, true)
+			if clock != null and clock.paused:
+				player.seek(0.0, true)
+			else:
+				node.set_meta(&"_clip_unapplied", true)
 	if seat_clip and (flags & 1) == 0:
 		var at := maxi(ActivityPoses.clip_ticks(sim, p) - int(info[6]), 0) * SimClock.STEP * base
 		if changed:
@@ -1806,6 +1815,7 @@ func _turn_step(node: Node3D, p: Passenger) -> void:
 		and not _setoffs.has(p.id)
 		and _turns.has(p.id)
 		and absf(angle_difference(_turns.drawn(p.id, 0.0), _turns.drawn(p.id, 1.0))) < 1e-6
+		and absf(angle_difference(node.rotation.y, _turns.drawn(p.id, 1.0))) < 1e-6
 		and node.get_meta(&"_turn_steady", []) == [p.stage, p.seat_object, p.station, p.at, er]
 	):
 		return

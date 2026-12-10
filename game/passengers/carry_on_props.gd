@@ -1541,6 +1541,7 @@ func _fit_worn_shoulder_bags(held: Dictionary, body: Node3D, now: float) -> void
 			continue
 		var node: Node3D = bag["node"]
 		if CarryPlace.progress_of(bag, now) < 1.0:
+			CarryArmPose.fit_pickup_strap(self, bag, node, scale_by, now)
 			continue
 		var side := SecurityLooks.worn_side(i)
 		var joint := _shoulder_of(body, side)

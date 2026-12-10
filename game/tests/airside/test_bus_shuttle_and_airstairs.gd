@@ -367,6 +367,27 @@ func test_coarse_apron_bfs_avoids_terminal_and_north_stand_envelopes() -> void:
 
 func test_large_120_pax_07a_boards_in_three_trips_with_mood_nudge() -> void:
 	_pax.landside = null
+	# Match 120-pax throughput under slow check-in (6aa9c2da) without hitting the
+	# single 1x1 entrance bottleneck: add a 2nd west entrance door and 2 west desks.
+	(
+		assert_bool(
+			_mode.grid.apply(BuildEdit.place_object(&"entrance_door", _o + Vector2i(-18, 17), 2)).ok
+		)
+		. is_true()
+	)
+	for dx in [-27, -30]:
+		(
+			assert_bool(
+				(
+					_mode
+					. grid
+					. apply(BuildEdit.place_object(&"checkin_desk", _o + Vector2i(dx, 11), 0))
+					. ok
+				)
+			)
+			. is_true()
+		)
+		_staff.hire(StaffMember.Role.CHECKIN)
 	for sid: int in _pax.layout.desks + _pax.layout.scanners:
 		if (_mode.grid.get_object(sid)["anchor"] as Vector2i).x >= _o.x + 10:
 			_staff.closures.set_closed(sid, true)

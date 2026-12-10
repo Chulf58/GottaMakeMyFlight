@@ -13,8 +13,8 @@ const BUS_CAPACITY := BusGatePairing.BUS_CAPACITY
 const SPEED_M_PER_TICK := 0.75
 const LOAD_INTERVAL_TICKS := 4
 const LOAD_PER_WAVE := 4
-const UNLOAD_INTERVAL_TICKS := 2
-const UNLOAD_PER_WAVE := 2
+const UNLOAD_INTERVAL_TICKS := 1
+const UNLOAD_PER_WAVE := 4
 const UNLOAD_GRACE_WAVE := 4
 const UNLOAD_SETTLE_TICKS := 24
 const BOARD_DWELL_TICKS := 60
@@ -449,7 +449,7 @@ func _step_unloading(bus: Dictionary) -> void:
 		var stop_pose: Dictionary = bus["stop_pose"]
 		var wave_limit := UNLOAD_GRACE_WAVE if closed else UNLOAD_PER_WAVE
 		var doors: Array[int] = ALL_DOORS
-		if not closed:
+		if not closed and wave_limit < ALL_DOORS.size():
 			@warning_ignore("integer_division")
 			var wave_idx := (tick - int(bus["unload_tick"])) / interval
 			doors = INNER_DOORS if wave_idx % 2 == 0 else OUTER_DOORS

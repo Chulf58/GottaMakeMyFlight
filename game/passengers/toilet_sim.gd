@@ -45,8 +45,8 @@ extends RefCounted
 ## stall, the choice of stall and the reconcile walk are FacilitySlots', shared
 ## with ShopSim; the phases, poses and what an interrupted use leaves are here.
 
-const NEED_START_MIN := 14
-const NEED_START_MAX := 82
+const NEED_START_MIN := 20
+const NEED_START_MAX := 88
 const NEED_MAX := 100
 ## The need rises this much once every NEED_RISE_BEATS simulated seconds.
 const NEED_RISE := 1

@@ -239,3 +239,48 @@ func test_an_apron_walker_with_no_way_on_waits_until_it_is_cleared() -> void:
 	var ticks := _step_until(p, made, 900)
 	print("apron walker %d made it after %d ticks" % [p.id, ticks])
 	assert_int(ticks).is_less(900)
+
+
+func test_converging_walkers_at_45_degrees_do_not_mutually_deadlock() -> void:
+	var grid := PassengerTestWorld.floored(Vector2i(16, 12))
+	PassengerTestWorld.place(grid, &"entrance_door", Vector2i(0, 5), 3)
+	PassengerTestWorld.place(grid, &"exit_door", Vector2i(15, 5), 1)
+	var w := PassengerTestWorld.make(grid, FlightSim.schedule_starts(0), 1)
+	var sim := w.sim
+	var p_west := w.passenger(sim.spawn_now(PassengerTestWorld.FLIGHT))
+	p_west.stage = Passenger.Stage.TO_GATE
+	p_west.at = Vector2i(8, 5)
+	p_west.set_path([Vector2i(8, 5), Vector2i(7, 5), Vector2i(6, 5), Vector2i(5, 5)])
+	p_west.seg_mm = 316
+
+	var p_diag := w.passenger(sim.spawn_now(PassengerTestWorld.FLIGHT))
+	p_diag.stage = Passenger.Stage.TO_GATE
+	p_diag.at = Vector2i(8, 6)
+	p_diag.set_path([Vector2i(8, 6), Vector2i(7, 5), Vector2i(6, 5), Vector2i(5, 5)])
+	p_diag.seg_mm = 667
+
+	sim.mark_changed()
+	var step_w := OutsideWalks.follow_step(sim, p_west, PassengerSim.WALK_MM)
+	var step_d := OutsideWalks.follow_step(sim, p_diag, PassengerSim.WALK_MM)
+	assert_int(maxi(step_w, step_d)).is_greater(0)
+
+	var ticks := 0
+	while (p_west.is_moving() or p_diag.is_moving()) and ticks < 120:
+		sim.tick += 1
+		var sw := (
+			OutsideWalks.follow_step(sim, p_west, PassengerSim.WALK_MM) if p_west.is_moving() else 0
+		)
+		var sd := (
+			OutsideWalks.follow_step(sim, p_diag, PassengerSim.WALK_MM) if p_diag.is_moving() else 0
+		)
+		if p_west.is_moving() and p_diag.is_moving():
+			assert_int(maxi(sw, sd)).is_greater(0)
+		if sw > 0:
+			p_west.walk(sw)
+		if sd > 0:
+			p_diag.walk(sd)
+		ticks += 1
+	assert_bool(p_west.is_moving()).is_false()
+	assert_bool(p_diag.is_moving()).is_false()
+	assert_int(ticks).is_less(120)
+	w.free_all()

@@ -623,13 +623,14 @@ static func _step_against_entry(
 	var their_dir: Vector2 = entry["dir"]
 	if my_dir.dot(their_dir) <= FOLLOW_DIR_DOT:
 		return step
+	var mid := (my_dir + their_dir).normalized()
 	var their_pos: Vector2 = entry["pos"]
 	var delta: Vector2 = their_pos - my_pos
-	var forward := delta.dot(my_dir)
-	var lateral := absf(delta.x * my_dir.y - delta.y * my_dir.x)
-	if lateral > FOLLOW_LATERAL_M or forward < -0.02:
+	var forward := delta.dot(mid)
+	var lateral := absf(delta.x * mid.y - delta.y * mid.x)
+	if lateral > FOLLOW_LATERAL_M or forward < -1e-4:
 		return step
-	if absf(forward) <= 0.02 and p.id < other_id:
+	if absf(forward) <= 1e-4 and p.id < other_id:
 		return step
 	var forward_mm := roundi(maxf(0.0, forward) * 1000.0)
 	return mini(step, maxi(0, forward_mm - gap_mm))

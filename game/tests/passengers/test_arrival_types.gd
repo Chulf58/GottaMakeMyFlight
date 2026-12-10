@@ -32,6 +32,10 @@ func after_test() -> void:
 func _flight(seed: int, first := FIRST) -> PassengerTestWorld:
 	var grid := BuildGrid.new()
 	ReferenceTerminal.build(grid)
+	(
+		assert_bool(grid.apply(BuildEdit.place_object(&"checkin_desk", Vector2i(8, 11), 0)).ok)
+		. is_true()
+	)
 	var world := PassengerTestWorld.make(grid, FlightSim.schedule_starts(first), seed)
 	_worlds.append(world)
 	assert_bool(world.sim.schedule_flight(PassengerTestWorld.FLIGHT, COUNT)).is_true()
@@ -132,6 +136,10 @@ func test_a_window_already_behind_the_clock_falls_back_to_the_typical_window() -
 	# Step to the usual-window opening so RELAXED's window is already behind the clock.
 	var grid := BuildGrid.new()
 	ReferenceTerminal.build(grid)
+	(
+		assert_bool(grid.apply(BuildEdit.place_object(&"checkin_desk", Vector2i(8, 11), 0)).ok)
+		. is_true()
+	)
 	var world := PassengerTestWorld.make(grid, FlightSim.schedule_starts(0), 9)
 	_worlds.append(world)
 	var opens := (
