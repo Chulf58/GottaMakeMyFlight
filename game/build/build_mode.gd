@@ -131,6 +131,7 @@ enum Tool {
 	CLAIM_CAROUSEL,
 	BAY_DOOR,
 	FOUNDATION,
+	DOUBLE_ENTRANCE,
 }
 
 ## The landside build tools (LandsidePlacement), by the kind each builds. They
@@ -216,7 +217,12 @@ const TOOL_WALL_KINDS := {
 	Tool.DOOR: BuildGrid.WallKind.DOOR,
 }
 ## The door tools by the name the status line uses for them.
-const DOOR_NAMES := {Tool.ENTRANCE: "entrance", Tool.EXIT: "exit", Tool.BAY_DOOR: "bay door"}
+const DOOR_NAMES := {
+	Tool.ENTRANCE: "entrance",
+	Tool.DOUBLE_ENTRANCE: "double entrance",
+	Tool.EXIT: "exit",
+	Tool.BAY_DOOR: "bay door",
+}
 ## What the status line tells the player to do when a door tool is refused.
 const DOOR_HINTS := {
 	BuildResult.Reason.NO_FLOOR: "Put the %s on a floor tile at the outside edge",
@@ -729,7 +735,7 @@ static func object_anchor(
 		Vector2((def.size.x - 1) * 0.5, (def.size.y - 1) * 0.5), turn
 	)
 	var shifted := point - Vector3(c_off.x, 0.0, c_off.y)
-	if BuildCatalog.is_bay_door(def_id):
+	if BuildCatalog.is_bay_door(def_id) or def_id == BuildCatalog.DOUBLE_ENTRANCE_ID:
 		return DoorPlacement.cell_under(on_grid, shifted)
 	return on_grid.world_to_cell(shifted)
 

@@ -61,6 +61,7 @@ const TIERS := [
 			BuildMode.Tool.DOOR,
 			BuildMode.Tool.AIRSIDE_EXIT,
 			BuildMode.Tool.ENTRANCE,
+			BuildMode.Tool.DOUBLE_ENTRANCE,
 			BuildMode.Tool.EXIT,
 			BuildMode.Tool.DESK,
 			BuildMode.Tool.SCANNER,

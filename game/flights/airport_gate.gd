@@ -217,9 +217,9 @@ static func _can_reach_entrance(grid: BuildGrid, layout: TerminalLayout, from: V
 	if layout.passenger_entrances.is_empty():
 		return grid.is_passenger_cell(from)
 	for door in layout.passenger_entrances:
-		var cell := layout.door_cell(grid, door)
-		if from == cell or not grid.find_path(from, cell).is_empty():
-			return true
+		for cell in layout.door_cells(grid, door):
+			if from == cell or not grid.find_path(from, cell).is_empty():
+				return true
 	return false
 
 

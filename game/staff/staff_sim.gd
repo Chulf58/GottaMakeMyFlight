@@ -1062,14 +1062,14 @@ func _target(m: StaffMember) -> Vector2i:
 	var best := StaffMember.NO_CELL
 	var best_mm := 0
 	for door in sim.layout.entrances:
-		var cell := sim.layout.door_cell(sim.grid, door)
-		var path := _path(m.at, cell)
-		if path.is_empty():
-			continue
-		var mm := Passenger.path_mm(path)
-		if best == StaffMember.NO_CELL or mm < best_mm:
-			best = cell
-			best_mm = mm
+		for cell in sim.layout.door_cells(sim.grid, door):
+			var path := _path(m.at, cell)
+			if path.is_empty():
+				continue
+			var mm := Passenger.path_mm(path)
+			if best == StaffMember.NO_CELL or mm < best_mm:
+				best = cell
+				best_mm = mm
 	return best
 
 
@@ -1317,13 +1317,14 @@ func pool_path_in(to: Vector2i) -> Array[Vector2i]:
 		var best_uncached: Array[Vector2i] = []
 		var best_uncached_mm := 0
 		for door in sim.layout.entrances:
-			var way := staff_path(sim.layout.door_cell(sim.grid, door), to)
-			if way.is_empty():
-				continue
-			var mm := Passenger.path_mm(way)
-			if best_uncached.is_empty() or mm < best_uncached_mm:
-				best_uncached = way
-				best_uncached_mm = mm
+			for door_cell in sim.layout.door_cells(sim.grid, door):
+				var way := staff_path(door_cell, to)
+				if way.is_empty():
+					continue
+				var mm := Passenger.path_mm(way)
+				if best_uncached.is_empty() or mm < best_uncached_mm:
+					best_uncached = way
+					best_uncached_mm = mm
 		return best_uncached
 	_ensure_path_cache()
 	if _pool_path_cache.has(to):
@@ -1331,9 +1332,9 @@ func pool_path_in(to: Vector2i) -> Array[Vector2i]:
 		return cached.duplicate()
 	var cands: Array = []
 	for i in sim.layout.entrances.size():
-		var door_cell := sim.layout.door_cell(sim.grid, sim.layout.entrances[i])
-		if StaffPosts._joined(sim.grid, door_cell, to):
-			cands.append([Passenger.octile_mm(door_cell, to), i, door_cell])
+		for door_cell in sim.layout.door_cells(sim.grid, sim.layout.entrances[i]):
+			if StaffPosts._joined(sim.grid, door_cell, to):
+				cands.append([Passenger.octile_mm(door_cell, to), i, door_cell])
 	cands.sort()
 	var best: Array[Vector2i] = []
 	var best_mm := 0

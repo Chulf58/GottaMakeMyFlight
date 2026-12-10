@@ -52,7 +52,13 @@ static var _follow_buckets := {}
 static func arrival(sim: PassengerSim, entrance: int) -> Array[Vector3]:
 	if sim.site == null or not sim.layout.outside_routes.has(entrance):
 		return [] as Array[Vector3]
-	return SiteRoutes.arrival(sim.grid, sim.site, sim.layout.outside_routes[entrance])
+	var walk := SiteRoutes.arrival(sim.grid, sim.site, sim.layout.outside_routes[entrance])
+	if walk.size() >= 2 and sim.layout.door_cells(sim.grid, entrance).size() > 1:
+		var centre := sim.layout.door_center(sim.grid, entrance)
+		var out := sim.layout.door_outward(sim.grid, entrance)
+		walk[walk.size() - 2] = centre + Vector3(out.x, 0.0, out.y) * 0.5
+		walk[walk.size() - 1] = centre
+	return walk
 
 
 ## The reversed walk out from entrance `entrance` to the road, or empty when
@@ -345,7 +351,7 @@ static func _check_arrival(sim: PassengerSim, p: Passenger, to_doors: Dictionary
 		p.stuck = Passenger.Stuck.NO_ROUTE
 		return
 	_take(p, best)
-	p.at = sim.layout.door_cell(sim.grid, best_door)
+	p.at = sim.layout.entry_cell(sim.grid, best_door)
 
 
 ## The walk from where `p` stands to entrance `door`, or empty. Off the grid
@@ -380,7 +386,7 @@ static func _walk_to(
 		# Along the road edge, off the grid, to the door.
 		var step := SiteDefinition.ROAD_STEP
 		walk.append(walk.back() + Vector3(step.x, 0.0, step.y) * 0.5)
-	var centre := grid.cell_to_world(route[0])
+	var centre := sim.layout.door_center(grid, door)
 	var out := DoorPlacement.back_step(grid.get_object(door)["facing"])
 	walk.append(centre + Vector3(out.x, 0.0, out.y) * 0.5)
 	walk.append(centre)
@@ -442,8 +448,9 @@ static func _may_cross(sim: PassengerSim, from: Vector2i, to: Vector2i, door: Ve
 	var grid := sim.grid
 	if from == to or not grid.in_bounds(to):
 		return true
-	if to != door and not SiteRoutes.is_open_ground(grid, sim.site, to):
-		return false
+	if to != door and not _is_door_twin(sim, door, to):
+		if not SiteRoutes.is_open_ground(grid, sim.site, to):
+			return false
 	var step := from - to
 	if absi(step.x) + absi(step.y) == 1:
 		return not grid.has_wall(to, BuildGrid.SIDE_STEP.find(step))
@@ -481,10 +488,17 @@ static func _length_mm(points: Array) -> int:
 	return walk.apron_total_mm()
 
 
+static func _is_door_twin(sim: PassengerSim, door_cell: Vector2i, cell: Vector2i) -> bool:
+	var id := _entrance_at(sim, door_cell)
+	if id == 0:
+		return false
+	return sim.layout.door_cells(sim.grid, id).has(cell)
+
+
 ## The entrance door standing on `cell`, or 0.
 static func _entrance_at(sim: PassengerSim, cell: Vector2i) -> int:
 	for door in sim.layout.entrances:
-		if sim.layout.door_cell(sim.grid, door) == cell:
+		if sim.layout.door_cells(sim.grid, door).has(cell):
 			return door
 	return 0
 

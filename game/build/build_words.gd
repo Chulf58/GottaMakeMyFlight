@@ -554,6 +554,7 @@ class Words:
 			tr("Drag stops over the menu. Move back onto the floor to keep sizing", "build status"),
 			# Door tool names, inside a sentence
 			tr("entrance", "door tool, mid-sentence"),
+			tr("double entrance", "door tool, mid-sentence"),
 			tr("exit", "door tool, mid-sentence"),
 			tr("bay door", "door tool, mid-sentence"),
 			# BuildResult.detail_args sentences and lists
@@ -610,6 +611,7 @@ class Words:
 			tr("currency exchange", "item name, mid-sentence"),
 			tr("departure board", "item name, mid-sentence"),
 			tr("display stand", "item name, mid-sentence"),
+			tr("double entrance", "item name, mid-sentence"),
 			tr("duty free shelf", "item name, mid-sentence"),
 			tr("duty free till", "item name, mid-sentence"),
 			tr("entrance", "item name, mid-sentence"),

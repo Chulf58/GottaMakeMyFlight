@@ -5,9 +5,12 @@ extends RefCounted
 
 ## Walk-through objects only their serviced passenger passes through.
 const SECURITY_IDS: Array[StringName] = [&"security_scanner", &"security_arch"]
-## One-cell door markers on the terminal's edge: the front (interaction) side
-## faces in, and the back edge leads out.
-const DOOR_IDS: Array[StringName] = [&"entrance_door", &"exit_door"]
+## One-cell and two-cell door markers on the terminal's edge: the front (interaction)
+## side faces in, and the back edge leads out.
+const DOOR_IDS: Array[StringName] = [&"entrance_door", &"double_entrance_door", &"exit_door"]
+## Street entrance door ids (1x1 and 2x1 sliding glass).
+const ENTRANCE_IDS: Array[StringName] = [&"entrance_door", &"double_entrance_door"]
+const DOUBLE_ENTRANCE_ID: StringName = &"double_entrance_door"
 ## One-way airside-to-landside exit door placed on an interior divider wall.
 const AIRSIDE_EXIT_ID: StringName = &"airside_exit_door"
 ## Exterior apron-facing two-cell roll-up bay door for Bag Rooms.
@@ -85,6 +88,10 @@ static func is_security(id: StringName) -> bool:
 
 static func is_door(id: StringName) -> bool:
 	return DOOR_IDS.has(id)
+
+
+static func is_entrance_door(id: StringName) -> bool:
+	return ENTRANCE_IDS.has(id)
 
 
 static func is_airside_exit(id: StringName) -> bool:
@@ -183,6 +190,13 @@ static func _build() -> void:
 	_add(&"confiscation_bin", "Confiscation bin", Vector2i.ONE, Color(0.85, 0.78, 0.25), 0.92)
 	_add(&"seat_row", "Gate seats", Vector2i(3, 1), Color(0.25, 0.45, 0.7), 0.8)
 	_add_door(&"entrance_door", "Entrance", Color(0.35, 0.7, 0.4))
+	var double_entrance := _add(
+		DOUBLE_ENTRANCE_ID, "Double entrance", Vector2i(2, 1), Color(0.35, 0.7, 0.4), 2.5
+	)
+	double_entrance.walk_through = true
+	double_entrance.has_interaction = true
+	double_entrance.all_front_interaction = true
+	double_entrance.interaction_offset = Vector2i(0, 1)
 	_add_door(&"exit_door", "Exit to the plane", Color(0.3, 0.55, 0.85))
 	_add_door(AIRSIDE_EXIT_ID, "Airside exit door", Color(0.28, 0.72, 0.42))
 	var bay_door := _add(

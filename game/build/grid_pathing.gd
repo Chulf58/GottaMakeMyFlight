@@ -518,8 +518,10 @@ static func _anchors(grid: BuildGrid) -> Dictionary:
 		var record := grid.get_object(id)
 		var def_id := StringName(record["def"])
 		match def_id:
-			&"entrance_door":
-				entrances.append(record["anchor"])
+			&"entrance_door", &"double_entrance_door":
+				var door_def := BuildCatalog.get_def(def_id)
+				for cell in door_def.footprint(record["anchor"], record["facing"]):
+					entrances.append(cell)
 			&"exit_door":
 				air.append(record["anchor"])
 			&"seat_row", &"bench_1a":

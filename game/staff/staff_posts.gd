@@ -461,7 +461,7 @@ static func _take_nearest(
 	var doors: Array[Vector2i] = []
 	if in_pool:
 		for door in staff.sim.layout.entrances:
-			doors.append(staff.sim.layout.door_cell(grid, door))
+			doors.append_array(staff.sim.layout.door_cells(grid, door))
 	var cands: Array = []
 	for idx in stations.size():
 		var station := stations[idx]

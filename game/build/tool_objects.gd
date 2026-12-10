@@ -9,6 +9,7 @@ const OBJECTS := {
 	BuildMode.Tool.SCANNER: &"security_scanner",
 	BuildMode.Tool.SEATS: &"seat_row",
 	BuildMode.Tool.ENTRANCE: &"entrance_door",
+	BuildMode.Tool.DOUBLE_ENTRANCE: BuildCatalog.DOUBLE_ENTRANCE_ID,
 	BuildMode.Tool.EXIT: &"exit_door",
 	BuildMode.Tool.AIRSIDE_EXIT: BuildCatalog.AIRSIDE_EXIT_ID,
 	BuildMode.Tool.BAY_DOOR: BuildCatalog.BAY_DOOR_ID,

@@ -173,6 +173,7 @@ class Words:
 			tr("Currency exchange", "item name"),
 			tr("Departure Board", "item name"),
 			tr("Display stand", "item name"),
+			tr("Double entrance", "item name"),
 			tr("Duty free shelf", "item name"),
 			tr("Duty free till", "item name"),
 			tr("Entrance", "item name"),

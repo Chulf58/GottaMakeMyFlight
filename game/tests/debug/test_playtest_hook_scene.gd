@@ -206,10 +206,11 @@ func test_the_snapshot_reports_flight_passengers_grid_and_events() -> void:
 	# The 16 x 16 starter terminal.
 	assert_int(grid["floor_cells"]).is_equal(16 * 16)
 	var objects := {
+		"airside_exit_door": 1,
 		"checkin_desk": 2,
 		"security_scanner": 2,
 		"seat_row": 4,
-		"entrance_door": 1,
+		"double_entrance_door": 1,
 		"exit_door": 1,
 		# The debug starter button adds the gate desk by the exit.
 		"gate_desk": 1,

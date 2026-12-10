@@ -72,6 +72,7 @@ func test_the_start_set_is_the_ruled_one() -> void:
 				"DOOR",
 				"AIRSIDE_EXIT",
 				"ENTRANCE",
+				"DOUBLE_ENTRANCE",
 				"EXIT",
 				"DESK",
 				"SCANNER",

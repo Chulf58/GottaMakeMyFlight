@@ -34,7 +34,6 @@ const LAYOUT := {
 	&"gate_desk": {"spot": Vector2i(0, -1), "beside": Vector2i(0, 0)},
 	&"bus_gate_desk": {"spot": Vector2i(0, -1), "beside": Vector2i(0, 0)},
 }
-const ENTRANCE := &"entrance_door"
 const NEIGHBOURS: Array[Vector2i] = [
 	Vector2i(0, -1),
 	Vector2i(1, -1),
@@ -93,7 +92,7 @@ static func blocked(grid: BuildGrid, station: int) -> bool:
 	if grid.object_at(spot) != 0:
 		return true
 	for other in grid.object_ids():
-		if grid.interaction_cell(other) == spot:
+		if grid.interaction_cells(other).has(spot):
 			return true
 		if other != station and spot_of(grid, other) == spot:
 			return true
@@ -126,23 +125,25 @@ static func reach(grid: BuildGrid) -> Dictionary:
 	var region := 0
 	for id in grid.object_ids():
 		var record := grid.get_object(id)
-		if StringName(record["def"]) != ENTRANCE:
+		var def_id := StringName(record["def"])
+		if not BuildCatalog.is_entrance_door(def_id):
 			continue
-		var door: Vector2i = record["anchor"]
-		if not grid.is_walkable(door) or seen.has(door):
-			continue
-		region += 1
-		seen[door] = region
-		var queue: Array[Vector2i] = [door]
-		var head := 0
-		while head < queue.size():
-			var cell := queue[head]
-			head += 1
-			for offset in NEIGHBOURS:
-				var next := cell + offset
-				if not seen.has(next) and grid.can_staff_route(cell, next):
-					seen[next] = region
-					queue.append(next)
+		var def := BuildCatalog.get_def(def_id)
+		for door: Vector2i in def.footprint(record["anchor"], record["facing"]):
+			if not grid.is_walkable(door) or seen.has(door):
+				continue
+			region += 1
+			seen[door] = region
+			var queue: Array[Vector2i] = [door]
+			var head := 0
+			while head < queue.size():
+				var cell := queue[head]
+				head += 1
+				for offset in NEIGHBOURS:
+					var next := cell + offset
+					if not seen.has(next) and grid.can_staff_route(cell, next):
+						seen[next] = region
+						queue.append(next)
 	return seen
 
 
@@ -216,7 +217,7 @@ func _place_problem(
 	var cells := def.footprint(anchor, facing)
 	var blocked_cells := {}
 	var taken: Array[Vector2i] = cells.duplicate()
-	taken.append(def.interaction_cell(anchor, facing))
+	taken.append_array(def.interaction_cells(anchor, facing))
 	for cell in taken:
 		if has(cell):
 			return _refused(cell)
@@ -242,7 +243,7 @@ func _new_spot_problem(
 	if has(spot):
 		return _refused(spot)
 	for other in grid.object_ids():
-		if grid.interaction_cell(other) == spot:
+		if grid.interaction_cells(other).has(spot):
 			return BuildResult.refused(BuildResult.Reason.STAFF_SPOT, other)
 	if _walled(grid, spot, beside_of(def_id, anchor, facing)):
 		return BuildResult.refused(BuildResult.Reason.STAFF_SPOT)

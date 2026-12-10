@@ -1259,7 +1259,7 @@ static func _start_road_from_door(sim: PassengerSim, p: Passenger, door: int) ->
 	if sim.site == null:
 		finish(sim, p)
 		return
-	var here := sim.grid.cell_to_world(sim.layout.door_cell(sim.grid, door))
+	var here := sim.layout.door_center(sim.grid, door)
 	var walk := OutsideWalks.to_sidewalk_edge(sim, here)
 	if walk.size() <= 1:
 		finish(sim, p)
@@ -1386,7 +1386,7 @@ static func _entrance_doors(sim: PassengerSim) -> Array[int]:
 
 static func _entrance_at(sim: PassengerSim, cell: Vector2i) -> int:
 	for door in _entrance_doors(sim):
-		if sim.layout.door_cell(sim.grid, door) == cell:
+		if sim.layout.door_cells(sim.grid, door).has(cell):
 			return door
 	return 0
 
@@ -1420,28 +1420,28 @@ static func _shortest_entrance_path(
 	var best: Array[Vector2i] = []
 	var best_mm := 0
 	for door in doors:
-		var cell := sim.layout.door_cell(sim.grid, door)
-		var path: Array[Vector2i] = []
-		if from == cell:
-			path = [cell]
-		elif shut.is_empty():
-			path = (
-				sim.grid.find_staff_path(from, cell)
-				if use_staff
-				else sim.grid.find_path(from, cell)
-			)
-		else:
-			path = (
-				sim.grid.find_staff_path_around(from, cell, shut)
-				if use_staff
-				else sim.grid.find_path_around(from, cell, shut)
-			)
-		if path.is_empty():
-			continue
-		var mm := Passenger.path_mm(path)
-		if best.is_empty() or mm < best_mm:
-			best = path
-			best_mm = mm
+		for cell in sim.layout.door_cells(sim.grid, door):
+			var path: Array[Vector2i] = []
+			if from == cell:
+				path = [cell]
+			elif shut.is_empty():
+				path = (
+					sim.grid.find_staff_path(from, cell)
+					if use_staff
+					else sim.grid.find_path(from, cell)
+				)
+			else:
+				path = (
+					sim.grid.find_staff_path_around(from, cell, shut)
+					if use_staff
+					else sim.grid.find_path_around(from, cell, shut)
+				)
+			if path.is_empty():
+				continue
+			var mm := Passenger.path_mm(path)
+			if best.is_empty() or mm < best_mm:
+				best = path
+				best_mm = mm
 	return best
 
 

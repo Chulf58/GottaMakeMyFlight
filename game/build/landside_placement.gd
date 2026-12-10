@@ -126,10 +126,15 @@ static func landside_doors(on_grid: BuildGrid) -> Array[Vector3]:
 		return doors
 	for object_id in on_grid.object_ids():
 		var record := on_grid.get_object(object_id)
-		if record["def"] != &"entrance_door":
+		if not BuildCatalog.is_entrance_door(record["def"]):
 			continue
 		var out := DoorPlacement.back_step(record["facing"])
-		var at := on_grid.cell_to_world(record["anchor"]) + Vector3(out.x, 0.0, out.y) * 0.5
+		var cells := DoorPlacement.door_cells(record["def"], record["anchor"], record["facing"])
+		var centre := Vector3.ZERO
+		for c in cells:
+			centre += on_grid.cell_to_world(c)
+		centre /= float(cells.size())
+		var at := centre + Vector3(out.x, 0.0, out.y) * 0.5
 		doors.append(Vector3(at.x, 0.0, at.z))
 	return doors
 

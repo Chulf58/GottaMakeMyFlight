@@ -76,6 +76,15 @@ func texts(tool: BuildMode.Tool) -> Array:
 				tr("Place it on the outer edge of the terminal, facing in."),
 				tr("The outside edge with no floor behind it. Keep the spot in front clear."),
 			]
+		BuildMode.Tool.DOUBLE_ENTRANCE:
+			lines = [
+				tr(
+					# gdlint:ignore = max-line-length
+					"A wide sliding glass entrance. Passengers come in here from the road and car parks."
+				),
+				tr("Place it on a 2-tile outer edge of the terminal, facing in."),
+				tr("Replaces plain or glass outer walls. Keep the spots in front clear."),
+			]
 		BuildMode.Tool.EXIT:
 			lines = [
 				tr("The way out to the planes. Passengers leave the terminal here to board."),

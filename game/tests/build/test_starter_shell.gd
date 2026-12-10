@@ -80,8 +80,11 @@ func test_the_shell_floors_the_reference_footprint_and_walls_it_in() -> void:
 				BuildGrid.WallKind.PLAIN if x == low.x or x == high.x else BuildGrid.WallKind.GLASS
 			)
 			assert_int(grid.wall_kind(north_cell, BuildGrid.Side.NORTH)).is_equal(expected_kind)
+		var south_open := (
+			x == ReferenceTerminal.ENTRANCE_CELL.x or x == ReferenceTerminal.ENTRANCE_CELL.x - 1
+		)
 		assert_bool(grid.has_wall(Vector2i(x, high.y), BuildGrid.Side.SOUTH)).is_equal(
-			x != ReferenceTerminal.ENTRANCE_CELL.x
+			not south_open
 		)
 	for y in range(low.y, high.y + 1):
 		assert_bool(grid.has_wall(Vector2i(low.x, y), BuildGrid.Side.WEST)).is_true()
@@ -115,7 +118,7 @@ func test_the_shell_has_no_divider() -> void:
 func test_every_shell_piece_is_saved_at_its_price() -> void:
 	var grid := _shell_grid()
 	var saved := 0
-	for edit in ReferenceTerminal.shell_edits():
+	for edit in StarterShell.edits():
 		match edit.kind:
 			BuildEdit.Kind.PAINT_FLOOR:
 				saved += grid.floor_paid(edit.cell)
@@ -129,12 +132,12 @@ func test_every_shell_piece_is_saved_at_its_price() -> void:
 
 func test_the_shell_costs_floor_walls_and_two_doors() -> void:
 	var glass_walls := 13
-	var plain_walls := 2 * 16 - 2 + 2 * 16 - glass_walls
+	var plain_walls := 2 * 16 - 3 + 2 * 16 - glass_walls
 	var expected := (
 		FLOOR_CELLS * PriceTable.price_of_floor()
 		+ plain_walls * PriceTable.price_of_wall(BuildGrid.WallKind.PLAIN)
 		+ glass_walls * PriceTable.price_of_wall(BuildGrid.WallKind.GLASS)
-		+ PriceTable.price_of_object(&"entrance_door")
+		+ PriceTable.price_of_object(BuildCatalog.DOUBLE_ENTRANCE_ID)
 		+ PriceTable.price_of_object(&"exit_door")
 	)
 	assert_int(StarterShell.price()).is_equal(expected)
@@ -164,7 +167,7 @@ func test_demolishing_the_starter_entrance_refunds_half_its_price() -> void:
 	var grid := _shell_grid()
 	var wallet := Wallet.new()
 	var id: int = (_kinds(grid)["entrances"] as Array)[0]
-	var price := PriceTable.price_of_object(&"entrance_door")
+	var price := PriceTable.price_of_object(BuildCatalog.DOUBLE_ENTRANCE_ID)
 	assert_int(int(grid.get_object(id)["paid"])).is_equal(price)
 	var plan: Array[BuildEdit] = [BuildEdit.remove_object(id)]
 	var result := BuildTransaction.commit_plan(grid, plan, wallet)
@@ -201,8 +204,15 @@ func test_the_shell_and_the_fill_make_the_reference_terminal() -> void:
 	var filled := _shell_grid()
 	assert_bool(ReferenceTerminal.fill_interior(filled).ok).is_true()
 	var built := BuildGrid.new(_site.grid_size, _site.grid_origin)
-	assert_bool(ReferenceTerminal.build(built)).is_true()
+	var combined: Array[BuildEdit] = []
+	combined.append_array(StarterShell.edits(ReferenceTerminal.offset_on(built)))
+	combined.append_array(ReferenceTerminal.interior_edits(ReferenceTerminal.offset_on(built)))
+	assert_bool(built.apply_sequence(combined, Callable()).ok).is_true()
 	assert_array(Array(_layout_of(filled))).is_equal(Array(_layout_of(built)))
+	var entrance_id: int = (_kinds(filled)["entrances"] as Array)[0]
+	assert_str(String(filled.get_object(entrance_id)["def"])).is_equal(
+		String(BuildCatalog.DOUBLE_ENTRANCE_ID)
+	)
 
 
 func test_a_second_fill_is_refused_and_changes_nothing() -> void:

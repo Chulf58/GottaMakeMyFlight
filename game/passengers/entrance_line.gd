@@ -108,6 +108,7 @@ var _derive_key: Array = []
 var _serial := 0
 
 var _door := Vector3.ZERO
+var _axis_origin := Vector3.ZERO
 var _edge := Vector3.ZERO
 var _door_cell := Vector2i.ZERO
 var _out := Vector2.ZERO
@@ -136,37 +137,56 @@ func derive(sim: PassengerSim) -> void:
 	if grid == null or sim.layout.passenger_entrances.is_empty():
 		return
 	var door_id := sim.layout.passenger_entrances[0]
-	var door := sim.layout.door_cell(grid, door_id)
+	var door := sim.layout.entry_cell(grid, door_id)
+	var door_cells := sim.layout.door_cells(grid, door_id)
 	var out := sim.layout.door_outward(grid, door_id)
 	_door_cell = door
-	_door = grid.cell_to_world(door)
+	_door = sim.layout.door_center(grid, door_id)
 	_edge = _door + Vector3(out.x, 0.0, out.y) * 0.5
 	_out = Vector2(out)
 	var route: Array = sim.layout.outside_routes.get(door_id, [])
+	var routed_door: Vector2i = route[0] if not route.is_empty() else door
 	var straight := 0
-	while straight + 1 < route.size() and route[straight + 1] == door + out * (straight + 1):
+	while straight + 1 < route.size() and route[straight + 1] == routed_door + out * (straight + 1):
 		straight += 1
 	_run_far = INF if sim.site == null or straight + 1 == route.size() else straight + 0.5
 	var taken := {}
 	for cells: Array in sim.layout.outside_routes.values():
 		for cell: Vector2i in cells:
 			taken[cell] = true
+	if sim.site != null:
+		for dc in door_cells:
+			for k in range(1, MAX_PLACES + START_STEPS):
+				taken[dc + out * k] = true
 	var best: Array[Vector2i] = []
 	var best_side := Vector2i(-out.y, out.x)
+	var best_host := door
 	for side in [Vector2i(-out.y, out.x), Vector2i(out.y, -out.x)]:
+		var host := _flank_host(door_cells, side, door)
+		var lat_side := BuildGrid.SIDE_STEP.find(side)
 		var cells: Array[Vector2i] = []
 		for k in MAX_PLACES:
 			var step := START_STEPS + k
-			var cell: Vector2i = door + out * step + side
+			var beside_cell: Vector2i = host + out * step
+			var cell: Vector2i = beside_cell + side
 			if sim.site != null:
 				if step > straight or taken.has(cell):
 					break
 				if not SiteRoutes.is_open_ground(grid, sim.site, cell):
 					break
+				if (
+					host != routed_door
+					and not SiteRoutes.is_open_ground(grid, sim.site, beside_cell)
+				):
+					break
+				if grid.has_wall(beside_cell, lat_side):
+					break
 			cells.append(cell)
 		if cells.size() > best.size():
 			best = cells
 			best_side = side
+			best_host = host
+	_axis_origin = grid.cell_to_world(best_host)
 	_side = Vector2(best_side)
 	for cell in best:
 		places.append(_point(sim, cell))
@@ -484,7 +504,13 @@ func _reach(sim: PassengerSim) -> Dictionary:
 		if free <= 0:
 			continue
 		open[desk] = free
-		if _reaches(sim, desk, _door_cell):
+		var door_cells := sim.layout.door_cells(sim.grid, sim.layout.passenger_entrances[0])
+		var can_reach := false
+		for dc in door_cells:
+			if _reaches(sim, desk, dc):
+				can_reach = true
+				break
+		if can_reach:
 			door[desk] = free
 	var taken := {}
 	for p in seekers:
@@ -723,10 +749,10 @@ func _walk_to_door(_sim: PassengerSim, p: Passenger) -> void:
 	if p.apron.is_empty():
 		return
 	var pos := p.apron_position()
-	var flat := Vector2(pos.x - _door.x, pos.z - _door.z)
+	var flat := Vector2(pos.x - _axis_origin.x, pos.z - _axis_origin.z)
 	var out := _out.dot(flat)
 	if _in_column(pos):
-		var level := _door + Vector3(_out.x, 0.0, _out.y) * out
+		var level := _axis_origin + Vector3(_out.x, 0.0, _out.y) * out
 		level.y = pos.y
 		_take(p, [pos, level, _edge, _door])
 	elif _on_axis(pos):
@@ -766,16 +792,30 @@ func _take(p: Passenger, walk: Array) -> void:
 
 
 func _on_axis(at: Vector3) -> bool:
-	var flat := Vector2(at.x - _door.x, at.z - _door.z)
+	var flat := Vector2(at.x - _axis_origin.x, at.z - _axis_origin.z)
 	var out := _out.dot(flat)
 	return absf(_side.dot(flat)) < ON_LINE_M and out > -0.5 and out <= _run_far
 
 
 func _in_column(at: Vector3) -> bool:
-	var flat := Vector2(at.x - _door.x, at.z - _door.z)
+	var flat := Vector2(at.x - _axis_origin.x, at.z - _axis_origin.z)
 	var out := _out.dot(flat)
 	var last := START_STEPS + capacity() - 1
 	return absf(_side.dot(flat) - 1.0) < ON_LINE_M and out > START_STEPS - 0.5 and out < last + 0.5
+
+
+func _flank_host(cells: Array[Vector2i], side: Vector2i, fallback: Vector2i) -> Vector2i:
+	if cells.is_empty():
+		return fallback
+	var best := cells[0]
+	var best_dot := best.x * side.x + best.y * side.y
+	for i in range(1, cells.size()):
+		var c := cells[i]
+		var d := c.x * side.x + c.y * side.y
+		if d > best_dot:
+			best = c
+			best_dot = d
+	return best
 
 
 func _point(sim: PassengerSim, cell: Vector2i) -> Vector3:

@@ -144,9 +144,10 @@ static func offset_at(grid: BuildGrid, here: Vector3, heading: Vector2, side: fl
 	var best_weight := 0.0
 	for door: Array in doors_near(grid, here):
 		var out: Vector2 = door[1]
+		var half_span := 0.5 if door[0] == BuildCatalog.DOUBLE_ENTRANCE_ID else 0.0
 		var weight := (
 			(1.0 - smoothstep(FULL_M, EASE_M, door[2]))
-			* (1.0 - smoothstep(LATERAL_FULL_M, LATERAL_M, door[3]))
+			* (1.0 - smoothstep(LATERAL_FULL_M + half_span, LATERAL_M + half_span, door[3]))
 		)
 		if weight <= best_weight:
 			continue
@@ -213,8 +214,12 @@ static func _door_cache(grid: BuildGrid) -> Dictionary:
 		var step := DoorPlacement.back_step(record["facing"])
 		var out := Vector2(step)
 		var anchor: Vector2i = record["anchor"]
-		var plane := grid.cell_to_world(anchor) + Vector3(step.x, 0.0, step.y) * 0.5
 		var cells := BuildCatalog.get_def(def_id).footprint(anchor, record["facing"])
+		var centre := Vector3.ZERO
+		for c: Vector2i in cells:
+			centre += grid.cell_to_world(c)
+		centre /= float(cells.size())
+		var plane := centre + Vector3(step.x, 0.0, step.y) * 0.5
 		doors.append([def_id, out, plane, id, anchor, cells])
 	var built := {"list": doors}
 	grid.set_meta(&"_ds_cache", built)
@@ -256,6 +261,7 @@ static func case_front_at(
 	if not pulled or not case_held:
 		return false
 	for door: Array in doors_near(grid, here):
-		if door[2] < CASE_FRONT_M and door[3] < LATERAL_M:
+		var half_span := 0.5 if door[0] == BuildCatalog.DOUBLE_ENTRANCE_ID else 0.0
+		if door[2] < CASE_FRONT_M and door[3] < LATERAL_M + half_span:
 			return true
 	return false
