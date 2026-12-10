@@ -32,6 +32,7 @@ enum Kind {
 	PARKED_CAR,
 	CURB_TIMEOUT,
 	CLAIMED_BAG,
+	BAG_LOST,
 }
 
 ## The most thoughts a passenger keeps; a new one drops the oldest.
@@ -204,6 +205,8 @@ static func text_of(kind: Kind, value: int) -> String:
 			return TranslationServer.translate("Gave up waiting for a taxi")
 		Kind.CLAIMED_BAG:
 			return TranslationServer.translate("Got my suitcase!")
+		Kind.BAG_LOST:
+			return TranslationServer.translate("My suitcase never came out!")
 	return TranslationServer.translate("Nice decor here")
 
 
@@ -304,4 +307,5 @@ class Words:
 			tr("Walking to my parked car"),
 			tr("Gave up waiting for a taxi"),
 			tr("Got my suitcase!"),
+			tr("My suitcase never came out!"),
 		]

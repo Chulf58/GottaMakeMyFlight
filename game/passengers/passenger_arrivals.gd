@@ -20,6 +20,7 @@ const CLAIM_PATIENCE_TICKS := 1600
 const CLAIM_MIN_ORBIT_TICKS := 40
 const CLAIM_BAG_MOOD_BONUS := 5
 const CLAIM_TIMEOUT_MOOD_LOSS := 6
+const LOST_BAG_MOOD_LOSS := 8
 const SIDEWALK_Z := -59.95
 const CURB_WAIT_X_OFFSETS := [0.0, -0.75, 0.75, -1.50, 1.50]
 const CURB_WAIT_ROW_STEP_Z := 0.75
@@ -691,7 +692,7 @@ static func _advance_at_claim(sim: PassengerSim, p: Passenger) -> void:
 			return
 	if sim.tick - p.stage_tick >= CLAIM_PATIENCE_TICKS:
 		p.mood = maxi(0, p.mood - CLAIM_TIMEOUT_MOOD_LOSS)
-		_abort_claim_to_exit(sim, p)
+		_abort_claim_to_exit(sim, p, true)
 
 
 static func on_inbound_bag_lost(sim: PassengerSim, bag_id: int, passenger_id: int) -> void:
@@ -709,16 +710,29 @@ static func on_inbound_bag_lost(sim: PassengerSim, bag_id: int, passenger_id: in
 	if p.stage == Passenger.Stage.TO_CLAIM or p.stage == Passenger.Stage.AT_CLAIM:
 		_abort_claim_to_exit(sim, p)
 	else:
+		_record_lost_bag_reaction(sim, p, true)
 		p.claim_bag_id = 0
 		p.claim_carousel = 0
 		sim.mark_changed()
 
 
-static func _abort_claim_to_exit(sim: PassengerSim, p: Passenger) -> void:
-	if p.claim_bag_id > 0 and not p.has_claimed_bag and sim.baggage != null:
-		BaggageInbound.abandon_bag(sim.baggage, p.claim_bag_id, Bag.Cause.LOST)
+static func _record_lost_bag_reaction(sim: PassengerSim, p: Passenger, drop_mood := true) -> void:
+	if drop_mood:
+		p.mood = maxi(0, p.mood - LOST_BAG_MOOD_LOSS)
+	if p.at != Passenger.NO_CELL and sim.grid != null and sim.grid.in_bounds(p.at):
+		PassengerThoughts.record(p, PassengerThoughts.Kind.BAG_LOST, sim.tick, p.at)
+
+
+static func _abort_claim_to_exit(
+	sim: PassengerSim, p: Passenger, already_penalized := false
+) -> void:
+	var lost_bag_id := p.claim_bag_id
 	p.claim_bag_id = 0
 	p.claim_carousel = 0
+	if lost_bag_id > 0 and not p.has_claimed_bag:
+		_record_lost_bag_reaction(sim, p, not already_penalized)
+		if sim.baggage != null:
+			BaggageInbound.abandon_bag(sim.baggage, lost_bag_id, Bag.Cause.LOST)
 	p.clear_path()
 	p.stuck = Passenger.Stuck.NONE
 	sim._set_stage(p, Passenger.Stage.TO_ROAD_EXIT)

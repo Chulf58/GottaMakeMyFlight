@@ -286,6 +286,23 @@ static func ramp(
 						}
 					)
 				)
+		elif sim.staff.count(StaffMember.Role.RAMP) == 0:
+			var pile_targets := _unhandled_bag_targets(sim, resolved_baggage)
+			if not pile_targets.is_empty():
+				(
+					out
+					. append(
+						{
+							"key": RAMP_BAGGAGE,
+							"title": _translator.tr("Ramp agent needed for baggage"),
+							"detail": _translator.tr("No ramp agents hired · hire one on Staff"),
+							"targets": pile_targets,
+							"show_after": 0,
+							"clear_after": ROUTE_HOLD_TICKS,
+							"coral": true,
+						}
+					)
+				)
 	if sim.staff != null and resolved_dispatch != null:
 		var emergencies := resolved_dispatch.recent_emergencies()
 		if not emergencies.is_empty():
@@ -320,6 +337,36 @@ static func ramp(
 	out.append_array(baggage_connect(sim, resolved_baggage))
 	out.append_array(bus_pairing(sim))
 	return out
+
+
+static func _unhandled_bag_targets(sim: PassengerSim, baggage: BaggageSim) -> Array[Vector3]:
+	var reserved := {}
+	for shuttle in baggage.shuttles():
+		for bag_id in shuttle.pending_bag_ids:
+			reserved[bag_id] = true
+	var targets: Array[Vector3] = []
+	var seen := {}
+	for bag: Bag in baggage.bags():
+		if (
+			bag.inbound
+			or bag.is_settled()
+			or bag.shuttle_id != 0
+			or reserved.has(bag.id)
+			or bag.state != Bag.State.IN_ROOM
+		):
+			continue
+		if seen.has(bag.cell):
+			continue
+		seen[bag.cell] = true
+		var pt := (
+			sim.grid.cell_to_world(bag.cell)
+			if sim.grid != null
+			else Vector3(bag.cell.x, 0.0, bag.cell.y)
+		)
+		targets.append(Vector3(pt.x, 0.0, pt.z))
+		if targets.size() >= MAX_TARGETS:
+			break
+	return targets
 
 
 ## Self-clearing notice when the airport has only one half of the Bus gate /

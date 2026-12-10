@@ -85,6 +85,7 @@ static func has_result(summary: Dictionary) -> bool:
 	return (
 		int(summary.get("made", 0)) > 0
 		or int(summary.get("missed", 0)) > 0
+		or int(summary.get("bags_missed", 0)) > 0
 		or not (summary.get("reasons", []) as Array).is_empty()
 	)
 
@@ -110,7 +111,7 @@ static func variation_for(summary: Dictionary) -> StringName:
 	if made <= 0:
 		return &"HudCardCoral"
 	if missed <= 0:
-		return &"HudCardGreen"
+		return &"" if int(summary.get("bags_missed", 0)) > 0 else &"HudCardGreen"
 	if made > missed:
 		return &""
 	return &"HudCardCoral"
@@ -154,7 +155,31 @@ static func text_for(summary: Dictionary) -> String:
 		other += reasons[i]["count"]
 	if other > 0:
 		lines.append(TranslationServer.translate("{count}  Other").format({"count": other}))
+	var bags_missed := int(summary.get("bags_missed", 0))
+	if bags_missed > 0:
+		var bag_cause := _bag_cause_text(String(summary.get("bag_cause", "")))
+		if bag_cause != "":
+			lines.append(
+				TranslationServer.translate("Bags missed: {count} ({cause})").format(
+					{"count": bags_missed, "cause": bag_cause}
+				)
+			)
+		else:
+			lines.append(
+				TranslationServer.translate("Bags missed: {count}").format({"count": bags_missed})
+			)
 	return "\n".join(lines)
+
+
+static func _bag_cause_text(cause: String) -> String:
+	match cause:
+		"No ramp agent":
+			return TranslationServer.translate("No ramp agent")
+		"Belt broken":
+			return TranslationServer.translate("Belt broken")
+		"Too slow":
+			return TranslationServer.translate("Too slow")
+	return "" if cause == "" else TranslationServer.translate(cause)
 
 
 func show_result(summary: Dictionary) -> void:

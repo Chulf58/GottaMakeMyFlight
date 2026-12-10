@@ -59,6 +59,7 @@ const HINTS := {
 	StaffMember.Role.SECURITY: "Hire a security officer",
 	StaffMember.Role.GATE: "Hire a gate agent",
 	StaffMember.Role.SHOP: "Hire shop staff",
+	StaffMember.Role.RAMP: "Hire a ramp agent",
 }
 ## The banner line for an open wall gap, one for a single run of gap edges and
 ## (card_lines()) one with the count for several. It uses the sign's words,
@@ -558,6 +559,9 @@ func hiring_hint_roles() -> Array[StaffMember.Role]:
 	for role in ROLES:
 		if _staying(role) != 0:
 			continue
+		if role == StaffMember.Role.RAMP and _has_bag_room():
+			roles.append(role)
+			continue
 		for station in staff.stations_of(role):
 			if (
 				role == StaffMember.Role.GATE
@@ -588,10 +592,9 @@ func _on_staff_changed() -> void:
 func refresh() -> void:
 	_bind_wallet()
 	_track_opening()
-	if _card.visible:
-		_sync_role_columns()
-		if _roster != null:
-			_roster.refresh(_selected_role)
+	_sync_role_columns()
+	if _card.visible and _roster != null:
+		_roster.refresh(_selected_role)
 	var prep_note := ""
 	if gate != null and gate.flights != null and gate.flights.opened_tick < 0:
 		prep_note = tr("Prep time — clock starts when staff reach stations")
@@ -961,8 +964,30 @@ func _energy_visible() -> bool:
 	return true
 
 
+func _has_bag_room() -> bool:
+	if staff == null or staff.sim == null or staff.sim.grid == null:
+		return false
+	for room_id in staff.sim.grid.room_ids():
+		var room := staff.sim.grid.get_room(room_id)
+		if not room.is_empty() and StringName(room.get("type", &"")) == BeltShaper.BAG_ROOM:
+			return true
+	return false
+
+
 func _ramp_visible() -> bool:
-	return _unlocks == null or not _unlocks_required() or _unlocks.tier() >= BuildUnlocks.CAFE_TIER
+	if _unlocks == null or not _unlocks_required() or _unlocks.tier() >= BuildUnlocks.CAFE_TIER:
+		return true
+	if _has_bag_room():
+		return true
+	if (
+		staff != null
+		and (
+			staff.count(StaffMember.Role.RAMP) > 0
+			or not staff.stations_of(StaffMember.Role.RAMP).is_empty()
+		)
+	):
+		return true
+	return false
 
 
 func _shop_visible() -> bool:

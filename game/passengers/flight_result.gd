@@ -163,13 +163,56 @@ static func summarize(sim: PassengerSim, flight_id: String) -> Dictionary:
 	for text in counts:
 		reasons.append({"text": str(text), "count": counts[text]})
 	reasons.sort_custom(_larger_first)
-	return {
+	var summary := {
 		"flight": flight_id,
 		"made": made,
 		"missed": missed,
 		"close_calls": close_calls,
 		"reasons": reasons,
 	}
+	var bag_info := baggage_summary(sim.baggage, flight_id, sim.staff)
+	if not bag_info.is_empty():
+		summary["bags_missed"] = bag_info["bags_missed"]
+		summary["bag_cause"] = bag_info["bag_cause"]
+	return summary
+
+
+static func baggage_summary(
+	baggage: BaggageSim, flight_id: String, staff: StaffSim = null
+) -> Dictionary:
+	if baggage == null:
+		return {}
+	var bag_result: Dictionary = baggage.results.get(flight_id, {})
+	var bags_missed := int(bag_result.get("missed", 0))
+	if bags_missed <= 0:
+		return {}
+	var recorded: Dictionary = baggage.flight_miss_reasons.get(flight_id, {})
+	var top_cause := ""
+	var top_count := 0
+	for label: String in ["No ramp agent", "Belt broken", "Too slow"]:
+		var count := int(recorded.get(label, 0))
+		if count > top_count:
+			top_count = count
+			top_cause = label
+	if top_cause == "":
+		var causes: Dictionary = bag_result.get("causes", {})
+		var belt_count := (
+			int(causes.get("no_belt", 0))
+			+ int(causes.get("no_route", 0))
+			+ int(causes.get("lost", 0))
+		)
+		var late_count := int(causes.get("late", 0))
+		if late_count >= belt_count and late_count > 0:
+			top_cause = (
+				"No ramp agent"
+				if staff != null and staff.count(StaffMember.Role.RAMP) == 0
+				else "Too slow"
+			)
+		elif belt_count > 0:
+			top_cause = "Belt broken"
+		else:
+			top_cause = "Too slow"
+	return {"bags_missed": bags_missed, "bag_cause": top_cause}
 
 
 static func _larger_first(a: Dictionary, b: Dictionary) -> bool:

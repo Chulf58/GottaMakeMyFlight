@@ -87,6 +87,9 @@ var tick := 0
 ## Flight id -> {"loaded": n, "missed": n, "causes": {cause name: n}}.
 ## Dropped when FlightSim no longer lists the flight.
 var results := {}
+## In-memory per-flight missed outbound bag reason counts ("No ramp agent",
+## "Belt broken", "Too slow") for FlightResult display without changing saves.
+var flight_miss_reasons := {}
 var loaded_total := 0
 var missed_total := 0
 var inbound_claimed_total := 0
@@ -499,6 +502,7 @@ func from_snapshot(data: Dictionary) -> bool:
 	_next_id = loaded["next_id"]
 	_next_shuttle_id = loaded["next_shuttle_id"]
 	results = loaded["results"]
+	flight_miss_reasons.clear()
 	loaded_total = loaded["loaded_total"]
 	missed_total = loaded["missed_total"]
 	inbound_claimed_total = loaded["inbound_claimed_total"]
@@ -1909,6 +1913,7 @@ func _settle(bag: Bag, loaded: bool, cause: Bag.Cause, at_tick: int) -> void:
 	if bag.is_settled():
 		push_error("BaggageSim: bag %d is already settled" % bag.id)
 		return
+	var reason_label := "" if loaded else _miss_reason_label(bag, cause)
 	bag.shuttle_id = 0
 	bag.state = Bag.State.LOADED if loaded else Bag.State.MISSED
 	bag.cause = cause
@@ -1928,8 +1933,25 @@ func _settle(bag: Bag, loaded: bool, cause: Bag.Cause, at_tick: int) -> void:
 		result["missed"] += 1
 		var key := Bag.CAUSE_NAMES[cause]
 		result["causes"][key] = result["causes"].get(key, 0) + 1
+		var per_flight: Dictionary = flight_miss_reasons.get(bag.flight, {})
+		per_flight[reason_label] = int(per_flight.get(reason_label, 0)) + 1
+		flight_miss_reasons[bag.flight] = per_flight
 	results[bag.flight] = result
 	bag_settled.emit(bag.id, bag.passenger, bag.flight, loaded)
+
+
+func _miss_reason_label(bag: Bag, cause: Bag.Cause) -> String:
+	if cause == Bag.Cause.NO_BELT or cause == Bag.Cause.NO_ROUTE or cause == Bag.Cause.LOST:
+		return "Belt broken"
+	if bag.state == Bag.State.IN_ROOM:
+		if passengers != null and passengers.staff != null:
+			if passengers.staff.count(StaffMember.Role.RAMP) == 0:
+				return "No ramp agent"
+		elif shuttle_can_dispatch.is_valid():
+			var cart_id := _cart_for_bag(bag)
+			if cart_id != 0 and not shuttle_can_dispatch.call(cart_id, bag.flight):
+				return "No ramp agent"
+	return "Too slow"
 
 
 func _retire_settled() -> void:
@@ -1950,3 +1972,4 @@ func _prune_results() -> void:
 	for flight_id in results.keys():
 		if not live.has(flight_id):
 			results.erase(flight_id)
+			flight_miss_reasons.erase(flight_id)
