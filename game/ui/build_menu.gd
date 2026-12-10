@@ -210,6 +210,7 @@ var _wages_hold_amount := 0
 var _wages_hold_owed := 0
 var _staff_card: Control
 var _pulsed_tool := BuildMode.Tool.NONE
+var _pulsed_card: Control
 var _pulse_tween: Tween
 
 
@@ -654,6 +655,7 @@ func _pulse_card(tool: BuildMode.Tool) -> void:
 	if card_btn == null:
 		return
 	_pulsed_tool = tool
+	_pulsed_card = card_btn
 	var base := _card_tint_for(tool, int(_card_states.get(tool, BuildMenuCatalog.CardState.OPEN)))
 	_pulse_tween = create_tween()
 	for i in 3:
@@ -662,6 +664,7 @@ func _pulse_card(tool: BuildMode.Tool) -> void:
 	_pulse_tween.finished.connect(
 		func() -> void:
 			_pulsed_tool = BuildMode.Tool.NONE
+			_pulsed_card = null
 			_pulse_tween = null
 	)
 
@@ -678,6 +681,7 @@ func _stop_pulse() -> void:
 		if _room_cards.has(_pulsed_tool):
 			(_room_cards[_pulsed_tool] as Control).modulate = base
 	_pulsed_tool = BuildMode.Tool.NONE
+	_pulsed_card = null
 
 
 ## Follows `new_guide`: its "New" marks tint the cards and unpressed domain tabs,
@@ -1540,11 +1544,12 @@ func _sync() -> void:
 	)
 	for kit_id: StringName in _starter_kit_cards:
 		_starter_kit_cards[kit_id].set_pressed_no_signal(kit_id == armed_kit)
-	var pulse_in_context := is_context_open() and _room_cards.has(_pulsed_tool)
 	if (
 		_pulsed_tool != BuildMode.Tool.NONE
-		and not pulse_in_context
-		and _open != category_of(_pulsed_tool)
+		and (
+			_pulsed_card != card(_pulsed_tool)
+			or (not is_context_open() and (_open < 0 or _open != category_of(_pulsed_tool)))
+		)
 	):
 		_stop_pulse()
 	templates_page.sync(_open == TEMPLATES_PAGE)

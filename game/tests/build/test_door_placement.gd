@@ -89,3 +89,29 @@ func test_a_standing_door_guards_its_back_edge_and_the_cell_beyond() -> void:
 	assert_int(wall.reason).is_equal(BuildResult.Reason.DOOR_WALLED)
 	var floor := DoorPlacement.check(_grid, BuildEdit.paint_floor(Vector2i(4, 1), 1, 1))
 	assert_int(floor.reason).is_equal(BuildResult.Reason.DOOR_NOT_ON_EDGE)
+
+
+func test_bay_door_replaces_exterior_glass_walls_and_removal_restores_plain() -> void:
+	for x in [4, 5]:
+		_grid.apply(BuildEdit.place_wall(Vector2i(x, 2), NORTH, GLASS))
+	var bay := BuildEdit.place_object(BuildCatalog.BAY_DOOR_ID, Vector2i(4, 2), 0)
+	assert_bool(DoorPlacement.check(_grid, bay).ok).is_true()
+	var plan := DoorPlacement.edits_for(_grid, bay)
+	assert_int(plan.size()).is_equal(3)
+	assert_int(plan[0].kind).is_equal(BuildEdit.Kind.REMOVE_WALL)
+	assert_int(plan[1].kind).is_equal(BuildEdit.Kind.REMOVE_WALL)
+	assert_object(plan[2]).is_same(bay)
+	var door_id := 0
+	for edit in plan:
+		var applied := _grid.apply(edit)
+		assert_bool(applied.ok).is_true()
+		if applied.object_id != 0:
+			door_id = applied.object_id
+	assert_int(_grid.wall_kind(Vector2i(4, 2), NORTH)).is_equal(BuildGrid.WallKind.NONE)
+	assert_int(_grid.wall_kind(Vector2i(5, 2), NORTH)).is_equal(BuildGrid.WallKind.NONE)
+	var remove_plan := DoorPlacement.edits_for(_grid, BuildEdit.remove_object(door_id))
+	assert_int(remove_plan.size()).is_equal(3)
+	for edit in remove_plan:
+		assert_bool(_grid.apply(edit).ok).is_true()
+	assert_int(_grid.wall_kind(Vector2i(4, 2), NORTH)).is_equal(PLAIN)
+	assert_int(_grid.wall_kind(Vector2i(5, 2), NORTH)).is_equal(PLAIN)

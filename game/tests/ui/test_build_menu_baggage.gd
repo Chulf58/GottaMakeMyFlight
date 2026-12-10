@@ -1,8 +1,9 @@
 class_name TestBuildMenuBaggage
 extends GdUnitTestSuite
-## The baggage tools: Belt and Bag room sit in Operations, while Bay door and
-## Bag cart live in the Bag room contextual tray with rendered thumbnails,
-## hover popup sizes/needs, and Remove stays last.
+## The baggage tools: Belt and Bag room sit in Operations, Bay door sits in
+## Building (and in the Bag room contextual tray), and Bag cart lives in the
+## Bag room contextual tray with rendered thumbnails, hover popup sizes/needs,
+## and Remove stays last.
 
 const BAGGAGE_TOOLS := [
 	BuildMode.Tool.BELT, BuildMode.Tool.BAG_ROOM, BuildMode.Tool.BAY_DOOR, BuildMode.Tool.CART
@@ -55,12 +56,15 @@ func test_baggage_tools_sit_in_operations_and_remove_stays_last() -> void:
 		assert_bool(tab_tools.has(tool)).is_true()
 		assert_int(BuildMenu.category_of(tool)).is_equal(ops)
 	assert_bool(building_tools.has(BuildMode.Tool.BELT)).is_false()
-	for room_tool in [BuildMode.Tool.BAY_DOOR, BuildMode.Tool.CART]:
-		assert_bool(tab_tools.has(room_tool)).is_false()
-		assert_int(BuildMenu.category_of(room_tool)).is_equal(BuildMenu.NO_CATEGORY)
-		for category in BuildMenu.CATEGORIES:
-			assert_bool(category["tools"].has(room_tool)).is_false()
-		assert_array(BuildMenuCatalog.ROOM_TOOL_OWNERS[room_tool]).is_equal([&"bag_room"])
+	assert_bool(building_tools.has(BuildMode.Tool.BAY_DOOR)).is_true()
+	assert_int(BuildMenu.category_of(BuildMode.Tool.BAY_DOOR)).is_equal(building)
+	assert_bool(tab_tools.has(BuildMode.Tool.BAY_DOOR)).is_false()
+	assert_bool(BuildMenuCatalog.ROOM_TOOL_OWNERS.has(BuildMode.Tool.BAY_DOOR)).is_false()
+	assert_bool(tab_tools.has(BuildMode.Tool.CART)).is_false()
+	assert_int(BuildMenu.category_of(BuildMode.Tool.CART)).is_equal(BuildMenu.NO_CATEGORY)
+	for category in BuildMenu.CATEGORIES:
+		assert_bool(category["tools"].has(BuildMode.Tool.CART)).is_false()
+	assert_array(BuildMenuCatalog.ROOM_TOOL_OWNERS[BuildMode.Tool.CART]).is_equal([&"bag_room"])
 	assert_array(BuildMenuCatalog.ROOM_TOOLS[&"bag_room"]).is_equal(
 		[BuildMode.Tool.BAY_DOOR, BuildMode.Tool.BELT, BuildMode.Tool.CART]
 	)
@@ -110,13 +114,20 @@ func test_the_baggage_cards_show_name_thumbnail_and_hover_size_and_needs() -> vo
 	assert_int(BuildMenu.tool_price(BuildMode.Tool.BELT)).is_equal(belt_price)
 
 
-func test_picking_a_baggage_tool_opens_operations_and_marks_its_card() -> void:
+func test_picking_a_baggage_tool_opens_its_tab_or_context_and_marks_its_card() -> void:
+	var building := BuildMenu.category_index("building")
 	var ops := BuildMenu.category_index("operations")
 	_menu.card(BuildMode.Tool.BELT).pressed.emit()
 	assert_int(_mode.tool).is_equal(BuildMode.Tool.BELT)
 	assert_int(_menu.open_category()).is_equal(ops)
 	assert_bool(_menu.is_tray_open()).is_true()
 	assert_bool(_menu.card(BuildMode.Tool.BELT).button_pressed).is_true()
+	_menu.card(BuildMode.Tool.BAY_DOOR).pressed.emit()
+	assert_int(_mode.tool).is_equal(BuildMode.Tool.BAY_DOOR)
+	assert_int(_menu.open_category()).is_equal(building)
+	assert_bool(_menu.is_room_context()).is_false()
+	assert_bool(_menu.is_tray_open()).is_true()
+	assert_bool(_menu.card(BuildMode.Tool.BAY_DOOR).button_pressed).is_true()
 	for tool in [BuildMode.Tool.BAG_ROOM, BuildMode.Tool.BAY_DOOR, BuildMode.Tool.CART]:
 		_menu.card(tool).pressed.emit()
 		assert_int(_mode.tool).is_equal(tool)

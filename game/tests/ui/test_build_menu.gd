@@ -235,7 +235,7 @@ func test_the_status_line_shows_a_refusal_above_the_tray_then_above_the_bar_when
 
 func test_every_tray_fits_its_reserved_space_and_expected_height() -> void:
 	var expected_rows := {
-		"building": 1,
+		"building": 2,
 		"operations": 2,
 		"facilities": 1,
 		"food": 1,
@@ -280,9 +280,9 @@ func test_wrapping_grid_shows_all_cards_with_no_subfilters_and_shrinks_on_tab_sw
 	assert_float(_menu.tray().size.y).is_equal(BuildMenu.tray_height_for_rows(2))
 	for tool: BuildMode.Tool in BuildMenu.CATEGORIES[decor]["tools"]:
 		assert_bool(_menu.card(tool).is_visible_in_tree()).is_true()
-	# Switching from 2-row Decor (208 px) back to 1-row Building (106 px) shrinks
+	# Switching from 2-row Decor (208 px) back to 1-row Facilities (106 px) shrinks
 	# PanelContainer.size.y immediately (anti-pattern 1caf2bb3).
-	_menu.press_category(BUILDING)
+	_menu.press_category(FACILITIES)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	assert_float(_menu.tray_height()).is_equal(BuildMenu.TRAY_H)

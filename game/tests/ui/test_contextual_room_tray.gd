@@ -281,11 +281,11 @@ func test_back_button_and_tab_switch_exit_room_context_and_shrink_tray_via_reset
 	_menu.enter_room_context(&"toilet", 0)
 	await await_idle_frame()
 	assert_float(_menu.tray().size.y).is_greater(BuildMenu.TRAY_H)
-	_menu.category_button(BuildMenu.category_index("building")).pressed.emit()
+	_menu.category_button(BuildMenu.category_index("facilities")).pressed.emit()
 	await await_idle_frame()
 	await await_idle_frame()
 	assert_bool(_menu.is_room_context()).is_false()
-	assert_int(_menu.open_category()).is_equal(BuildMenu.category_index("building"))
+	assert_int(_menu.open_category()).is_equal(BuildMenu.category_index("facilities"))
 	assert_float(_menu.tray().size.y).is_equal(BuildMenu.TRAY_H)
 
 

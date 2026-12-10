@@ -27,6 +27,7 @@ const CATEGORIES := [
 			BuildMode.Tool.AIRSIDE_EXIT,
 			BuildMode.Tool.ENTRANCE,
 			BuildMode.Tool.EXIT,
+			BuildMode.Tool.BAY_DOOR,
 			BuildMode.Tool.BUY_LAND,
 		],
 	},
@@ -144,7 +145,6 @@ const SECURITY_LANE_ADDONS: Array[BuildMode.Tool] = [
 ]
 ## Room-only furniture tools hidden from main category tabs, mapped to their owning RoomTypes id(s).
 const ROOM_TOOL_OWNERS := {
-	BuildMode.Tool.BAY_DOOR: [&"bag_room"],
 	BuildMode.Tool.CART: [&"bag_room"],
 	BuildMode.Tool.CLAIM_CAROUSEL: [&"baggage_claim"],
 	BuildMode.Tool.TOILET_STALL: [&"toilet"],

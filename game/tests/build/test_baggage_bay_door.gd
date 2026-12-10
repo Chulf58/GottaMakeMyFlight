@@ -84,7 +84,7 @@ func test_exterior_placement_removes_plain_walls_closes_enclosure_and_excludes_w
 	assert_bool(_mode.grid.is_indoor(Vector2i(6, 4))).is_true()
 
 
-func test_bay_door_refuses_interior_south_landside_glass_courtyard_and_blocked_apron() -> void:
+func test_bay_door_refuses_interior_south_landside_door_wall_courtyard_and_blocked_apron() -> void:
 	# Interior wall (floor on approach side).
 	var interior := DoorPlacement.check(
 		_mode.grid, BuildEdit.place_object(BuildCatalog.BAY_DOOR_ID, Vector2i(6, 6), 0)
@@ -110,14 +110,26 @@ func test_bay_door_refuses_interior_south_landside_glass_courtyard_and_blocked_a
 	assert_bool(courtyard.ok).is_false()
 	assert_int(courtyard.reason).is_equal(BuildResult.Reason.BAY_DOOR_NEEDS_APRON)
 
-	# Glass wall along exterior blocks bay door.
+	# Glass wall along exterior is accepted (bay door replaces glass), while a DOOR wall refuses.
 	_mode.grid.apply(BuildEdit.remove_wall(Vector2i(8, 4), NORTH))
 	_mode.grid.apply(BuildEdit.place_wall(Vector2i(8, 4), NORTH, BuildGrid.WallKind.GLASS))
+	_mode.grid.apply(BuildEdit.remove_wall(Vector2i(9, 4), NORTH))
+	_mode.grid.apply(BuildEdit.place_wall(Vector2i(9, 4), NORTH, BuildGrid.WallKind.GLASS))
 	var glass := DoorPlacement.check(
 		_mode.grid, BuildEdit.place_object(BuildCatalog.BAY_DOOR_ID, Vector2i(8, 4), 0)
 	)
-	assert_bool(glass.ok).is_false()
-	assert_int(glass.reason).is_equal(BuildResult.Reason.DOOR_WALLED)
+	assert_bool(glass.ok).is_true()
+
+	_mode.grid.apply(BuildEdit.remove_wall(Vector2i(8, 4), NORTH))
+	_mode.grid.apply(BuildEdit.place_wall(Vector2i(8, 4), NORTH, BuildGrid.WallKind.PLAIN))
+	_mode.grid.apply(BuildEdit.remove_wall(Vector2i(9, 4), NORTH))
+	_mode.grid.apply(BuildEdit.place_wall(Vector2i(9, 4), NORTH, BuildGrid.WallKind.PLAIN))
+	_mode.grid.apply(BuildEdit.place_wall(Vector2i(9, 4), NORTH, BuildGrid.WallKind.DOOR))
+	var door_wall := DoorPlacement.check(
+		_mode.grid, BuildEdit.place_object(BuildCatalog.BAY_DOOR_ID, Vector2i(9, 4), 0)
+	)
+	assert_bool(door_wall.ok).is_false()
+	assert_int(door_wall.reason).is_equal(BuildResult.Reason.DOOR_WALLED)
 
 	# Exterior obstacle / object on either apron approach cell blocks bay door.
 	var trophy_id := _mode.grid._next_object_id
@@ -350,3 +362,18 @@ func test_repair_plan_excludes_bay_apron_and_passenger_doors_skip_bay_door() -> 
 	assert_float(CorridorLane._door_weight(_mode.grid, Vector2(6.5, 4.5))).is_equal_approx(
 		1.0, 0.001
 	)
+
+
+func test_starter_4x3_bag_room_kit_replaces_exterior_glass_walls() -> void:
+	for x in [7, 8]:
+		_mode.grid.apply(BuildEdit.remove_wall(Vector2i(x, 4), NORTH))
+		_mode.grid.apply(BuildEdit.place_wall(Vector2i(x, 4), NORTH, BuildGrid.WallKind.GLASS))
+	_mode.starter_kit.arm(&"bag_room")
+	_mode.starter_kit.turns = 0
+	var stamped := _mode.starter_kit.place_at(Vector2i(7, 5))
+	assert_bool(stamped.ok).override_failure_message(stamped.reason_text()).is_true()
+	assert_int(_mode.grid.wall_kind(Vector2i(7, 4), NORTH)).is_equal(BuildGrid.WallKind.NONE)
+	assert_int(_mode.grid.wall_kind(Vector2i(8, 4), NORTH)).is_equal(BuildGrid.WallKind.NONE)
+	var bay_id := _mode.grid.object_at(Vector2i(7, 4))
+	assert_int(bay_id).is_greater(0)
+	assert_bool(BaggageShuttle.bay_door_anchors(_mode.grid, bay_id).is_empty()).is_false()
