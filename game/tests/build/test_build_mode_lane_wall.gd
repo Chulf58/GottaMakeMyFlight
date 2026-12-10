@@ -9,12 +9,12 @@ extends GdUnitTestSuite
 ## of row 9, the landside hall is below it (y 10-17) and the airside above.
 
 const DIVIDER_ROW := ReferenceTerminal.DIVIDER_Y
-## An arch in the landside hall just below the divider, at x 13 where the
-## divider has no scanner gap and the grid accepts an arch. Facing 0 puts the
-## queue on the landside. The lane's pickup cell (13, 9) is landside, but its
-## exit (13, 8) is across the wall, and the helper officer's spot ((12, 8) on
-## a RIGHT lane, (14, 8) on a LEFT one) is too.
-const ACROSS := Vector2i(13, 10)
+## An arch in the landside hall just below the divider, at x 9 where the
+## divider has no scanner gap or airside exit and the grid accepts an arch.
+## Facing 0 puts the queue on the landside. The lane's pickup cell (9, 9) is
+## landside, but its exit (9, 8) is across the wall, and the helper officer's
+## spot ((8, 8) on a RIGHT lane, (10, 8) on a LEFT one) is too.
+const ACROSS := Vector2i(9, 10)
 ## A free spot in the landside hall, clear of every wall.
 const HALL := Vector2i(19, 14)
 
@@ -40,7 +40,7 @@ func _wall(cell: Vector2i, side: int) -> void:
 
 
 func test_the_terminal_has_the_divider_the_lane_would_cross() -> void:
-	assert_bool(_mode.grid.has_wall(Vector2i(13, DIVIDER_ROW), BuildGrid.Side.NORTH)).is_true()
+	assert_bool(_mode.grid.has_wall(Vector2i(9, DIVIDER_ROW), BuildGrid.Side.NORTH)).is_true()
 	assert_bool(_mode.grid.has_wall(Vector2i(17, DIVIDER_ROW), BuildGrid.Side.NORTH)).is_false()
 
 
@@ -59,7 +59,7 @@ func test_clicking_it_shows_the_text_builds_nothing_and_keeps_the_wall() -> void
 	assert_bool(result.ok).is_false()
 	assert_int(_mode.grid.object_ids().size()).is_equal(before)
 	assert_str(_mode.status_text()).contains("wall")
-	assert_bool(_mode.grid.has_wall(Vector2i(13, DIVIDER_ROW), BuildGrid.Side.NORTH)).is_true()
+	assert_bool(_mode.grid.has_wall(Vector2i(9, DIVIDER_ROW), BuildGrid.Side.NORTH)).is_true()
 
 
 func test_an_arch_in_the_clear_is_accepted() -> void:
@@ -108,10 +108,10 @@ func test_a_part_walled_in_every_lane_it_could_join_is_refused_with_no_arch() ->
 
 
 func test_taking_the_wall_edges_down_by_hand_lets_the_arch_in() -> void:
-	# Smoke playtest 8 needed two edges down: the exit's (x 13) and the helper
-	# spot's on the RIGHT lane (x 12).
+	# Smoke playtest 8 needed two edges down: the exit's (x 9) and the helper
+	# spot's on the RIGHT lane (x 8).
 	assert_bool(_place(SecurityLanes.ARCH, ACROSS).ok).is_false()
-	for x in [12, 13]:
+	for x in [8, 9]:
 		var cell := Vector2i(x, DIVIDER_ROW)
 		(
 			assert_bool(_mode.grid.apply(BuildEdit.remove_wall(cell, BuildGrid.Side.NORTH)).ok)

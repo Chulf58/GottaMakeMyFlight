@@ -132,6 +132,8 @@ var _route_causes: Array[Dictionary] = []
 var _gate_causes: Array[Dictionary] = []
 var _staff_causes: Array[Dictionary] = []
 var _ramp_causes: Array[Dictionary] = []
+var _security_causes: Array[Dictionary] = []
+var _security_key: Array = []
 var _late_key := []
 var _late_causes: Array[Dictionary] = []
 var _late_flight := ""
@@ -201,6 +203,8 @@ func reset() -> void:
 	_late_key = []
 	_late_causes.clear()
 	_late_flight = ""
+	_security_causes.clear()
+	_security_key = []
 	_scanned_tick = -1
 	_shown_revision = _board.revision
 	_sync_cards()
@@ -213,20 +217,36 @@ func refresh() -> void:
 	if sim == null or not is_inside_tree():
 		return
 	_dirty.refresh()
-	if sim.tick != _scanned_tick:
+	var tick_advanced := sim.tick != _scanned_tick
+	if tick_advanced:
 		_scanned_tick = sim.tick
 		scans += 1
 		_route_causes = AlertSources.no_route(sim)
 		_gate_causes = AlertSources.gate_full(sim)
 		_staff_causes = AlertSources.closed_stations(sim)
 		_ramp_causes = AlertSources.ramp(sim, baggage, ramp_dispatch)
+	var resolved_flights := flights if flights != null else sim.flights
+	var sec_key := [
+		sim.get_instance_id(),
+		sim.grid.grid_id() if sim.grid != null else 0,
+		sim.env_revision,
+		resolved_flights != null and resolved_flights.opened_tick >= 0,
+		TranslationServer.get_locale(),
+	]
+	if sec_key != _security_key:
+		_security_key = sec_key
+		_security_causes = AlertSources.security_and_exit(sim, resolved_flights)
+	elif tick_advanced:
+		for cause: Dictionary in _security_causes:
+			if cause.get("key") == AlertSources.NO_AIRSIDE_EXIT:
+				cause["targets"] = AlertSources.airside_exit_targets(sim)
 	var causes: Array[Dictionary] = []
 	causes.append_array(AlertSources.queue_full(sim))
 	causes.append_array(_route_causes)
 	causes.append_array(_gate_causes)
 	causes.append_array(_staff_causes)
 	causes.append_array(_ramp_causes)
-	var resolved_flights := flights if flights != null else sim.flights
+	causes.append_array(_security_causes)
 	causes.append_array(_dirty.cause())
 	causes.append_array(_current_late_causes())
 	causes.append_array(AlertSources.charter_gap(offer_desk, resolved_flights))
@@ -872,6 +892,7 @@ func _retranslate() -> void:
 			else:
 				(child as Control).tooltip_text = tr("Click to look at it")
 	_heights.clear()
+	_security_key = []
 	_layout_dirty = true
 	if sim != null:
 		_scanned_tick = -1

@@ -36,6 +36,8 @@ const BUS_GATE_NEEDS_STAND := &"bus_gate_needs_stand"
 const STAND_NEEDS_BUS_GATE := &"remote_stand_needs_bus_gate"
 const CHARTER_GAP := &"charter_gap"
 const OFFERS_AVAILABLE := &"offers_available"
+const SECURITY_WALL_GAP := &"security_wall_gap"
+const NO_AIRSIDE_EXIT := &"no_airside_exit"
 ## Three game minutes (one real second is one game minute at 1x).
 const QUEUE_HOLD_TICKS := 3 * GameCalendar.TICKS_PER_MINUTE
 ## A stuck passenger re-plans now and then; a minute each way keeps a passing
@@ -528,6 +530,84 @@ static func offers_available(
 			"subtle": true,
 		}
 	]
+
+
+## Post-open coral alerts when the separating security wall is breached or the
+## last One-Way Exit / divider door is removed. Clears automatically once
+## restored.
+static func security_and_exit(sim: PassengerSim, flights: FlightSim = null) -> Array[Dictionary]:
+	if sim == null or sim.grid == null or sim.layout == null:
+		return []
+	var resolved_flights := flights if flights != null else sim.flights
+	if resolved_flights == null or resolved_flights.opened_tick < 0:
+		return []
+	var sec := AirportGate.security_status(sim.grid, sim.layout)
+	var out: Array[Dictionary] = []
+	if not bool(sec["wall_ok"]):
+		(
+			out
+			. append(
+				{
+					"key": SECURITY_WALL_GAP,
+					"title": _translator.tr("Security wall gap"),
+					"detail":
+					_translator.tr("Build a wall with scanners so landside and airside stay split"),
+					"targets": _security_breach_targets(sim),
+					"show_after": 0,
+					"clear_after": 0,
+					"coral": true,
+				}
+			)
+		)
+	if not bool(sec["exit_ok"]):
+		(
+			out
+			. append(
+				{
+					"key": NO_AIRSIDE_EXIT,
+					"title": _translator.tr("No airside exit door"),
+					"detail":
+					_translator.tr(
+						"Place a One-Way Exit door on the divider wall for deboarding passengers"
+					),
+					"targets": airside_exit_targets(sim),
+					"show_after": 0,
+					"clear_after": 0,
+					"coral": true,
+				}
+			)
+		)
+	return out
+
+
+static func _security_breach_targets(sim: PassengerSim) -> Array[Vector3]:
+	var targets: Array[Vector3] = []
+	for scanner in sim.layout.scanners:
+		if targets.size() >= MAX_TARGETS:
+			break
+		targets.append(object_point(sim.grid, scanner))
+	for door in sim.layout.exits:
+		if targets.size() >= MAX_TARGETS:
+			break
+		targets.append(object_point(sim.grid, door))
+	return targets
+
+
+static func airside_exit_targets(sim: PassengerSim) -> Array[Vector3]:
+	var targets: Array[Vector3] = []
+	for id in sim.passenger_ids():
+		var p := sim.get_passenger(id)
+		if (
+			p != null
+			and p.is_arriving()
+			and p.stage == Passenger.Stage.TO_AIRSIDE_EXIT
+			and p.stuck == Passenger.Stuck.NO_ROUTE
+		):
+			var at := sim.world_position(p)
+			targets.append(Vector3(at.x, 0.0, at.z))
+			if targets.size() >= MAX_TARGETS:
+				return targets
+	return _security_breach_targets(sim)
 
 
 ## Whether a hired member is walking to `station` to take it up, not yet on duty.

@@ -35,7 +35,28 @@ func before() -> void:
 	_gates = _main.get_node("GateDesks")
 	_apron = _main.get_node("ApronStand")
 	SaveTestKit.start_airport(_main)
-	var shell := ReferenceTerminal.shell_edits(_mode.site.starter_offset + EAST)
+	var east_off := _mode.site.starter_offset + EAST
+	var shell := ReferenceTerminal.shell_edits(east_off)
+	var east_sec: Array[BuildEdit] = []
+	for x in range(ReferenceTerminal.FLOOR_MIN.x, ReferenceTerminal.FLOOR_MAX.x + 1):
+		if x != ReferenceTerminal.SCANNER_XS[0] and x != ReferenceTerminal.AIRSIDE_EXIT_CELL.x:
+			east_sec.append(
+				BuildEdit.place_wall(
+					Vector2i(x, ReferenceTerminal.DIVIDER_Y) + east_off, BuildGrid.Side.NORTH
+				)
+			)
+	east_sec.append(
+		BuildEdit.place_object(
+			&"security_scanner",
+			Vector2i(ReferenceTerminal.SCANNER_XS[0], ReferenceTerminal.DIVIDER_Y - 1) + east_off,
+			0
+		)
+	)
+	east_sec.append(
+		BuildEdit.place_object(
+			BuildCatalog.AIRSIDE_EXIT_ID, ReferenceTerminal.AIRSIDE_EXIT_CELL + east_off, 2
+		)
+	)
 	var plots := {}
 	for edit in shell:
 		plots[_mode.land_tool.land.plot_of(edit.cell)] = true
@@ -43,6 +64,8 @@ func before() -> void:
 	for plot: Vector2i in plots:
 		LandKit.buy_to(_mode.land_tool.land, plot)
 	for result in _mode.grid.apply_batch(shell):
+		assert_bool(result.ok).is_true()
+	for result in _mode.grid.apply_batch(east_sec):
 		assert_bool(result.ok).is_true()
 	(
 		assert_bool(_mode.grid.apply(BuildEdit.place_object(GateDesks.DESK, _desk_east, 0)).ok)

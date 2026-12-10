@@ -10117,3 +10117,35 @@ msgstr ""
 #: ui/staff_panel.gd
 msgid "Hire 1 Cleaner (${wage}/day)"
 msgstr ""
+
+#: ui/checklist.gd
+msgid "Build a wall to separate airside"
+msgstr ""
+
+#: ui/checklist.gd
+msgid "Keeps unscreened passengers out of the gate area."
+msgstr ""
+
+#: ui/checklist.gd
+msgid "Place a One-Way Exit door for arrivals"
+msgstr ""
+
+#: ui/checklist.gd
+msgid "Lets deboarding passengers leave airside without walking back through security."
+msgstr ""
+
+#: ui/alert_sources.gd
+msgid "Security wall gap"
+msgstr ""
+
+#: ui/alert_sources.gd
+msgid "Build a wall with scanners so landside and airside stay split"
+msgstr ""
+
+#: ui/alert_sources.gd
+msgid "No airside exit door"
+msgstr ""
+
+#: ui/alert_sources.gd
+msgid "Place a One-Way Exit door on the divider wall for deboarding passengers"
+msgstr ""

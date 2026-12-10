@@ -36,6 +36,25 @@ func after_test() -> void:
 static func _grid(pocket := false) -> BuildGrid:
 	var grid := SecurityTestWorld.build_grid(true)
 	PassengerTestWorld.place(grid, &"checkin_desk", DESK_AT, 0)
+	var wall_edits: Array[BuildEdit] = [
+		BuildEdit.place_wall(Vector2i(4, 4), BuildGrid.Side.WEST),
+		BuildEdit.place_wall(Vector2i(4, 4), BuildGrid.Side.NORTH),
+		BuildEdit.place_wall(Vector2i(4, 4), BuildGrid.Side.EAST),
+		BuildEdit.place_wall(Vector2i(4, 5), BuildGrid.Side.WEST),
+		BuildEdit.place_wall(Vector2i(4, 6), BuildGrid.Side.EAST),
+		BuildEdit.place_wall(Vector2i(4, 5), BuildGrid.Side.EAST, BuildGrid.WallKind.DOOR),
+		BuildEdit.place_wall(Vector2i(6, 4), BuildGrid.Side.WEST),
+		BuildEdit.place_wall(Vector2i(6, 5), BuildGrid.Side.NORTH),
+		BuildEdit.place_wall(Vector2i(7, 5), BuildGrid.Side.WEST),
+	]
+	for x in range(0, 4):
+		if x != 2:
+			wall_edits.append(BuildEdit.place_wall(Vector2i(x, 5), BuildGrid.Side.NORTH))
+	for x in range(7, grid.size.x):
+		wall_edits.append(BuildEdit.place_wall(Vector2i(x, 5), BuildGrid.Side.NORTH))
+	wall_edits.append(BuildEdit.place_object(BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(2, 4), 2))
+	for edit in wall_edits:
+		grid.apply(edit)
 	if pocket:
 		var lanes := SecurityLaneBuilder.recognise(grid)
 		LaneStaffWorld.pocket_primary_spot(grid, lanes.lane(lanes.complete_arches()[0]))

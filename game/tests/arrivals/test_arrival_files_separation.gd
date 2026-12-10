@@ -27,11 +27,6 @@ func after_test() -> void:
 func _site_world(seed_value := 31) -> PassengerTestWorld:
 	var grid := SiteGrid.new(SITE)
 	assert_bool(ReferenceTerminal.build(grid, SITE.starter_offset)).is_true()
-	var place := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, SITE.starter_offset + Vector2i(13, 8), 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place):
-		assert_bool(grid.apply(edit).ok).is_true()
 	var world := PassengerTestWorld.make(grid, FlightSim.schedule_starts(100000), seed_value)
 	world.sim.site = SITE
 	world.sim.auto_schedule = false

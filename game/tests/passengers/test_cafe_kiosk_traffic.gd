@@ -33,12 +33,6 @@ func _build_tier2_terminal() -> Dictionary:
 	var at := SITE.starter_offset
 	var gate_res := grid.apply(ReferenceTerminal.gate_desk_edit(at))
 	assert_bool(gate_res.ok).override_failure_message(gate_res.reason_text()).is_true()
-	var airside_exit := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, at + Vector2i(13, 8), 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, airside_exit):
-		var res := grid.apply(edit)
-		assert_bool(res.ok).override_failure_message(res.reason_text()).is_true()
 
 	# East wing (x 22..32, y 3..15): airside (y 3..8) and landside (y 10..15),
 	# with a staffed Cafe and staffed Kiosk on each side.
@@ -220,12 +214,6 @@ func _build_corner_demo_terminal() -> Dictionary:
 	var at := SITE.starter_offset
 	var gate_res := grid.apply(ReferenceTerminal.gate_desk_edit(at))
 	assert_bool(gate_res.ok).override_failure_message(gate_res.reason_text()).is_true()
-	var airside_exit := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, at + Vector2i(13, 8), 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, airside_exit):
-		var res := grid.apply(edit)
-		assert_bool(res.ok).override_failure_message(res.reason_text()).is_true()
 
 	# Corner airside wing (x 22..36, y 2..8), placing Cafe (~12 m) and Kiosk (~14 m)
 	# outside the old 8.0-8.5 m reach from security and gate seats.

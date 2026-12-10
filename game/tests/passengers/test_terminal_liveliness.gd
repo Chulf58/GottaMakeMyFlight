@@ -51,11 +51,6 @@ func _build_lively_terminal() -> Dictionary:
 	assert_bool(ReferenceTerminal.build(grid, SITE.starter_offset)).is_true()
 	var at := SITE.starter_offset
 	_apply(grid, ReferenceTerminal.gate_desk_edit(at))
-	var airside_exit := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, at + Vector2i(13, 8), 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, airside_exit):
-		_apply(grid, edit)
 
 	# East airside wing (x 22..37, y 2..8): stall near entry, bar, restaurant,
 	# and duty_free + kiosk further east so browsers cross the airside wing.

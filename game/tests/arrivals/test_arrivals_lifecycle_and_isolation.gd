@@ -27,9 +27,6 @@ func after_test() -> void:
 func test_arriving_passenger_walks_to_road_and_retires_with_arrival_mood() -> void:
 	var grid := BuildGrid.new()
 	ReferenceTerminal.build(grid)
-	var place := BuildEdit.place_object(BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(13, 8), 2)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place):
-		assert_bool(grid.apply(edit).ok).is_true()
 
 	var world := PassengerTestWorld.make(grid, FlightSim.schedule_starts(0), 7)
 	_worlds.append(world)
@@ -115,9 +112,6 @@ func test_arriving_passenger_isolated_from_forecast_spots_and_vip_incident() -> 
 func test_arriving_passenger_can_take_optional_landside_toilet_and_still_exit() -> void:
 	var grid := BuildGrid.new()
 	ReferenceTerminal.build(grid)
-	var place_exit := BuildEdit.place_object(BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(13, 8), 2)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place_exit):
-		assert_bool(grid.apply(edit).ok).is_true()
 	# Place a ready landside toilet room (3x3) with stall and sink at (18..20, 12..14).
 	assert_bool(grid.apply(BuildEdit.place_room(Rect2i(18, 12, 3, 3), &"toilet")).ok).is_true()
 	(
@@ -150,11 +144,6 @@ func test_arrivals_cleanup_game_audio_skip_outside_decor_and_use_arrival_spawned
 	var grid := SiteGrid.new(SITE)
 	ReferenceTerminal.build(grid)
 	var offset := SITE.starter_offset
-	var place_exit := BuildEdit.place_object(
-		BuildCatalog.AIRSIDE_EXIT_ID, offset + Vector2i(13, 8), 2
-	)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place_exit):
-		assert_bool(grid.apply(edit).ok).is_true()
 	# Place a plant near the entrance inside landside so indoor decor covers the entrance cell.
 	(
 		assert_bool(

@@ -225,10 +225,7 @@ func test_grid_pathing_rebuild_exact_parity_staff_and_passenger() -> void:
 func test_is_exposed_outdoors_door_cache_parity_and_invalidation() -> void:
 	var grid := BuildGrid.new()
 	CafeTestLayout.build(grid)
-	var air_cell_target := Vector2i(13, 8) + ReferenceTerminal.offset_on(grid)
-	var air_place := BuildEdit.place_object(BuildCatalog.AIRSIDE_EXIT_ID, air_cell_target, 2)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, air_place):
-		assert_bool(grid.apply(edit).ok).is_true()
+	var air_cell_target := ReferenceTerminal.AIRSIDE_EXIT_CELL + ReferenceTerminal.offset_on(grid)
 	var air_id := grid.object_at(air_cell_target)
 	assert_int(air_id).is_greater(0)
 

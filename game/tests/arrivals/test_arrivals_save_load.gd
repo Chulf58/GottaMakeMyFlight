@@ -34,11 +34,9 @@ func test_save_and_load_preserves_deboarding_arriving_passengers_and_airside_exi
 			break
 	assert_int(flights.opened_tick).is_greater_equal(0)
 
-	# Place an airside_exit_door on the starter terminal's divider wall.
+	# ReferenceTerminal already includes an airside_exit_door on the divider wall.
 	var offset: Vector2i = sim.site.starter_offset
-	var place := BuildEdit.place_object(BuildCatalog.AIRSIDE_EXIT_ID, Vector2i(13, 8) + offset, 2)
-	for edit: BuildEdit in DoorPlacement.edits_for(grid, place):
-		assert_bool(grid.apply(edit).ok).is_true()
+	assert_int(sim.layout.airside_exits.size()).is_equal(1)
 
 	# Advance into GMF101-d0 DEBOARDING so arriving passengers are active.
 	var starter_id := FlightTimetable.occurrence_id(FlightSim.DEFAULT_ID, 0)
