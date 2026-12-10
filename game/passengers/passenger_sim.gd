@@ -1170,17 +1170,17 @@ func _ensure_door_cache() -> void:
 	var max_z := -INF
 	for door_list in [layout.entrances, layout.exits, layout.airside_exits]:
 		for door_id: int in door_list:
-			var door_cell := layout.door_cell(grid, door_id)
-			_door_cell_set[door_cell] = true
-			if not grid.in_bounds(door_cell):
-				continue
 			var out := layout.door_outward(grid, door_id)
-			var edge := grid.cell_to_world(door_cell) + Vector3(out.x, 0.0, out.y) * 0.5
-			_door_thresholds.append([edge.x, edge.z, float(out.x), float(out.y)])
-			min_x = minf(min_x, edge.x)
-			min_z = minf(min_z, edge.z)
-			max_x = maxf(max_x, edge.x)
-			max_z = maxf(max_z, edge.z)
+			for door_cell in layout.door_cells(grid, door_id):
+				_door_cell_set[door_cell] = true
+				if not grid.in_bounds(door_cell):
+					continue
+				var edge := grid.cell_to_world(door_cell) + Vector3(out.x, 0.0, out.y) * 0.5
+				_door_thresholds.append([edge.x, edge.z, float(out.x), float(out.y)])
+				min_x = minf(min_x, edge.x)
+				min_z = minf(min_z, edge.z)
+				max_x = maxf(max_x, edge.x)
+				max_z = maxf(max_z, edge.z)
 	if not _door_thresholds.is_empty():
 		_door_has_bbox = true
 		_door_bbox = Rect2(min_x - 1.35, min_z - 1.35, (max_x - min_x) + 2.7, (max_z - min_z) + 2.7)

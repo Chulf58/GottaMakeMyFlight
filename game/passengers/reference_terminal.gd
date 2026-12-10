@@ -162,6 +162,7 @@ static func object_ids(grid: BuildGrid) -> Dictionary:
 		&"security_scanner": "scanners",
 		&"seat_row": "seats",
 		&"entrance_door": "entrances",
+		BuildCatalog.DOUBLE_ENTRANCE_ID: "entrances",
 		&"exit_door": "exits",
 		BuildCatalog.AIRSIDE_EXIT_ID: "airside_exits",
 	}
@@ -179,5 +180,5 @@ static func _is_interior(edit: BuildEdit) -> bool:
 		BuildEdit.Kind.PLACE_WALL:
 			return edit.cell.y == DIVIDER_Y and edit.side == BuildGrid.Side.NORTH
 		BuildEdit.Kind.PLACE_OBJECT:
-			return edit.def_id != &"entrance_door" and edit.def_id != &"exit_door"
+			return not BuildCatalog.is_entrance_door(edit.def_id) and edit.def_id != &"exit_door"
 	return false

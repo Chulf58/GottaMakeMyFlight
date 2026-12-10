@@ -36,6 +36,7 @@ const OBJECT_PRICES := {
 	&"confiscation_bin": 150,
 	&"seat_row": 250,
 	&"entrance_door": 300,
+	&"double_entrance_door": 500,
 	&"exit_door": 300,
 	&"airside_exit_door": 180,
 	&"baggage_bay_door": 350,

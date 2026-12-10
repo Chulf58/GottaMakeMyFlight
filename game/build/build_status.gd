@@ -144,9 +144,10 @@ static func _room_front_warning(on_grid: BuildGrid, edit: BuildEdit) -> String:
 	for cell in def.footprint(edit.cell, edit.facing):
 		if not area.has_point(cell):
 			return ""
-	if area.has_point(def.interaction_cell(edit.cell, edit.facing)):
-		return ""
-	return BuildWords.status(BuildMode.FRONT_OUTSIDE_ROOM)
+	for spot in def.interaction_cells(edit.cell, edit.facing):
+		if not area.has_point(spot):
+			return BuildWords.status(BuildMode.FRONT_OUTSIDE_ROOM)
+	return ""
 
 
 ## lane_hint() for the cell under the pointer, kept until the pointer moves to

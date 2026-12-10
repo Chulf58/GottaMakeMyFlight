@@ -147,8 +147,7 @@ func rebuild(grid: BuildGrid) -> void:
 	_route_doors(grid, ids)
 	var reserved := {}
 	for id in ids:
-		var spot := grid.interaction_cell(id)
-		if spot != BuildObjectDef.NO_CELL:
+		for spot in grid.interaction_cells(id):
 			reserved[spot] = id
 	for id in ids:
 		var staff_spot := StaffSpots.spot_of(grid, id)
@@ -169,9 +168,14 @@ func rebuild(grid: BuildGrid) -> void:
 				if security_lanes.is_complete(id):
 					scanners.append(id)
 					passages[id] = _eligible_passage(grid, security_lanes.lane(id)["passage"])
-			&"entrance_door":
+			&"entrance_door", BuildCatalog.DOUBLE_ENTRANCE_ID:
 				entrances.append(id)
-				if grid.is_passenger_cell(door_cell(grid, id)) and _has_way_out(id):
+				var any_pass := false
+				for dc in door_cells(grid, id):
+					if grid.is_passenger_cell(dc):
+						any_pass = true
+						break
+				if any_pass and _has_way_out(id):
 					passenger_entrances.append(id)
 			&"exit_door":
 				exits.append(id)
@@ -185,7 +189,7 @@ func rebuild(grid: BuildGrid) -> void:
 			lanes[id] = _lane(grid, id, reserved, taken)
 	_ingress = BuildObjectDef.NO_CELL
 	if not passenger_entrances.is_empty():
-		_ingress = door_cell(grid, passenger_entrances[0])
+		_ingress = entry_cell(grid, passenger_entrances[0])
 	_add_holds(grid, ids, reserved, taken)
 
 
@@ -206,6 +210,71 @@ func is_usable(station: int) -> bool:
 func door_cell(grid: BuildGrid, door: int) -> Vector2i:
 	var record := grid.get_object(door)
 	return record["anchor"] if not record.is_empty() else BuildObjectDef.NO_CELL
+
+
+func door_cells(grid: BuildGrid, door: int) -> Array[Vector2i]:
+	var record := grid.get_object(door)
+	if record.is_empty():
+		return []
+	var def := BuildCatalog.get_def(record["def"])
+	if def == null:
+		return [record["anchor"]]
+	return def.footprint(record["anchor"], record["facing"])
+
+
+## First passenger-routable cell of `door` that reaches an interior desk or
+## interior floor; falls back to the first passenger cell or anchor.
+func entry_cell(grid: BuildGrid, door: int) -> Vector2i:
+	var cells := door_cells(grid, door)
+	if cells.size() <= 1:
+		return door_cell(grid, door)
+	for dc in cells:
+		if not grid.is_passenger_cell(dc):
+			continue
+		for desk in desks:
+			var spot := grid.interaction_cell(desk)
+			if (
+				spot != BuildObjectDef.NO_CELL
+				and (dc == spot or not grid.find_path(dc, spot).is_empty())
+			):
+				return dc
+	var out := door_outward(grid, door)
+	for dc in cells:
+		if not grid.is_passenger_cell(dc):
+			continue
+		var front := dc - out
+		if (
+			grid.in_bounds(front)
+			and grid.is_passenger_cell(front)
+			and grid.can_passenger_route(dc, front)
+		):
+			return dc
+	for dc in cells:
+		if not grid.is_passenger_cell(dc):
+			continue
+		for side in 4:
+			var nb := dc + BuildGrid.SIDE_STEP[side]
+			if (
+				not cells.has(nb)
+				and grid.in_bounds(nb)
+				and grid.is_passenger_cell(nb)
+				and grid.can_passenger_route(dc, nb)
+			):
+				return dc
+	for dc in cells:
+		if grid.is_passenger_cell(dc):
+			return dc
+	return door_cell(grid, door)
+
+
+func door_center(grid: BuildGrid, door: int) -> Vector3:
+	var cells := door_cells(grid, door)
+	if cells.is_empty():
+		return Vector3.ZERO
+	var total := Vector3.ZERO
+	for c in cells:
+		total += grid.cell_to_world(c)
+	return total / float(cells.size())
 
 
 ## The grid step out of the terminal through a door: its back side.
@@ -298,11 +367,12 @@ func _route_doors(grid: BuildGrid, ids: Array[int]) -> void:
 	for id in ids:
 		var record := grid.get_object(id)
 		var def := StringName(record["def"])
-		if def != &"entrance_door" and def != &"exit_door":
+		var is_entrance := BuildCatalog.is_entrance_door(def)
+		if not is_entrance and def != &"exit_door":
 			continue
 		var edge := SiteDefinition.ROAD_STEP
 		var key: Variant = edge
-		if def != &"entrance_door" and bus_exits.has(id):
+		if not is_entrance and bus_exits.has(id):
 			var out_step := DoorPlacement.back_step(record["facing"])
 			var step_cell: Vector2i = record["anchor"] + out_step
 			if not grid.in_bounds(step_cell) or grid.floor_at(step_cell) == BuildGrid.FLOOR_NONE:
@@ -310,7 +380,7 @@ func _route_doors(grid: BuildGrid, ids: Array[int]) -> void:
 			else:
 				out_of_service.append(id)
 			continue
-		if def == &"entrance_door":
+		if is_entrance:
 			if not fields.has(key):
 				var road := SiteRoutes.edge_cells(grid, site, edge)
 				fields[key] = SiteRoutes.distances(grid, site, road)
@@ -325,7 +395,11 @@ func _route_doors(grid: BuildGrid, ids: Array[int]) -> void:
 			if not fields.has(key):
 				fields[key] = StandPlacement.to_door(grid, site, to_stand)
 		var out := DoorPlacement.back_step(record["facing"])
-		var cells := SiteRoutes.door_cells(grid, site, record["anchor"], out, edge, fields[key])
+		var cells: Array[Vector2i] = []
+		for dc in door_cells(grid, id):
+			cells = SiteRoutes.door_cells(grid, site, dc, out, edge, fields[key])
+			if not cells.is_empty():
+				break
 		if cells.is_empty():
 			out_of_service.append(id)
 		else:
@@ -367,7 +441,8 @@ func _lane(
 func _add_holds(grid: BuildGrid, ids: Array[int], reserved: Dictionary, taken: Dictionary) -> void:
 	var blocked := reserved.duplicate()
 	for door in entrances + exits:
-		blocked[door_cell(grid, door)] = true
+		for c in door_cells(grid, door):
+			blocked[c] = true
 	for cells: Array in passages.values():
 		for cell: Vector2i in cells:
 			blocked[cell] = true

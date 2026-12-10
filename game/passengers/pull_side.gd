@@ -566,15 +566,19 @@ static func door_leaves(grid: BuildGrid, object_id: int) -> Array:
 	var def := BuildCatalog.get_def(record["def"])
 	var cells := def.footprint(record["anchor"], record["facing"])
 	var frame := BuildView.object_transform(grid, cells, record["facing"])
-	return _leaves_at(frame * Transform3D(Basis.IDENTITY, InteriorKit.object_offset(def.id)))
+	var piece := InteriorKit.object_piece(def.id)
+	if piece == "":
+		piece = InteriorKit.WALL_PIECES[InteriorKit.WallKind.DOOR]
+	return _leaves_at(frame * Transform3D(Basis.IDENTITY, InteriorKit.object_offset(def.id)), piece)
 
 
-## The two leaves of a sliding door piece (wall_door) drawn at `xf`, as boxes:
-## the piece's parts off its axis (test_build_view_kit pins them at 0.61 m
-## either side), the part on it being the frame round the way through.
-static func _leaves_at(xf: Transform3D) -> Array:
+## The two leaves of a sliding door piece drawn at `xf`, as boxes:
+## the piece's parts off its axis, the part on it being the frame round the way through.
+static func _leaves_at(
+	xf: Transform3D, piece: String = InteriorKit.WALL_PIECES[InteriorKit.WallKind.DOOR]
+) -> Array:
 	var out := []
-	for part in InteriorKit.meshes(InteriorKit.WALL_PIECES[InteriorKit.WallKind.DOOR]):
+	for part in InteriorKit.meshes(piece):
 		var local: Transform3D = part[1]
 		if absf(local.origin.x) > 0.01:
 			out.append(_box(xf * local, (part[0] as Mesh).get_aabb()))

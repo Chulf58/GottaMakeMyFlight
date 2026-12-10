@@ -529,7 +529,8 @@ static func _trusted_components(sim: PassengerSim, components: Dictionary) -> Di
 	var layout := sim.layout
 	var unsafe := {}
 	for door in layout.entrances:
-		unsafe[components.get(layout.door_cell(grid, door), -1)] = true
+		for dc in layout.door_cells(grid, door):
+			unsafe[components.get(dc, -1)] = true
 	var anchors: Array[Vector2i] = []
 	for seat in layout.seats:
 		anchors.append(seat["front"])
@@ -681,5 +682,6 @@ static func _excluded_cells(sim: PassengerSim) -> Dictionary:
 	for seat in layout.seats:
 		out[seat["front"]] = true
 	for door in layout.entrances + layout.exits:
-		out[layout.door_cell(grid, door)] = true
+		for dc in layout.door_cells(grid, door):
+			out[dc] = true
 	return out

@@ -74,6 +74,15 @@
         "wall_door.glb": "159ff32f268d372c7c3e985eb29d25b7c21a249da6236c42771f742e96dea807"
       }
     },
+    "double_entrance_door": {
+      "png": "double_entrance_door.png",
+      "class": "bay_door_2x1",
+      "style": 6,
+      "sources": {
+        "double_entrance_door.glb": "123e4964bc6b503529cb2f8cb1831a118dfd809a526cf0ed8684630493e0ac45",
+        "floor_tile.glb": "94da5a74fc4366b4e9c11ec362ecfa7072933193d55bf1c04aebc057ebe3f14c"
+      }
+    },
     "exit": {
       "png": "exit.png",
       "class": "door_1x1",

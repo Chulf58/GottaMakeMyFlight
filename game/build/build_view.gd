@@ -21,6 +21,7 @@ const WALL_PIECES := [
 	InteriorKit.GLASS_KERB,
 	"wall_door",
 	InteriorKit.DOOR_KERB,
+	InteriorKit.DOUBLE_DOOR_KERB,
 	"wall_belt_hatch",
 	"wall_post",
 ]
@@ -667,29 +668,49 @@ func _draw_door_objects(placed: Dictionary) -> void:
 		# The record the node was drawn from: the grid may have changed since
 		# the last refresh().
 		var record: Dictionary = (_object_nodes[object_id] as Node3D).get_meta("record")
-		if not BuildCatalog.is_any_door(record["def"]):
+		var def_id := StringName(record["def"])
+		if not BuildCatalog.is_any_door(def_id):
 			continue
-		if record["def"] == BuildCatalog.AIRSIDE_EXIT_ID or BuildCatalog.is_bay_door(record["def"]):
+		if def_id == BuildCatalog.AIRSIDE_EXIT_ID or BuildCatalog.is_bay_door(def_id):
 			(_object_nodes[object_id] as Node3D).visible = true
 			continue
 		var anchor: Vector2i = record["anchor"]
 		var out := BuildObjectDef.rotate_offset(Vector2i(0, -1), record["facing"])
 		var side := BuildGrid.SIDE_STEP.find(out)
-		var edge := _edge_key(anchor, side)
-		var cut := _cutaway.is_cut(_grid, anchor, side)
-		for beside in WallCutaway.inline_neighbours(edge):
-			cut = cut or _cut_edges.has(beside)
+		var edges: Array[Vector3i] = []
+		var cut := false
+		for dc: Vector2i in DoorPlacement.door_cells(def_id, anchor, record["facing"]):
+			var e := _edge_key(dc, side)
+			edges.append(e)
+			cut = cut or _cutaway.is_cut(_grid, dc, side)
+			for beside in WallCutaway.inline_neighbours(e):
+				cut = cut or _cut_edges.has(beside)
 		(_object_nodes[object_id] as Node3D).visible = not cut
 		if not cut:
 			continue
-		_cut_edges[edge] = true
-		var frame := wall_transform(_grid, anchor, side)
-		for part in InteriorKit.wall_parts(InteriorKit.WallKind.DOOR, true):
-			_place(placed, part[0], frame * part[1])
-		var door_frame := Transform3D(
-			Basis(Vector3.UP, -float(record["facing"]) * PI / 2.0), frame.origin
-		)
-		_place(placed, InteriorKit.DOOR_KERB, door_frame)
+		for e in edges:
+			_cut_edges[e] = true
+		if def_id == BuildCatalog.DOUBLE_ENTRANCE_ID:
+			var cells := DoorPlacement.door_cells(def_id, anchor, record["facing"])
+			var centre := Vector3.ZERO
+			for c: Vector2i in cells:
+				centre += _grid.cell_to_world(c)
+			centre = centre / float(cells.size()) + Vector3(out.x * 0.5, 0.0, out.y * 0.5)
+			var door_frame := Transform3D(
+				Basis(Vector3.UP, -float(record["facing"]) * PI / 2.0), centre
+			)
+			var jamb := Basis.from_scale(Vector3(0.11, InteriorKit.STUB_HEIGHT / WALL_HEIGHT, 1.0))
+			_place(placed, "wall", door_frame * Transform3D(jamb, Vector3(-0.945, 0.0, 0.0)))
+			_place(placed, "wall", door_frame * Transform3D(jamb, Vector3(0.945, 0.0, 0.0)))
+			_place(placed, InteriorKit.DOUBLE_DOOR_KERB, door_frame)
+		else:
+			var frame := wall_transform(_grid, anchor, side)
+			for part in InteriorKit.wall_parts(InteriorKit.WallKind.DOOR, true):
+				_place(placed, part[0], frame * part[1])
+			var door_frame := Transform3D(
+				Basis(Vector3.UP, -float(record["facing"]) * PI / 2.0), frame.origin
+			)
+			_place(placed, InteriorKit.DOOR_KERB, door_frame)
 
 
 ## An edge in WallCutaway.wall_edges form: north or west of a cell, or south
@@ -836,7 +857,14 @@ func _batch(piece: String) -> Array:
 		instance.multimesh = multimesh
 		if disable_shadows:
 			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if (piece == "wall_glass" or piece == InteriorKit.DOOR_KERB) and part[0] is Mesh:
+		if (
+			(
+				piece == "wall_glass"
+				or piece == InteriorKit.DOOR_KERB
+				or piece == InteriorKit.DOUBLE_DOOR_KERB
+			)
+			and part[0] is Mesh
+		):
 			var mesh := part[0] as Mesh
 			if mesh.get_surface_count() > 0:
 				var mat := mesh.surface_get_material(0)

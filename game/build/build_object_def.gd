@@ -14,6 +14,7 @@ const NO_CELL := Vector2i(-1, -1)
 ## their own y axis: their long sides block sideways steps.
 @export var walk_through := false
 @export var has_interaction := false
+@export var all_front_interaction := false
 @export var unfloored := false
 ## The cell a passenger stands on to use the object, in the object's frame.
 ## It must lie outside the footprint and next to it.
@@ -72,6 +73,18 @@ func interaction_cell(anchor: Vector2i, facing: int) -> Vector2i:
 	if not has_interaction:
 		return NO_CELL
 	return anchor + rotate_offset(interaction_offset, facing)
+
+
+## All interaction cells on the grid, empty when the object has none.
+func interaction_cells(anchor: Vector2i, facing: int) -> Array[Vector2i]:
+	if not has_interaction:
+		return []
+	if not all_front_interaction:
+		return [anchor + rotate_offset(interaction_offset, facing)]
+	var out: Array[Vector2i] = []
+	for x in size.x:
+		out.append(anchor + rotate_offset(Vector2i(x, interaction_offset.y), facing))
+	return out
 
 
 ## The seats on the grid, turned with the object: each seat's "index" (its

@@ -69,7 +69,7 @@ static func spawn(
 	CarryOnTraits.draw(sim.clock.rng, p)
 	p.toilet_need = sim.clock.rng.randi_range(ToiletSim.NEED_START_MIN, ToiletSim.NEED_START_MAX)
 	p.boredom = BoredomSim.start_of(p.id)
-	p.at = sim.layout.door_cell(sim.grid, sim.layout.passenger_entrances[0])
+	p.at = sim.layout.entry_cell(sim.grid, sim.layout.passenger_entrances[0])
 	p.clear_path()
 	p.apron = OutsideWalks.arrival(sim, sim.layout.passenger_entrances[0])
 	if not walk.is_empty():
@@ -391,7 +391,7 @@ static func _entrance_doors(sim: PassengerSim) -> Array[int]:
 
 static func _exit_entrance_at(sim: PassengerSim, cell: Vector2i) -> int:
 	for door in _entrance_doors(sim):
-		if sim.layout.door_cell(sim.grid, door) == cell:
+		if sim.layout.door_cells(sim.grid, door).has(cell):
 			return door
 	return 0
 

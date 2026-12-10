@@ -359,6 +359,14 @@ func interaction_cell(object_id: int) -> Vector2i:
 	return _def_of(object_id).interaction_cell(record["anchor"], record["facing"])
 
 
+## All interaction cells of the object, empty when it has none.
+func interaction_cells(object_id: int) -> Array[Vector2i]:
+	if not _objects.has(object_id):
+		return []
+	var record: Dictionary = _objects[object_id]
+	return _def_of(object_id).interaction_cells(record["anchor"], record["facing"])
+
+
 ## Whether `cell` is floor that walls close in on every side
 ## (TerminalEnclosure).
 func is_indoor(cell: Vector2i) -> bool:
@@ -731,7 +739,7 @@ func staff_reach_problem(edits: Array[BuildEdit]) -> BuildResult:
 ## back; {} when off the grid.
 func trial_answers(def_id: StringName, at: Vector2i, turn: int) -> Dictionary:
 	var def := BuildCatalog.get_def(def_id)
-	var cells := def.footprint(at, turn) + [def.interaction_cell(at, turn)]
+	var cells := def.footprint(at, turn) + def.interaction_cells(at, turn)
 	if not cells.all(func(c: Vector2i) -> bool: return in_bounds(c) or c == BuildObjectDef.NO_CELL):
 		return {}
 	var kept := [_occupant.duplicate(), _reserved.duplicate()]
@@ -918,11 +926,7 @@ func _commit(edit: BuildEdit) -> BuildResult:
 			_enclosure_stale = _enclosure_stale or closes
 			if closes:
 				_enclosure_version += 1
-			if (
-				_touches_unfloored(result.dirty_cells)
-				or BuildCatalog.is_airside_exit(edit.def_id)
-				or BuildCatalog.is_bay_door(edit.def_id)
-			):
+			if _touches_unfloored(result.dirty_cells) or BuildCatalog.is_any_door(edit.def_id):
 				_route_version += 1
 			_lanes = null
 			if _object_affects_divider_doors(
@@ -948,11 +952,7 @@ func _commit(edit: BuildEdit) -> BuildResult:
 						for edge_cell in _edge_cells(anchor, side):
 							if not result.dirty_cells.has(edge_cell):
 								result.dirty_cells.append(edge_cell)
-			if (
-				_touches_unfloored(result.dirty_cells)
-				or BuildCatalog.is_airside_exit(def_id)
-				or BuildCatalog.is_bay_door(def_id)
-			):
+			if _touches_unfloored(result.dirty_cells) or BuildCatalog.is_any_door(def_id):
 				_route_version += 1
 			_lanes = null
 			if _object_affects_divider_doors(def_id, result.dirty_cells, anchor, facing):
@@ -1227,8 +1227,7 @@ func _insert_object(
 	var cells := def.footprint(anchor, facing)
 	for cell in cells:
 		_occupant[_index(cell)] = object_id
-	var spot := def.interaction_cell(anchor, facing)
-	if spot != BuildObjectDef.NO_CELL:
+	for spot in def.interaction_cells(anchor, facing):
 		_reserved[_index(spot)] = object_id
 	_spots.add(object_id, StaffSpots.cell_of(def_id, anchor, facing))
 	_track_airside_exit(def_id, anchor, facing, true)
@@ -1241,8 +1240,7 @@ func _erase_object(object_id: int) -> Array[Vector2i]:
 	var cells := def.footprint(record["anchor"], record["facing"])
 	for cell in cells:
 		_occupant[_index(cell)] = 0
-	var spot := def.interaction_cell(record["anchor"], record["facing"])
-	if spot != BuildObjectDef.NO_CELL:
+	for spot in def.interaction_cells(record["anchor"], record["facing"]):
 		_reserved[_index(spot)] = 0
 	_spots.remove(object_id, StaffSpots.cell_of(record["def"], record["anchor"], record["facing"]))
 	_track_airside_exit(record["def"], record["anchor"], record["facing"], false)
@@ -1381,9 +1379,9 @@ func _object_affects_divider_doors(
 		return true
 	var touch := cells.duplicate()
 	var def := BuildCatalog.get_def(def_id)
-	var spot := def.interaction_cell(anchor, facing)
-	if spot != BuildObjectDef.NO_CELL and not touch.has(spot):
-		touch.append(spot)
+	for spot in def.interaction_cells(anchor, facing):
+		if not touch.has(spot):
+			touch.append(spot)
 	var staff_spot := StaffSpots.cell_of(def_id, anchor, facing)
 	if staff_spot != BuildObjectDef.NO_CELL and not touch.has(staff_spot):
 		touch.append(staff_spot)

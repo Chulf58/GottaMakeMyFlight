@@ -182,9 +182,9 @@ static func has_working_path(
 ) -> bool:
 	if layout.passenger_entrances.is_empty():
 		return false
-	var door := layout.door_cell(grid, layout.passenger_entrances[0])
+	var doors := layout.door_cells(grid, layout.passenger_entrances[0])
 	var staffing := Staffing.STAFFABLE if staffed else Staffing.ANY
-	return can_finish(grid, layout, [door] as Array[Vector2i], Leg.DESK, staffing, linked_exits)
+	return can_finish(grid, layout, doors, Leg.DESK, staffing, linked_exits)
 
 
 ## Whether a walker standing on one of `starts` can still use, in journey
@@ -463,9 +463,9 @@ func _plan() -> bool:
 	if _layout.passenger_entrances.is_empty():
 		sources = _door_sources(&"entrance_door")
 	else:
-		var door := _layout.door_cell(_grid, _layout.passenger_entrances[0])
-		sources = [{"cell": door, "cost": 0, "edits": [] as Array[BuildEdit]}]
-		_kept[door] = true
+		for door in _layout.door_cells(_grid, _layout.passenger_entrances[0]):
+			sources.append({"cell": door, "cost": 0, "edits": [] as Array[BuildEdit]})
+			_kept[door] = true
 	if _solve(Leg.DESK, sources):
 		edits = RepairEnclosure.without_undone_walls(_ordered(edits))
 		return true
@@ -596,8 +596,7 @@ func _refresh_sets(leg: int) -> void:
 		_no_floor[way[0] + way[1]] = true
 	_reserved.clear()
 	for id in _grid.object_ids():
-		var spot := _grid.interaction_cell(id)
-		if spot != BuildObjectDef.NO_CELL:
+		for spot in _grid.interaction_cells(id):
 			_reserved[spot] = true
 		var stands := StaffSpots.spot_of(_grid, id)
 		if stands != BuildObjectDef.NO_CELL:
@@ -621,7 +620,7 @@ func _label_regions() -> void:
 	var air: Array[Vector2i] = []
 	# Every entrance marks its side, in service for passengers or not.
 	for door in _layout.entrances:
-		land.append(_layout.door_cell(_grid, door))
+		land.append_array(_layout.door_cells(_grid, door))
 	for station in _layout.desks + _layout.scanners:
 		var spot := _grid.interaction_cell(station)
 		if spot != BuildObjectDef.NO_CELL:
@@ -1133,7 +1132,7 @@ func _exit_spot_neighbour(spot: Vector2i, footprint: Array[Vector2i]) -> Array:
 func _leg_works(leg: int, next: Vector2i) -> bool:
 	if _layout.passenger_entrances.is_empty():
 		return false
-	var here: Array[Vector2i] = [_layout.door_cell(_grid, _layout.passenger_entrances[0])]
+	var here: Array[Vector2i] = _layout.door_cells(_grid, _layout.passenger_entrances[0])
 	for each in range(Leg.DESK, leg + 1):
 		# Staff reach is judged once the whole plan stands (_solve()).
 		here = _next_cells(_grid, _layout, here, each, Staffing.NOT_BLOCKED)
@@ -1163,7 +1162,7 @@ static func _ordered(plan_edits: Array[BuildEdit]) -> Array[BuildEdit]:
 func _failing_leg() -> int:
 	if _layout.passenger_entrances.is_empty():
 		return Leg.DESK
-	var here: Array[Vector2i] = [_layout.door_cell(_grid, _layout.passenger_entrances[0])]
+	var here: Array[Vector2i] = _layout.door_cells(_grid, _layout.passenger_entrances[0])
 	for each in Leg.size():
 		here = _next_cells(_grid, _layout, here, each)
 		if here.is_empty():

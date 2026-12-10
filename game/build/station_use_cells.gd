@@ -73,9 +73,9 @@ static func of(grid: BuildGrid, def_id: StringName, anchor: Vector2i, facing: in
 				(answers["arrow"] as Array[Vector2i]).append(cell + front)
 		answers["flow"] = -front
 		return answers
-	var spot := def.interaction_cell(anchor, facing)
-	if spot != BuildObjectDef.NO_CELL and grid.interaction_problem(spot, footprint) != null:
-		answers["blocked"][spot] = true
+	for spot in def.interaction_cells(anchor, facing):
+		if grid.interaction_problem(spot, footprint) != null:
+			answers["blocked"][spot] = true
 	return answers
 
 
@@ -100,13 +100,15 @@ static func answers(grid: BuildGrid, id: int) -> Dictionary:
 		_lane_cells(grid, def.id, id, out)
 		return out
 	if def.has_interaction:
-		var spot := def.interaction_cell(record["anchor"], record["facing"])
-		out["passenger"].append(spot)
-		out["arrow"].append(spot)
-		for cell in def.footprint(record["anchor"], record["facing"]):
-			if absi(cell.x - spot.x) + absi(cell.y - spot.y) == 1:
-				out["flow"] = cell - spot
-				break
+		var spots := def.interaction_cells(record["anchor"], record["facing"])
+		out["passenger"].append_array(spots)
+		out["arrow"].append_array(spots)
+		if not spots.is_empty():
+			var spot := spots[0]
+			for cell in def.footprint(record["anchor"], record["facing"]):
+				if absi(cell.x - spot.x) + absi(cell.y - spot.y) == 1:
+					out["flow"] = cell - spot
+					break
 	var staff := StaffSpots.spot_of(grid, id)
 	if staff != BuildObjectDef.NO_CELL:
 		out["staff"].append(staff)

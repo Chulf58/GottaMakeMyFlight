@@ -675,11 +675,18 @@ static func _door_list(grid: BuildGrid) -> Array:
 	var doors := []
 	for id in grid.object_ids():
 		var record := grid.get_object(id)
-		if BuildCatalog.is_passenger_door(record["def"]):
+		var def_id: StringName = record["def"]
+		if BuildCatalog.is_passenger_door(def_id):
 			var step := DoorPlacement.back_step(record["facing"])
 			var out := Vector2(step)
-			var plane := grid.cell_to_world(record["anchor"]) + Vector3(step.x, 0.0, step.y) * 0.5
-			doors.append([Vector2(plane.x - origin.x, plane.z - origin.z), out])
+			var cells := BuildCatalog.get_def(def_id).footprint(record["anchor"], record["facing"])
+			var centre := Vector3.ZERO
+			for c: Vector2i in cells:
+				centre += grid.cell_to_world(c)
+			centre /= float(cells.size())
+			var plane := centre + Vector3(step.x, 0.0, step.y) * 0.5
+			var half_span := maxf(0.0, (float(cells.size()) - 1.0) * 0.5)
+			doors.append([Vector2(plane.x - origin.x, plane.z - origin.z), out, half_span])
 	for y in grid.size.y:
 		for x in grid.size.x:
 			var cell := Vector2i(x, y)
@@ -702,17 +709,22 @@ static func _door_weight(grid: BuildGrid, pos_local: Vector2, doors := []) -> fl
 	var max_reach := maxf(DOOR_EASE_M, DoorSteer.LATERAL_M + ENDPOINT_FADE_M)
 	for entry: Array in doors:
 		var rel := pos_local - (entry[0] as Vector2)
-		if absf(rel.x) > max_reach or absf(rel.y) > max_reach:
+		var half_span: float = entry[2] if entry.size() > 2 else 0.0
+		if absf(rel.x) > max_reach + half_span or absf(rel.y) > max_reach + half_span:
 			continue
 		var out: Vector2 = entry[1]
-		weight = minf(weight, _edge_door_weight(rel.dot(out), rel.dot(Vector2(out.y, -out.x))))
+		weight = minf(
+			weight, _edge_door_weight(rel.dot(out), rel.dot(Vector2(out.y, -out.x)), half_span)
+		)
 	return weight
 
 
-static func _edge_door_weight(d_plane: float, d_axis: float) -> float:
+static func _edge_door_weight(d_plane: float, d_axis: float, half_span := 0.0) -> float:
 	var plane_w := smoothstep(DoorSteer.EASE_M, DOOR_EASE_M, absf(d_plane))
 	var axis_w := smoothstep(
-		DoorSteer.LATERAL_M, DoorSteer.LATERAL_M + ENDPOINT_FADE_M, absf(d_axis)
+		DoorSteer.LATERAL_M + half_span,
+		DoorSteer.LATERAL_M + half_span + ENDPOINT_FADE_M,
+		absf(d_axis)
 	)
 	return lerpf(DOOR_MIN_WEIGHT, 1.0, maxf(plane_w, axis_w))
 

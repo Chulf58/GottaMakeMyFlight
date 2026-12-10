@@ -208,6 +208,15 @@ ITEMS = {
     "scanner": ("1x2", ["security_scanner"], []),
     "seats": ("3x1", ["seat_row"], []),
     "entrance": ("door_1x1", ["floor_tile", ("wall_door", (0.0, 0.5, 0.0))], ["arrow_in"]),
+    "double_entrance_door": (
+        "bay_door_2x1",
+        [
+            ("floor_tile", (-0.5, 0.5, 0.0)),
+            ("floor_tile", (0.5, 0.5, 0.0)),
+            ("double_entrance_door", (0.0, 0.0, 0.0), 180.0),
+        ],
+        [],
+    ),
     "exit": ("door_1x1", ["floor_tile", ("wall_door", (0.0, 0.5, 0.0))], ["arrow_out"]),
     "remove": ("tile", ["floor_tile"], ["cross"]),
     # Baggage (decision baggage-belts-are-one-auto-shaping-belt-tool-one-baggage-tray).

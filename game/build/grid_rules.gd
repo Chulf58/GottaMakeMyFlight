@@ -238,9 +238,10 @@ static func check_place_object(
 	var problem := _footprint_problem(grid, cells, def.unfloored)
 	if problem != null:
 		return problem
-	problem = interaction_problem(grid, def.interaction_cell(anchor, facing), cells)
-	if problem != null:
-		return problem
+	for spot in def.interaction_cells(anchor, facing):
+		problem = interaction_problem(grid, spot, cells)
+		if problem != null:
+			return problem
 	return BuildResult.accepted()
 
 

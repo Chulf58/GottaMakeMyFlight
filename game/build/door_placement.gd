@@ -69,6 +69,8 @@ static func check(grid: BuildGrid, edit: BuildEdit) -> BuildResult:
 	if not result.ok:
 		return _named_front_blocker(grid, edit, result)
 	var problem := edge_problem(grid, edit)
+	if problem != null and not problem.ok:
+		return _named_front_blocker(grid, edit, problem)
 	return problem if problem != null else result
 
 
@@ -98,7 +100,7 @@ static func edge_problem(grid: BuildGrid, edit: BuildEdit) -> BuildResult:
 	match edit.kind:
 		BuildEdit.Kind.PLACE_OBJECT:
 			if BuildCatalog.is_door(edit.def_id):
-				var outside := outside_door_problem(grid, edit.cell, edit.facing)
+				var outside := outside_door_problem(grid, edit.cell, edit.facing, edit.def_id)
 				return null if outside.ok else outside
 			if BuildCatalog.is_airside_exit(edit.def_id):
 				var inside := interior_door_problem(grid, edit.cell, edit.facing)
@@ -143,22 +145,48 @@ static func interior_door_problem(grid: BuildGrid, anchor: Vector2i, facing: int
 
 
 ## Whether an entrance or exit door object at `anchor` and `facing` stands on
-## the terminal's edge: its back edge (the way out) has no floor beyond it and
-## no wall on it, the same test TerminalLayout.is_exit_open() makes. A plain
-## wall there is allowed when the wall could be removed on its own (it holds
-## no door wall), because placing the door takes it down (edits_for()).
-## Glass and door walls still refuse.
-static func outside_door_problem(grid: BuildGrid, anchor: Vector2i, facing: int) -> BuildResult:
+## the terminal's edge: its back edge(s) (the way out) have no floor beyond them
+## and no blocking wall on them. Plain walls are taken down by edits_for();
+## double_entrance_door also replaces exterior glass walls.
+static func outside_door_problem(
+	grid: BuildGrid, anchor: Vector2i, facing: int, def_id: StringName = &"entrance_door"
+) -> BuildResult:
 	var out := back_step(facing)
-	if grid.floor_at(anchor + out) != BuildGrid.FLOOR_NONE:
-		return BuildResult.refused(BuildResult.Reason.DOOR_NOT_ON_EDGE)
 	var side := BuildGrid.SIDE_STEP.find(out)
-	match grid.wall_kind(anchor, side):
-		BuildGrid.WallKind.NONE:
-			return BuildResult.accepted()
-		BuildGrid.WallKind.PLAIN:
-			return grid.validate(BuildEdit.remove_wall(anchor, side))
-	return BuildResult.refused(BuildResult.Reason.DOOR_WALLED)
+	var front_side := BuildGrid.SIDE_STEP.find(-out)
+	var cells := door_cells(def_id, anchor, facing)
+	var allow_glass := def_id == BuildCatalog.DOUBLE_ENTRANCE_ID
+	for cell in cells:
+		if grid.floor_at(cell + out) != BuildGrid.FLOOR_NONE:
+			return BuildResult.refused(BuildResult.Reason.DOOR_NOT_ON_EDGE)
+		if cell != anchor and def_id == BuildCatalog.DOUBLE_ENTRANCE_ID:
+			var front := cell - out
+			if not grid.in_bounds(front) or grid.floor_at(front) == BuildGrid.FLOOR_NONE:
+				return BuildResult.refused(BuildResult.Reason.INTERACTION_BLOCKED)
+			var blocker := grid.object_at(front)
+			if blocker != 0:
+				return BuildResult.refused(BuildResult.Reason.INTERACTION_BLOCKED, blocker)
+			var reserved: int = grid._reserved[grid._index(front)]
+			if reserved != 0:
+				return BuildResult.refused(BuildResult.Reason.INTERACTION_RESERVED, reserved)
+			if grid.wall_kind(cell, front_side) != BuildGrid.WallKind.NONE:
+				return BuildResult.refused(BuildResult.Reason.INTERACTION_BLOCKED)
+		match grid.wall_kind(cell, side):
+			BuildGrid.WallKind.NONE:
+				continue
+			BuildGrid.WallKind.PLAIN:
+				var wall_check := grid.validate(BuildEdit.remove_wall(cell, side))
+				if not wall_check.ok:
+					return wall_check
+			BuildGrid.WallKind.GLASS:
+				if not allow_glass:
+					return BuildResult.refused(BuildResult.Reason.DOOR_WALLED)
+				var wall_check := grid.validate(BuildEdit.remove_wall(cell, side))
+				if not wall_check.ok:
+					return wall_check
+			_:
+				return BuildResult.refused(BuildResult.Reason.DOOR_WALLED)
+	return BuildResult.accepted()
 
 
 ## Placement check for a 2x1 Roll-Up Bay Door: both footprint cells must sit on an
@@ -285,22 +313,25 @@ static func _cell_reaches_open_apron(grid: BuildGrid, bounds: Rect2i, start: Vec
 	return false
 
 
-## Footprint cells (2 along the wall edge) of a Roll-Up Bay Door at `anchor`/`facing`.
-static func bay_door_cells(anchor: Vector2i, facing: int) -> Array[Vector2i]:
-	var def := BuildCatalog.get_def(BuildCatalog.BAY_DOOR_ID)
+## Footprint cells along the wall edge of any door (`def_id`) at `anchor`/`facing`.
+static func door_cells(def_id: StringName, anchor: Vector2i, facing: int) -> Array[Vector2i]:
+	var def := BuildCatalog.get_def(def_id)
 	if def == null:
 		return [anchor]
 	return def.footprint(anchor, facing)
 
 
-## Back wall [cell, side] pairs owned by a door (`1` pair) or bay door (`2` pairs).
+## Footprint cells (2 along the wall edge) of a Roll-Up Bay Door at `anchor`/`facing`.
+static func bay_door_cells(anchor: Vector2i, facing: int) -> Array[Vector2i]:
+	return door_cells(BuildCatalog.BAY_DOOR_ID, anchor, facing)
+
+
+## Back wall [cell, side] pairs owned by a door (`1` pair) or 2x1 door (`2` pairs).
 static func door_edges(def_id: StringName, anchor: Vector2i, facing: int) -> Array:
 	var out := back_step(facing)
 	var side := BuildGrid.SIDE_STEP.find(out)
-	if not BuildCatalog.is_bay_door(def_id):
-		return [[anchor, side]]
 	var edges := []
-	for cell in bay_door_cells(anchor, facing):
+	for cell in door_cells(def_id, anchor, facing):
 		edges.append([cell, side])
 	return edges
 
@@ -318,11 +349,12 @@ static func auto_facing(grid: BuildGrid, def_id: StringName, point: Vector3, fal
 	var best_distance := INF
 	var interior := BuildCatalog.is_airside_exit(def_id)
 	var bay := BuildCatalog.is_bay_door(def_id)
-	var def := BuildCatalog.get_def(def_id) if bay else null
+	var def := BuildCatalog.get_def(def_id)
+	var multi := def != null and def.size != Vector2i.ONE
 	for turn in 4:
 		var out := back_step(turn)
 		var anchor := cell
-		if bay and def != null:
+		if multi:
 			var c_off := BuildObjectDef.rotate_point(
 				Vector2((def.size.x - 1) * 0.5, (def.size.y - 1) * 0.5), turn
 			)
@@ -333,12 +365,20 @@ static func auto_facing(grid: BuildGrid, def_id: StringName, point: Vector3, fal
 		elif bay:
 			if out != SiteDefinition.ROAD_STEP and is_bay_door_apron_clear(grid, anchor, turn):
 				tier = 1
-		elif (
-			grid.in_bounds(anchor + out) and grid.floor_at(anchor + out) != BuildGrid.FLOOR_NONE
-			if interior
-			else grid.floor_at(anchor + out) == BuildGrid.FLOOR_NONE
-		):
-			tier = 1
+		else:
+			var edge_ok := true
+			for dc in door_cells(def_id, anchor, turn):
+				var outside := dc + out
+				var ok := (
+					grid.in_bounds(outside) and grid.floor_at(outside) != BuildGrid.FLOOR_NONE
+					if interior
+					else grid.floor_at(outside) == BuildGrid.FLOOR_NONE
+				)
+				if not ok:
+					edge_ok = false
+					break
+			if edge_ok:
+				tier = 1
 		var distance := 0.5 - (offset.x * out.x + offset.z * out.y)
 		if tier < best_tier or (tier == best_tier and tier < 2 and distance < best_distance):
 			best = turn
@@ -365,11 +405,13 @@ static func edits_for(grid: BuildGrid, edit: BuildEdit) -> Array[BuildEdit]:
 		return plan
 	if edit.kind != BuildEdit.Kind.PLACE_OBJECT or not BuildCatalog.is_any_door(edit.def_id):
 		return plan
-	var is_bay := BuildCatalog.is_bay_door(edit.def_id)
+	var allow_glass := (
+		BuildCatalog.is_bay_door(edit.def_id) or edit.def_id == BuildCatalog.DOUBLE_ENTRANCE_ID
+	)
 	var remove_walls: Array[BuildEdit] = []
 	for edge: Array in door_edges(edit.def_id, edit.cell, edit.facing):
 		var kind := grid.wall_kind(edge[0], edge[1])
-		if kind == BuildGrid.WallKind.PLAIN or (is_bay and kind == BuildGrid.WallKind.GLASS):
+		if kind == BuildGrid.WallKind.PLAIN or (allow_glass and kind == BuildGrid.WallKind.GLASS):
 			remove_walls.append(BuildEdit.remove_wall(edge[0], edge[1]))
 	for i in range(remove_walls.size() - 1, -1, -1):
 		plan.push_front(remove_walls[i])
@@ -382,8 +424,11 @@ static func ways_out(grid: BuildGrid) -> Array:
 	var out := []
 	for object_id in grid.object_ids():
 		var record := grid.get_object(object_id)
-		if BuildCatalog.is_door(record["def"]):
-			out.append([record["anchor"], back_step(record["facing"])])
+		var def_id := StringName(record["def"])
+		if BuildCatalog.is_door(def_id):
+			var step := back_step(record["facing"])
+			for cell in door_cells(def_id, record["anchor"], record["facing"]):
+				out.append([cell, step])
 	return out
 
 

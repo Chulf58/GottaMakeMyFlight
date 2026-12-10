@@ -553,7 +553,7 @@ static func _cleaner_problem(m: StaffMember, sim: PassengerSim) -> String:
 				return "carries a bag to bin %d with no approach" % m.bag_target
 		elif (
 			not sim.layout.entrances.has(m.bag_target)
-			or sim.layout.door_cell(sim.grid, m.bag_target) == StaffMember.NO_CELL
+			or sim.layout.door_cells(sim.grid, m.bag_target).is_empty()
 		):
 			return "carries a bag to unknown entrance %d" % m.bag_target
 	match m.state:
@@ -578,30 +578,38 @@ static func _cleaner_problem(m: StaffMember, sim: PassengerSim) -> String:
 			var active := (m.job != 0) or (m.bag_carry != StaffMember.BagCarry.NONE)
 			if not active or m.work_left != 0:
 				return "walks to no job, or has work left before it gets there"
-			if m.bag_carry != StaffMember.BagCarry.NONE:
+			if m.bag_carry == StaffMember.BagCarry.TO_BIN:
 				if m.path.is_empty():
 					return "carries a bag without a path"
-				var bag_spot := (
-					MessSim.approach_for(sim.grid, sim.grid.get_object(m.bag_target)["anchor"])
-					if m.bag_carry == StaffMember.BagCarry.TO_BIN
-					else sim.layout.door_cell(sim.grid, m.bag_target)
+				var bag_spot := MessSim.approach_for(
+					sim.grid, sim.grid.get_object(m.bag_target)["anchor"]
 				)
 				if not m.needs_replan and (not m.is_moving() or m.path_end() != bag_spot):
 					return "carries a bag on a path not leading to %s" % bag_spot
+			elif m.bag_carry != StaffMember.BagCarry.NONE:
+				if m.path.is_empty():
+					return "carries a bag without a path"
+				var door_cells := sim.layout.door_cells(sim.grid, m.bag_target)
+				if not m.needs_replan and (not m.is_moving() or not door_cells.has(m.path_end())):
+					return "carries a bag on a path not leading to %s" % door_cells
 		StaffMember.State.ON_DUTY:
 			var active := (m.job != 0) or (m.bag_carry != StaffMember.BagCarry.NONE)
 			if not active or m.work_left < 1:
 				return "is cleaning with no job or no work left"
 			if m.is_moving() or m.needs_replan:
 				return "is on duty but walking"
-			if m.bag_carry != StaffMember.BagCarry.NONE:
-				var spot := (
-					MessSim.approach_for(sim.grid, sim.grid.get_object(m.bag_target)["anchor"])
-					if m.bag_carry == StaffMember.BagCarry.TO_BIN
-					else sim.layout.door_cell(sim.grid, m.bag_target)
+			if m.bag_carry == StaffMember.BagCarry.TO_BIN:
+				var spot := MessSim.approach_for(
+					sim.grid, sim.grid.get_object(m.bag_target)["anchor"]
 				)
 				if m.at != spot:
 					return "disposes a bag away from its spot %s" % spot
+				if m.work_left > CleanerJobs.TOSS_BAG_TICKS:
+					return "has %d bag disposal ticks left above max" % m.work_left
+			elif m.bag_carry != StaffMember.BagCarry.NONE:
+				var door_cells := sim.layout.door_cells(sim.grid, m.bag_target)
+				if not door_cells.has(m.at):
+					return "disposes a bag away from its spot %s" % door_cells
 				if m.work_left > CleanerJobs.TOSS_BAG_TICKS:
 					return "has %d bag disposal ticks left above max" % m.work_left
 	return ""

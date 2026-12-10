@@ -131,15 +131,13 @@ static func _reach_problem(
 ## entrance, accepted on the grid as it stands, and on cells (footprint and
 ## interaction cell) no earlier placement in `claimed` takes. Claims its cells.
 static func _trial_placement(grid: BuildGrid, edit: BuildEdit, claimed: Dictionary) -> bool:
-	if edit.def_id == StaffSpots.ENTRANCE:
+	if BuildCatalog.is_entrance_door(edit.def_id):
 		return false
 	if not GridRules.check_place_object(grid, edit.def_id, edit.cell, edit.facing).ok:
 		return false
 	var def := BuildCatalog.get_def(edit.def_id)
 	var cells := def.footprint(edit.cell, edit.facing)
-	var front := def.interaction_cell(edit.cell, edit.facing)
-	if front != BuildObjectDef.NO_CELL:
-		cells.append(front)
+	cells.append_array(def.interaction_cells(edit.cell, edit.facing))
 	if cells.any(func(cell: Vector2i) -> bool: return claimed.has(cell)):
 		return false
 	for cell in cells:
@@ -148,7 +146,10 @@ static func _trial_placement(grid: BuildGrid, edit: BuildEdit, claimed: Dictiona
 
 
 static func _is_entrance(grid: BuildGrid, object_id: int) -> bool:
-	return grid._objects.has(object_id) and grid._objects[object_id]["def"] == StaffSpots.ENTRANCE
+	return (
+		grid._objects.has(object_id)
+		and BuildCatalog.is_entrance_door(grid._objects[object_id]["def"])
+	)
 
 
 ## StaffSpots.reach() of the grid as `edits` would leave it. Each edit that can

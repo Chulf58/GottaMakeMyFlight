@@ -235,7 +235,18 @@ static func bag_spot(staff: StaffSim, m: StaffMember) -> Vector2i:
 		return MessSim.approach_for(grid, rec["anchor"])
 	if not staff.sim.layout.entrances.has(m.bag_target):
 		return StaffMember.NO_CELL
-	return staff.sim.layout.door_cell(grid, m.bag_target)
+	var cells := staff.sim.layout.door_cells(grid, m.bag_target)
+	if cells.is_empty():
+		return StaffMember.NO_CELL
+	if m.is_moving() and cells.has(m.path_end()):
+		return m.path_end()
+	if cells.has(m.at):
+		return m.at
+	if not m.in_pool():
+		for cell in cells:
+			if StaffPosts._joined(grid, m.at, cell):
+				return cell
+	return cells[0]
 
 
 ## Target object anchor/cell the cleaner faces while tossing a carried bag, or NO_CELL.
@@ -250,7 +261,7 @@ static func bag_cell(staff: StaffSim, m: StaffMember) -> Vector2i:
 		return rec["anchor"]
 	if not staff.sim.layout.entrances.has(m.bag_target):
 		return StaffMember.NO_CELL
-	return staff.sim.layout.door_cell(grid, m.bag_target)
+	return bag_spot(staff, m)
 
 
 ## Whether `m`'s carried bag destination still exists and can accept the bag.
@@ -292,8 +303,8 @@ static func plan_bag_disposal(staff: StaffSim, m: StaffMember, prefer_exit: bool
 			}
 	var exits: Array = []
 	for door in staff.sim.layout.entrances:
-		var spot := staff.sim.layout.door_cell(grid, door)
-		_consider(staff, exits, starts, door, false, spot)
+		for spot in staff.sim.layout.door_cells(grid, door):
+			_consider(staff, exits, starts, door, false, spot)
 	var exit_pick := _pick_nearest(staff, m, exits)
 	if not exit_pick.is_empty():
 		return {
@@ -312,7 +323,7 @@ static func _starts(staff: StaffSim, m: StaffMember) -> Array[Vector2i]:
 		starts.append(m.at)
 		return starts
 	for door in staff.sim.layout.entrances:
-		starts.append(staff.sim.layout.door_cell(staff.sim.grid, door))
+		starts.append_array(staff.sim.layout.door_cells(staff.sim.grid, door))
 	return starts
 
 

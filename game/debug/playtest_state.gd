@@ -81,7 +81,7 @@ static func grid_summary(grid: BuildGrid) -> Dictionary:
 		var def := String(record["def"])
 		objects[def] = objects.get(def, 0) + 1
 		var door := {"id": object_id, "cell": cell(record["anchor"]), "facing": record["facing"]}
-		if record["def"] == ENTRANCE_DEF:
+		if BuildCatalog.is_entrance_door(record["def"]):
 			entrances.append(door)
 		elif record["def"] == EXIT_DEF:
 			exits.append(door)
